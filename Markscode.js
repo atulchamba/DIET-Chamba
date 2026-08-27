@@ -1176,48 +1176,63 @@ function getOrCreateMarksSheet_(schoolCode, classNum, subjects) {
  * order can shift slightly as subject columns get inserted over time.
  */
 function ensureRosterRows_(sheet, roster, schoolMeta, schoolCode, section, examId, examName) {
-  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-  const col = {};
-  headers.forEach((h, i) => { col[h] = i; });
+  // Locked end-to-end (check-for-existing-row through append) because this
+  // is called from both getMarksGrid (on load) and saveMarksGrid (on save) -
+  // without the lock, two callers hitting the same brand-new School/Class/
+  // Exam/Section combo at once can each see "row doesn't exist yet" and
+  // both append, creating duplicate Student+Exam rows.
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (e) {
+    throw new Error('Could not update the roster right now - another save is in progress. Please try again in a few seconds.');
+  }
+  try {
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const col = {};
+    headers.forEach((h, i) => { col[h] = i; });
 
-  const lastRow = sheet.getLastRow();
-  const idToRow = {};
-  if (lastRow > 1) {
-    const existing = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
-    existing.forEach((r, i) => {
-      const sid = normalizeCode_(r[col['Student ID']]);
-      const eid = String(r[col['Exam ID']] || '').trim();
-      if (sid && eid) idToRow[sid + '|' + eid] = i + 2;
+    const lastRow = sheet.getLastRow();
+    const idToRow = {};
+    if (lastRow > 1) {
+      const existing = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+      existing.forEach((r, i) => {
+        const sid = normalizeCode_(r[col['Student ID']]);
+        const eid = String(r[col['Exam ID']] || '').trim();
+        if (sid && eid) idToRow[sid + '|' + eid] = i + 2;
+      });
+    }
+
+    const toAppend = [];
+    const toAppendKeys = [];
+    roster.forEach(stu => {
+      const key = stu.studentId + '|' + examId;
+      if (idToRow[key]) return;
+      const row = new Array(sheet.getLastColumn()).fill('');
+      row[col['Student ID']] = stu.studentId;
+      row[col['Student Name']] = stu.name;
+      row[col['School Code']] = schoolCode;
+      row[col['School Name']] = schoolMeta.name;
+      row[col['Block']] = schoolMeta.block;
+      row[col['Cluster']] = schoolMeta.cluster;
+      row[col['Section']] = section;
+      row[col['Gender']] = stu.gender;
+      row[col['Status']] = 'Active';
+      row[col['Exam ID']] = examId;
+      row[col['Exam Name']] = examName;
+      toAppend.push(row);
+      toAppendKeys.push(key);
     });
-  }
 
-  const toAppend = [];
-  const toAppendKeys = [];
-  roster.forEach(stu => {
-    const key = stu.studentId + '|' + examId;
-    if (idToRow[key]) return;
-    const row = new Array(sheet.getLastColumn()).fill('');
-    row[col['Student ID']] = stu.studentId;
-    row[col['Student Name']] = stu.name;
-    row[col['School Code']] = schoolCode;
-    row[col['School Name']] = schoolMeta.name;
-    row[col['Block']] = schoolMeta.block;
-    row[col['Cluster']] = schoolMeta.cluster;
-    row[col['Section']] = section;
-    row[col['Gender']] = stu.gender;
-    row[col['Status']] = 'Active';
-    row[col['Exam ID']] = examId;
-    row[col['Exam Name']] = examName;
-    toAppend.push(row);
-    toAppendKeys.push(key);
-  });
-
-  if (toAppend.length) {
-    sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, toAppend[0].length).setValues(toAppend);
-    const startRow = sheet.getLastRow() - toAppend.length + 1;
-    toAppendKeys.forEach((key, i) => { idToRow[key] = startRow + i; });
+    if (toAppend.length) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, toAppend[0].length).setValues(toAppend);
+      const startRow = sheet.getLastRow() - toAppend.length + 1;
+      toAppendKeys.forEach((key, i) => { idToRow[key] = startRow + i; });
+    }
+    return idToRow;
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
-  return idToRow;
 }
 
 /**
@@ -1392,26 +1407,42 @@ function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, s
   // not data volume, is what makes a loop of small read/write calls slow -
   // a bulk import touching hundreds of students at once would otherwise
   // make Save just as slow as Load was.
+  //
+  // This read-modify-write is also locked: without it, two overlapping
+  // saves (e.g. a Teacher and a Principal saving around the same time, or
+  // two tabs) can each read the row span BEFORE the other's write lands,
+  // so whichever setValues() runs last silently overwrites the other
+  // save's cells on any row both touched.
   if (editsToApply.length) {
-    const rowNums = editsToApply.map(e => e.rowNum);
-    const minRow = Math.min.apply(null, rowNums);
-    const maxRow = Math.max.apply(null, rowNums);
-    const numCols = sheet.getLastColumn();
-    const range = sheet.getRange(minRow, 1, maxRow - minRow + 1, numCols);
-    const block = range.getValues();
+    const lock = LockService.getScriptLock();
+    try {
+      lock.waitLock(10000);
+    } catch (e) {
+      return { status: 'error', message: 'Another save is in progress for this sheet - please try again in a few seconds.' };
+    }
+    try {
+      const rowNums = editsToApply.map(e => e.rowNum);
+      const minRow = Math.min.apply(null, rowNums);
+      const maxRow = Math.max.apply(null, rowNums);
+      const numCols = sheet.getLastColumn();
+      const range = sheet.getRange(minRow, 1, maxRow - minRow + 1, numCols);
+      const block = range.getValues();
 
-    const now = new Date();
-    const touchedRows = new Set();
-    editsToApply.forEach(e => {
-      block[e.rowNum - minRow][e.colNum - 1] = e.value;
-      touchedRows.add(e.rowNum);
-    });
-    touchedRows.forEach(rowNum => {
-      const idx = rowNum - minRow;
-      if (lastUpdatedByCol > 0) block[idx][lastUpdatedByCol - 1] = email;
-      if (lastUpdatedOnCol > 0) block[idx][lastUpdatedOnCol - 1] = now;
-    });
-    range.setValues(block);
+      const now = new Date();
+      const touchedRows = new Set();
+      editsToApply.forEach(e => {
+        block[e.rowNum - minRow][e.colNum - 1] = e.value;
+        touchedRows.add(e.rowNum);
+      });
+      touchedRows.forEach(rowNum => {
+        const idx = rowNum - minRow;
+        if (lastUpdatedByCol > 0) block[idx][lastUpdatedByCol - 1] = email;
+        if (lastUpdatedOnCol > 0) block[idx][lastUpdatedOnCol - 1] = now;
+      });
+      range.setValues(block);
+    } finally {
+      try { lock.releaseLock(); } catch (e) {}
+    }
   }
 
   if (errors.length && applied === 0) {

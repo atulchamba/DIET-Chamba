@@ -761,8 +761,41 @@ function showPendingRegistrationsPrompt_() {
     ui.ButtonSet.OK);
 }
 
+/**
+ * Shared secret gating for the inbound webhook (see doPost below). Without
+ * this, anyone who discovers the deployment's /exec URL can POST an
+ * arbitrary { from, text } payload and be treated as a real WhatsApp
+ * message from any phone number - e.g. spamming handleMyDataKeyword_ with
+ * a victim's number to burn their OTP rate limit (checkAndRecordOtpAttempt_)
+ * or trigger repeated verification emails.
+ *
+ * One-time setup required for this to take effect:
+ *   1. In the Apps Script editor: Project Settings > Script Properties >
+ *      add a property WEBHOOK_SHARED_SECRET with a long random value.
+ *   2. In MSG91's "Inbound Messages" webhook configuration, set the
+ *      deployment's exec URL WITH that same value appended as a query
+ *      param, e.g. https://script.google.com/macros/s/XXX/exec?secret=<value>
+ *      (Apps Script exposes query-string params via e.parameter even on a
+ *      POST - MSG91 does not support custom headers here, so a query
+ *      param is the only place to carry this.)
+ * Until step 1 is done, WEBHOOK_SHARED_SECRET is unset and doPost REJECTS
+ * every request (fail-closed) rather than silently accepting unauthenticated
+ * ones - so the webhook will appear "broken" until both steps above are
+ * completed together.
+ */
+function isWebhookSecretValid_(e) {
+  const expected = PropertiesService.getScriptProperties().getProperty('WEBHOOK_SHARED_SECRET');
+  const provided = e && e.parameter && e.parameter.secret;
+  return !!expected && provided === expected;
+}
+
 function doPost(e) {
   try {
+    if (!isWebhookSecretValid_(e)) {
+      Logger.log('doPost rejected: missing/incorrect webhook secret.');
+      return jsonOut_({ ok: false, error: 'unauthorized' });
+    }
+
     const raw = e.postData.contents;
     Logger.log('Inbound webhook payload: ' + raw);
     PropertiesService.getScriptProperties().setProperty('LAST_WEBHOOK_PAYLOAD', raw);
