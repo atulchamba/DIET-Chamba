@@ -486,58 +486,75 @@ function loadAndCheckPendingResponse_(email, surveyId, rowNumber) {
 function saveVerification(email, emailToken, whatsappSessionToken, surveyId, rowNumber, editedAnswers) {
   requireVerifierAccess_(email, emailToken, whatsappSessionToken);
 
-  const check = loadAndCheckPendingResponse_(email, surveyId, rowNumber);
-  if (!check.ok) return { status: 'error', message: check.message };
-
-  // Approver may only approve "Finish Registering" INTO a Staff_Type
-  // recognized under their OWN School_Category_Code - matches the option
-  // list getResponseForVerification already restricts them to, but
-  // re-checked here server-side since the client-sent editedAnswers can't
-  // be trusted to have respected that. Replaces the retired Hierarchy
-  // seniority guard, per DIET Chamba's own call ("the approver can approve
-  // only the Staff Type of his School_Category_Code, will work as [the]
-  // seniority check").
-  if (surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID) {
-    const verifierSchoolCode = check.verifier.schoolCodes.length ? check.verifier.schoolCodes[0] : '';
-    const verifierCategory = verifierSchoolCode ? getSchoolCategoryCode_(verifierSchoolCode) : null; // Markscode.gs
-    const allowedStaffTypes = verifierCategory ? getStaffTypesForCategory_(verifierCategory) : []; // RegisterCode.gs
-    const finalDesignation = editedAnswers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION];
-    const finalStaffType = finalDesignation ? normalizeToStaffType_(finalDesignation, verifierCategory) : ''; // RegisterCode.gs
-    if (!finalStaffType || !allowedStaffTypes.includes(finalStaffType)) {
-      return { status: 'error', message: 'You can only approve this person into a Staff Type recognised for your own School Category - "' + (finalDesignation || '(blank)') + '" is not.' };
-    }
+  // Locked end-to-end (pending-check through every write below, including
+  // the Responders-row creation for "Finish Registering" via
+  // approveRegistration_) - without this, two approvers acting on the same
+  // row near-simultaneously (or a double-click firing two requests) can
+  // both pass loadAndCheckPendingResponse_'s "not yet actioned" check
+  // before either one writes, producing a duplicate Responders row or two
+  // conflicting verification writes to the same response row.
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (e) {
+    return { status: 'error', message: 'Another approval action is already in progress for this response - please try again in a few seconds.' };
   }
+  try {
+    const check = loadAndCheckPendingResponse_(email, surveyId, rowNumber);
+    if (!check.ok) return { status: 'error', message: check.message };
 
-  const def = getSurveyDefinition(surveyId); // SurveysCode.gs - cached; saveSurveyFromBuilder already clears it on every edit
-  def.questions.forEach((q, i) => {
-    if (editedAnswers.hasOwnProperty(q.questionId)) {
-      check.sheet.getRange(rowNumber, check.fixedColumnCount + i + 1).setValue(editedAnswers[q.questionId]);
+    // Approver may only approve "Finish Registering" INTO a Staff_Type
+    // recognized under their OWN School_Category_Code - matches the option
+    // list getResponseForVerification already restricts them to, but
+    // re-checked here server-side since the client-sent editedAnswers can't
+    // be trusted to have respected that. Replaces the retired Hierarchy
+    // seniority guard, per DIET Chamba's own call ("the approver can approve
+    // only the Staff Type of his School_Category_Code, will work as [the]
+    // seniority check").
+    if (surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID) {
+      const verifierSchoolCode = check.verifier.schoolCodes.length ? check.verifier.schoolCodes[0] : '';
+      const verifierCategory = verifierSchoolCode ? getSchoolCategoryCode_(verifierSchoolCode) : null; // Markscode.gs
+      const allowedStaffTypes = verifierCategory ? getStaffTypesForCategory_(verifierCategory) : []; // RegisterCode.gs
+      const finalDesignation = editedAnswers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION];
+      const finalStaffType = finalDesignation ? normalizeToStaffType_(finalDesignation, verifierCategory) : ''; // RegisterCode.gs
+      if (!finalStaffType || !allowedStaffTypes.includes(finalStaffType)) {
+        return { status: 'error', message: 'You can only approve this person into a Staff Type recognised for your own School Category - "' + (finalDesignation || '(blank)') + '" is not.' };
+      }
     }
-  });
 
-  const now = new Date();
-  check.sheet.getRange(rowNumber, check.idxStatus + 1).setValue('Verified');
-  if (check.idxVerifiedBy !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedBy + 1).setValue(email);
-  if (check.idxVerifiedAt !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedAt + 1).setValue(now);
+    const def = getSurveyDefinition(surveyId); // SurveysCode.gs - cached; saveSurveyFromBuilder already clears it on every edit
+    def.questions.forEach((q, i) => {
+      if (editedAnswers.hasOwnProperty(q.questionId)) {
+        check.sheet.getRange(rowNumber, check.fixedColumnCount + i + 1).setValue(editedAnswers[q.questionId]);
+      }
+    });
 
-  // Ordinary verification only ever marks a response Verified - it has no
-  // opinion on the roster. "Finish Registering" is the one survey where
-  // being Verified actually MEANS something beyond the response itself:
-  // this is the ONE moment a Responders row for this person gets created
-  // at all. See approveRegistration_, RegisterCode.gs.
-  if (surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID) {
-    // Use the FINAL Designation/Role as the approver is leaving them (they
-    // may have corrected the self-claimed answer right here before
-    // approving) - not the original self-claim, which was only ever needed
-    // to route this response to them in the first place. editedAnswers
-    // always contains every field on screen (see Verify.html's save
-    // handler), so these are populated whether or not the approver
-    // actually touched them.
-    approveRegistration_(check.row, check.headers, email, now,
-      editedAnswers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION], editedAnswers[REGISTER_SURVEY_CONFIG.Q_ROLE]); // RegisterCode.gs
+    const now = new Date();
+    check.sheet.getRange(rowNumber, check.idxStatus + 1).setValue('Verified');
+    if (check.idxVerifiedBy !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedBy + 1).setValue(email);
+    if (check.idxVerifiedAt !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedAt + 1).setValue(now);
+
+    // Ordinary verification only ever marks a response Verified - it has no
+    // opinion on the roster. "Finish Registering" is the one survey where
+    // being Verified actually MEANS something beyond the response itself:
+    // this is the ONE moment a Responders row for this person gets created
+    // at all. See approveRegistration_, RegisterCode.gs.
+    if (surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID) {
+      // Use the FINAL Designation/Role as the approver is leaving them (they
+      // may have corrected the self-claimed answer right here before
+      // approving) - not the original self-claim, which was only ever needed
+      // to route this response to them in the first place. editedAnswers
+      // always contains every field on screen (see Verify.html's save
+      // handler), so these are populated whether or not the approver
+      // actually touched them.
+      approveRegistration_(check.row, check.headers, email, now,
+        editedAnswers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION], editedAnswers[REGISTER_SURVEY_CONFIG.Q_ROLE]); // RegisterCode.gs
+    }
+
+    return { status: 'success' };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
-
-  return { status: 'success' };
 }
 
 /**
@@ -554,13 +571,26 @@ function saveVerification(email, emailToken, whatsappSessionToken, surveyId, row
 function rejectResponse(email, emailToken, whatsappSessionToken, surveyId, rowNumber, comment) {
   requireVerifierAccess_(email, emailToken, whatsappSessionToken);
 
-  const check = loadAndCheckPendingResponse_(email, surveyId, rowNumber);
-  if (!check.ok) return { status: 'error', message: check.message };
+  // Same race as saveVerification (see its comment) - lock the pending-check
+  // and the write together so two near-simultaneous actions on the same row
+  // can't both slip past the "not yet actioned" check.
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (e) {
+    return { status: 'error', message: 'Another approval action is already in progress for this response - please try again in a few seconds.' };
+  }
+  try {
+    const check = loadAndCheckPendingResponse_(email, surveyId, rowNumber);
+    if (!check.ok) return { status: 'error', message: check.message };
 
-  check.sheet.getRange(rowNumber, check.idxStatus + 1).setValue('Rejected');
-  if (check.idxVerifiedBy !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedBy + 1).setValue(email);
-  if (check.idxVerifiedAt !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedAt + 1).setValue(new Date());
-  if (check.idxComment !== -1) check.sheet.getRange(rowNumber, check.idxComment + 1).setValue(comment || '');
+    check.sheet.getRange(rowNumber, check.idxStatus + 1).setValue('Rejected');
+    if (check.idxVerifiedBy !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedBy + 1).setValue(email);
+    if (check.idxVerifiedAt !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedAt + 1).setValue(new Date());
+    if (check.idxComment !== -1) check.sheet.getRange(rowNumber, check.idxComment + 1).setValue(comment || '');
 
-  return { status: 'success' };
+    return { status: 'success' };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
 }
