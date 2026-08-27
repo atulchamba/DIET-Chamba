@@ -594,6 +594,20 @@ function submitSurveyResponse(payload) {
         : 'A response to this survey has already been submitted using this Email ID or WhatsApp Number.' };
     }
 
+    // Re-checked here, inside the same lock, in addition to
+    // handleRegisterKeyword_'s own check at "register <code> ..." message
+    // time (Auth.gs) - that earlier check can't catch two people racing to
+    // submit against the SAME teacher code, since each gets their own
+    // continue-link email and actually writes their response (and this
+    // code) only later, here, at whatever pace each of them fills out the
+    // form. sheetHasResponseFrom_ above doesn't cover this either - it
+    // dedupes by email/WhatsApp, not by staff code, so two different
+    // people (or the same person under two different emails) using the
+    // same code would otherwise both sail through it.
+    if (payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID && payload.staffCode && isNationalCodeAlreadyUsed_(payload.staffCode)) { // RegisterCode.gs
+      return { status: 'error', message: 'That teacher code has already been used for a registration. If that wasn\'t you, contact Atul Mahajan, DIET Chamba @ 78762 48058.' };
+    }
+
     const mobile = payload.responder.mobile || '';
 
     // The Designation/Role portion is matched to whichever layout THIS
@@ -961,9 +975,40 @@ function getOrCreateSurveyResponseSheet_(surveyId, def) {
     return existingCentralSheet; // legacy survey - already has responses here from before this feature existed
   }
 
-  const newSs = createExternalResponseSpreadsheet_(surveyId);
-  recordResponseSpreadsheetLink_(surveyId, newSs);
-  return getOrCreateResponseTabInSpreadsheet_(newSs, surveyId, def);
+  // Neither a recorded external spreadsheet nor a legacy central sheet
+  // exists YET, as far as the two checks above could tell - but this is
+  // exactly the situation where a genuinely concurrent first response to
+  // this same brand-new survey could be running this same fallback right
+  // now. Lock, then re-check getRecordedResponseSpreadsheetId_ once more
+  // before actually creating anything: if the other request already
+  // finished (it populates the cache in recordResponseSpreadsheetLink_
+  // before releasing), we use what it created instead of also creating our
+  // own - otherwise two simultaneous first responses would each create
+  // their own spreadsheet, and whichever recordResponseSpreadsheetLink_
+  // call runs second would silently orphan the other's response in a
+  // spreadsheet nothing will ever look at again.
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (e) {
+    throw new Error('Could not set up this survey\'s response storage right now - please try submitting again in a few seconds.');
+  }
+  try {
+    const recheckedId = getRecordedResponseSpreadsheetId_(surveyId);
+    if (recheckedId) {
+      try {
+        return getOrCreateResponseTabInSpreadsheet_(SpreadsheetApp.openById(recheckedId), surveyId, def);
+      } catch (e) {
+        Logger.log('Recorded response spreadsheet for "' + surveyId + '" (' + recheckedId + ') could not be opened - falling back to creating a new one: ' + e);
+      }
+    }
+
+    const newSs = createExternalResponseSpreadsheet_(surveyId);
+    recordResponseSpreadsheetLink_(surveyId, newSs);
+    return getOrCreateResponseTabInSpreadsheet_(newSs, surveyId, def);
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
 }
 
 // ============================================================
