@@ -290,9 +290,10 @@ function syncRegisterCheckboxOptions_() {
   groups[REGISTER_SURVEY_CONFIG.Q_ROLE] = staffTypeDesignations;
   groups[REGISTER_SURVEY_CONFIG.Q_SUBJECTS] = getSubjectNameOptions_();
   // -3/-2/-1 are the pre-primary levels (Nursery/LKG/UKG) some Primary
-  // schools (School_Category_Code 1, "GPS") run below Class 1 - see
-  // SCHOOL_CATEGORY_CLASS_RANGE_ below, which is what actually offers them
-  // for a given school's Category once selected.
+  // schools (School_Category_Code 1, "GPS") run below Class 1 - see the
+  // "Categories" sheet's Classes column (getCategoryInfoMap_ below), which
+  // is what actually offers them for a given school's Category once
+  // selected.
   groups[REGISTER_SURVEY_CONFIG.Q_CLASSES] = ['-3', '-2', '-1'].concat(Array.from({ length: 12 }, (_, i) => String(i + 1)));
 
   const optionsSheet = mustGetSheet_(CONFIG.OPTIONS_SHEET_NAME);
@@ -706,24 +707,76 @@ function translateStaffTypeToDesignation_(staffType, schoolCategoryCode) {
 
 // UDISE code legend for the School_Category_Code column (present natively
 // on both Teachers and Schools, straight from the UDISE+ export), per DIET
-// Chamba's own data dictionary - used to make "Schools"'s own
-// School_Category_Label column (buildSchoolsCategoryData_ below) human-
-// readable; every
-// internal comparison (the category-5 Cluster Head rule in
-// translateStaffTypeToDesignation_) keeps using the raw numeric code
-// unchanged, so relabeling here can't affect routing/seniority logic.
-const SCHOOL_CATEGORY_LABELS_ = {
-  '1': 'Primary School (Classes 1-5)',
-  '2': 'Middle (1 to 8)',
-  '4': 'Government Middle School (Classes 6 to 8)',
-  '5': 'Government Senior Secondary School (Classes 6 to 12)',
-  '7': 'Government High School (Classes 6 to 10)'
-};
+// Chamba's own data dictionary - hand-maintained on a "Categories" sheet
+// (School_Category_Code | School_Category_Label | Classes) in the SAME
+// spreadsheet "Schools" itself lives in (getSchoolsSheet_, Utilities.gs -
+// respects the Schools Data migration automatically, same as every other
+// Schools-adjacent lookup here), instead of hardcoded in this file - same
+// "sheet is the source of truth, code just reads it" convention as
+// StaffTypeApprover. Every internal comparison (the category-5 Cluster Head
+// rule in translateStaffTypeToDesignation_) keeps using the raw numeric
+// code unchanged, so relabeling a row here can't affect routing/seniority
+// logic - this only feeds the human-readable Label/Classes columns
+// buildSchoolsCategoryData_ below writes onto "Schools".
+const CATEGORIES_SHEET_NAME_ = 'Categories';
 
-/** Falls back to the raw code itself if it's not in the legend, rather than blanking/dropping the row - an unrecognized code is still worth keeping visible for review. */
-function schoolCodeLabel_(map, code) {
-  const key = normalizeCode_(code); // Markscode.gs
-  return map[key] || key;
+// Auto-seeded onto a brand-new Categories sheet the first time
+// getCategoriesSheet_ is called and finds none - the same 5 categories this
+// project always had (previously hardcoded, now just this sheet's starting
+// data), so switching to a sheet-driven lookup is a like-for-like swap with
+// no behavior change until someone actually edits the sheet. Classes is
+// stored pre-joined, in the exact semicolon format buildSchoolsCategoryData_
+// writes onto each school's own Classes column - -3/-2/-1 are the
+// pre-primary Nursery/LKG/UKG levels some Primary schools run below Class 1.
+const CATEGORIES_SEED_ = [
+  ['1', 'Primary School (Classes 1-5)', '-3;-2;-1;1;2;3;4;5'],
+  ['2', 'Middle (1 to 8)', '1;2;3;4;5;6;7;8'],
+  ['4', 'Government Middle School (Classes 6 to 8)', '6;7;8'],
+  ['5', 'Government Senior Secondary School (Classes 6 to 12)', '6;7;8;9;10;11;12'],
+  ['7', 'Government High School (Classes 6 to 10)', '6;7;8;9;10']
+];
+
+/** Single point of access for the "Categories" sheet - creates it (with the header row and CATEGORIES_SEED_'s starting rows) the first time it's needed, in the same spreadsheet "Schools" lives in. */
+function getCategoriesSheet_() {
+  const ss = getSchoolsSheet_().getParent(); // Utilities.gs
+  let sheet = ss.getSheetByName(CATEGORIES_SHEET_NAME_);
+  if (!sheet) {
+    sheet = ss.insertSheet(CATEGORIES_SHEET_NAME_);
+    sheet.appendRow(['School_Category_Code', 'School_Category_Label', 'Classes']);
+    sheet.setFrozenRows(1);
+    CATEGORIES_SEED_.forEach(row => sheet.appendRow(row));
+  }
+  return sheet;
+}
+
+/**
+ * School_Category_Code -> { label, classes: [...] }, read fresh from the
+ * Categories sheet on every call - it's only ever a handful of rows (one
+ * per School Category, not one per school), so this isn't worth caching the
+ * way per-school-row lookups are elsewhere in this project. Used by
+ * buildSchoolsCategoryData_ below; a code with no matching row here just
+ * gets an empty classes list from the caller's own fallback (see there),
+ * same "keep an unrecognized code visible for review rather than guessing"
+ * convention this replaced.
+ */
+function getCategoryInfoMap_() {
+  const sheet = getCategoriesSheet_();
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0] || [];
+  const idxCode = headers.indexOf('School_Category_Code');
+  const idxLabel = headers.indexOf('School_Category_Label');
+  const idxClasses = headers.indexOf('Classes');
+  const map = {};
+  if (idxCode === -1) return map;
+  values.slice(1).forEach(r => {
+    const code = normalizeCode_(r[idxCode]); // Markscode.gs
+    if (!code) return;
+    map[code] = {
+      label: idxLabel !== -1 ? String(r[idxLabel] || '').trim() : '',
+      classes: idxClasses !== -1 ? String(r[idxClasses] || '').split(';').map(s => s.trim()).filter(Boolean) : []
+    };
+  });
+  return map;
 }
 
 const STAFF_TYPE_APPROVER_SHEET_ = 'StaffTypeApprover';
@@ -973,14 +1026,15 @@ function getStaffTypeDesignationOptions_() {
  * see getSchoolsData_, Utilities.gs) with three extra columns computed from
  * ITS OWN native School_Category_Code (already present straight from the
  * UDISE+ export - no Teachers join needed here at all):
- *   - School_Category_Label: schoolCodeLabel_(SCHOOL_CATEGORY_LABELS_, ...)
- *     - human-readable, for a person skimming the sheet.
- *   - Classes: SCHOOL_CATEGORY_CLASS_RANGE_ below, expanded and
- *     semicolon-joined - what getClassOptionsForSchool serves as-is.
+ *   - School_Category_Label and Classes: looked up from the "Categories"
+ *     sheet (getCategoryInfoMap_ above) by matching School_Category_Code -
+ *     hand-maintained there, not hardcoded in this file.
  *   - Designations: getStaffTypesForCategory_(category), semicolon-joined -
  *     raw Staff_Type codes (still needs translateStaffTypeToDesignation_ +
  *     EXCLUDED_STAFF_TYPES_ filtering at read time - see
- *     getDesignationOptionsForSchool below), not display labels.
+ *     getDesignationOptionsForSchool below), not display labels. Already
+ *     hand-maintained on StaffTypeApprover rather than hardcoded, same as
+ *     Categories now is - this was never a hardcoded dictionary.
  * Writes IN PLACE onto whichever school rows already exist (adding the
  * three columns at the end of the sheet the first time this runs, if
  * they're not already there) - every other column on "Schools" is left
@@ -989,8 +1043,8 @@ function getStaffTypeDesignationOptions_() {
  * from Teachers, Category/Classes/Designations now live directly on the
  * same "Schools" rows the Location picker already reads, and
  * getSchoolsData_ (Utilities.gs) caches all of it together in one read.
- * Re-run whenever StaffTypeApprover changes, or after "Schools" itself is
- * refreshed with newer UDISE+ data.
+ * Re-run whenever Categories or StaffTypeApprover changes, or after
+ * "Schools" itself is refreshed with newer UDISE+ data.
  */
 function buildSchoolsCategoryData_() {
   const ui = SpreadsheetApp.getUi();
@@ -1036,11 +1090,13 @@ function buildSchoolsCategoryData_() {
     return designationsByCategory_[category];
   };
 
+  const categoryInfo = getCategoryInfoMap_(); // this file, above - reads the "Categories" sheet instead of a hardcoded dictionary
   const labelOut = [], classesOut = [], designationsOut = [];
   categoryValues.forEach(r => {
     const category = normalizeCode_(r[0]); // Markscode.gs
-    labelOut.push([schoolCodeLabel_(SCHOOL_CATEGORY_LABELS_, category)]);
-    classesOut.push([classListForCategory_(category).join(';')]);
+    const info = categoryInfo[category];
+    labelOut.push([info ? info.label : category]); // unrecognized code -> fall back to the raw code itself, kept visible for review rather than blanked
+    classesOut.push([info ? info.classes.join(';') : '']);
     designationsOut.push([designationsFor_(category)]);
   });
 
@@ -1095,34 +1151,6 @@ function getDesignationOptionsForSchool(schoolCode) {
   });
 
   return { designations: designations };
-}
-
-// Class range each School_Category_Code offers by default, straight out of
-// the readable labels already in SCHOOL_CATEGORY_LABELS_ above (e.g. "5" =
-// "Government Senior Secondary School (Classes 6 to 12)" -> [6, 12]) - used
-// only by buildSchoolsCategoryData_ above, to derive each school's own
-// Classes column value. getClassOptionsForSchool below no longer consults
-// this directly - it reads whatever ended up on that school's own row,
-// which is what lets one atypical school someday carry a Classes list that
-// differs from its Category's usual range, by hand-editing just that cell.
-const SCHOOL_CATEGORY_CLASS_RANGE_ = {
-  '1': [-3, 5],  // Primary School (GPS) - includes pre-primary Nursery/LKG/UKG (-3/-2/-1)
-  '2': [1, 8],   // Middle
-  '4': [6, 8],   // Government Middle School
-  '5': [6, 12],  // Government Senior Secondary School
-  '7': [6, 10]   // Government High School
-};
-
-/** Expands a School_Category_Code's [min,max] range (SCHOOL_CATEGORY_CLASS_RANGE_ above) into actual class value strings, skipping 0 - no "Class 0" exists, so pre-primary (-3/-2/-1) jumps straight to 1. Returns [] for an unrecognized/missing category. Used only by buildSchoolsCategoryData_ above. */
-function classListForCategory_(categoryCode) {
-  const range = categoryCode ? SCHOOL_CATEGORY_CLASS_RANGE_[categoryCode] : null;
-  if (!range) return [];
-  const classes = [];
-  for (let c = range[0]; c <= range[1]; c++) {
-    if (c === 0) continue; // no "Class 0" - pre-primary jumps straight from -1 to 1
-    classes.push(String(c));
-  }
-  return classes;
 }
 
 /**

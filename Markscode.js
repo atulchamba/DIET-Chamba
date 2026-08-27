@@ -79,7 +79,7 @@
 const MARKS_CONFIG = {
   STUDENTS_SHEET: 'Students',     // Student ID | Roll Number | Name | School Code | Class | Section | Gender | Status | Subjects (electives, semicolon-separated Subject Codes)
   SUBJECTS_SHEET: 'Subjects',     // Subject Code | Subject Name | Short Name | Classes (semicolon-separated, e.g. "6; 7; 8") | Compulsory (Yes/No) | Stream | <Exam Name 1> | <Exam Name 2> | ... - one row per subject; each exam gets its own column (headed with that exam's exact name) holding that subject's Maximum Marks for that exam, blank = not offered in that exam
-  EXAMS_SHEET: 'Exams',           // Exam ID | Exam Name | Academic Session | Max Marks Default | Active | Last Date | Designation (semicolon-separated, blank = open to all who are otherwise scoped in - see examEligible_) | Title (optional, public-facing name shown to responders instead of Exam Name - same convention as Surveys.Title) | Schools/Blocks/Clusters/Classes/School Categories (each semicolon-separated, blank = no restriction on that dimension - see examLocationEligible_; hard-blocks loading the grid at all, unlike Designation - School Categories holds raw School_Category_Code values, e.g. "1", "5", "7", NOT the readable SCHOOL_CATEGORY_LABELS_ text) | Subjects (semicolon-separated Subject Codes or Names, blank = every subject - see filterSubjectsForExam_; narrows which subject columns appear, doesn't block loading)
+  EXAMS_SHEET: 'Exams',           // Exam ID | Exam Name | Academic Session | Max Marks Default | Active | Last Date | Designation (semicolon-separated, blank = open to all who are otherwise scoped in - see examEligible_) | Title (optional, public-facing name shown to responders instead of Exam Name - same convention as Surveys.Title) | Schools/Blocks/Clusters/Classes/School Categories (each semicolon-separated, blank = no restriction on that dimension - see examLocationEligible_; hard-blocks loading the grid at all, unlike Designation - School Categories holds raw School_Category_Code values, e.g. "1", "5", "7", NOT the readable School_Category_Label text from the "Categories" sheet) | Subjects (semicolon-separated Subject Codes or Names, blank = every subject - see filterSubjectsForExam_; narrows which subject columns appear, doesn't block loading)
   MARKS_SHEET_PREFIX: 'Marks_',
   MARKS_META_COLS: ['Student ID', 'Student Name', 'School Code', 'School Name', 'Block', 'Cluster', 'Section', 'Gender', 'Status'],
   EXAM_COLS: ['Exam ID', 'Exam Name'],
@@ -596,8 +596,8 @@ function parseExamRestrictionColumn_(rawValues, mapFn) {
  * schools/blocks/clusters/classes/schoolCategories: each an { included,
  * excluded } pair (see parseExamRestrictionColumn_) of School Codes/Block
  * names/Cluster names/class numbers/School_Category_Codes (raw codes -
- * "1", "5", "7" - NOT the readable SCHOOL_CATEGORY_LABELS_ text, see
- * RegisterCode.gs) - for an exam being collected only at (or excluding) a
+ * "1", "5", "7" - NOT the readable School_Category_Label text from the
+ * "Categories" sheet, see RegisterCode.gs) - for an exam being collected only at (or excluding) a
  * handful of schools/blocks/clusters/classes/school-categories rather than
  * district-wide (e.g. a pilot, a make-up exam, or "every Block except
  * one"). Both empty on any one dimension = no restriction there, same
