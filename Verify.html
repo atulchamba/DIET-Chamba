@@ -1,0 +1,443 @@
+<!--
+  Verify.html - lets the correct approver (per the StaffTypeApprover sheet)
+  review and approve pending responses to any "Require Verification" survey. Reached
+  via <yourWebAppUrl>?app=verify. Eligibility is computed dynamically per
+  response (see VerifyCode.gs) - there's no fixed "Verifier" role to
+  assign.
+
+  Uses the SAME "mydata"-via-WhatsApp verification as every other app in
+  this project (see Auth.gs).
+-->
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    :root { --green: #15803d; --green-dark: #14532d; --border: #e5e7eb; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; margin: 0; background: #f8f9fa; color: #1f2937; }
+    .topbar { background: var(--green); color: #fff; padding: 14px 20px; font-size: 18px; font-weight: 500; }
+    .org-header { max-width: 620px; margin: 0 auto; text-align: center; padding: 14px 20px 16px; border-bottom: 3px solid var(--green); background: #fff; }
+    .org-header .org-name { font-size: 20px; font-weight: 800; color: var(--green-dark); }
+    .org-header .org-location { font-size: 12px; font-weight: 700; color: #4b5563; text-transform: uppercase; letter-spacing: 2px; margin-top: 6px; }
+    .identity-strip { max-width: 620px; margin: 0 auto; text-align: center; font-size: 12.5px; color: #4b5563; padding: 8px 12px 0; }
+    .wrap { max-width: 720px; margin: 24px auto; padding: 0 16px 60px; }
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0 0 4px; color: var(--green-dark); }
+    h2 { font-size: 16px; margin: 0 0 12px; color: var(--green-dark); }
+    .hint { font-size: 13px; color: #6b7280; margin: 0 0 12px; }
+    label { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 4px; }
+    input[type=text], input[type=email], input[type=date], input[type=number], select, textarea {
+      width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 14px;
+      border: 1px solid var(--border); border-radius: 6px; font-family: inherit;
+    }
+    textarea { min-height: 70px; resize: vertical; }
+    .btn { display: inline-block; padding: 10px 16px; font-size: 14px; font-weight: 600; border: none; border-radius: 6px; cursor: pointer; text-decoration: none; }
+    .btn-primary { background: var(--green); color: #fff; }
+    .btn-secondary { background: #e5e7eb; color: #1f2937; }
+    .btn-danger { background: #fee2e2; color: #b91c1c; }
+    .btn-small { padding: 6px 10px; font-size: 12.5px; }
+    .status { font-size: 13px; margin-top: 8px; }
+    .status.ok { color: var(--green-dark); }
+    .status.err { color: #b91c1c; }
+    .pending-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); gap: 10px; }
+    .pending-item:last-child { border-bottom: none; }
+    .pending-meta { font-size: 12.5px; color: #6b7280; margin-top: 2px; }
+    .answer-block { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; background: #fafafa; }
+    a.link { color: #1d4ed8; text-decoration: underline; cursor: pointer; }
+    /* Same markup/classes as Index.html's CHECKBOX question rendering, on
+       purpose - a reviewer editing a checkbox answer here gets the exact
+       same click-to-toggle widget the responder originally saw, instead of
+       a free-text field where retyping the semicolon-joined value risks
+       introducing the very typos this was meant to avoid. */
+    .checkbox-group { display: flex; gap: 18px; flex-wrap: wrap; padding: 4px 0 2px; }
+    .radio-option { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: normal; margin: 0; }
+    .radio-option input { width: 20px; height: 20px; margin: 0; }
+    /* Confirmation shown after Verify/Reject succeeds - same visual language as
+       the responder-facing success card in Index.html, so "your action went
+       through" reads consistently across every app in this project. */
+    .success-card {
+      display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+      background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 28px 20px;
+    }
+    .success-card .success-icon {
+      width: 48px; height: 48px; border-radius: 50%; background: var(--green); color: #fff;
+      display: flex; align-items: center; justify-content: center; font-size: 26px; flex-shrink: 0;
+    }
+    .success-card .success-title { font-size: 17px; font-weight: 700; color: var(--green-dark); }
+    .success-card .success-sub { font-size: 13.5px; font-weight: 400; color: #4b5563; }
+  </style>
+</head>
+<body>
+
+<div class="org-header">
+  <div class="org-name">District Institute of Education and Training</div>
+  <div class="org-location">Chamba &middot; Himachal Pradesh</div>
+</div>
+<div id="identityStrip" class="identity-strip" style="display:none;"></div>
+<div class="topbar">Verify Responses</div>
+
+<div class="wrap" id="loginWrap">
+  <div id="deviceCheckingNote" class="card">
+    <p class="hint" style="margin:0; text-align:center;">Checking for a remembered device&hellip;</p>
+  </div>
+
+  <div class="card" id="notVerifiedNotice" style="display:none;">
+    <h2>Get Started</h2>
+    <p class="hint">To verify responses, message <b>mydata</b> to our WhatsApp 78762 48058 number from your <b>own registered WhatsApp number</b>. We'll email you a link to continue.</p>
+    <a href="#" id="waStartLink" class="btn btn-primary" style="display:block; text-align:center; text-decoration:none; box-sizing:border-box; opacity:0.55; pointer-events:none;">Preparing&hellip;</a>
+    <div id="waStartMsg" class="status"></div>
+  </div>
+  <div id="waLinkVerifiedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:var(--green-dark); font-weight:600;">
+    <span>&check; Verified via WhatsApp - your Email and WhatsApp number are both confirmed.</span>
+  </div>
+  <div id="deviceRememberedNotice" style="display:none; align-items:flex-start; gap:8px; margin-top:6px; margin-bottom:8px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:12.5px; color:#78350f;">
+    <span>This device will stay signed in until you close this browser tab - <b>don't use this on a shared or school computer</b>. <button type="button" id="forgetDeviceNowBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:12.5px; padding:0; font-weight:600;">Forget this device now</button></span>
+  </div>
+  <div id="deviceRememberedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:#6b7280;">
+    <span>&check; Recognized this device - logged in automatically.</span>
+    <button type="button" id="forgetDeviceBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:13px; padding:0;">Not you? Forget this device</button>
+  </div>
+</div>
+
+<div class="wrap" id="appWrap" style="display:none;">
+  <div class="card" id="notEligibleCard" style="display:none;">
+    <h2>Nothing To Verify</h2>
+    <p class="hint" id="notEligibleMsg">You are not authorised to verify any responses right now.</p>
+  </div>
+
+  <div id="listScreen" style="display:none;">
+    <div class="card">
+      <h1>Pending Verifications</h1>
+      <p class="hint">Responses awaiting your review, across every survey that requires it.</p>
+      <div id="pendingList"></div>
+    </div>
+  </div>
+
+  <div id="detailScreen" style="display:none;"></div>
+</div>
+
+<script>
+  const CONTINUE_TOKEN = <?!= JSON.stringify(continueToken || '') ?>;
+  const DEVICE_TOKEN_STORAGE_KEY = 'dietChambaDeviceToken';
+  const STATE = { email: '', emailToken: '', waToken: '' };
+
+  function setStatus(id, msg, cls) {
+    const el = document.getElementById(id);
+    el.textContent = msg;
+    el.className = 'status' + (cls ? ' ' + cls : '');
+  }
+
+  /**
+   * Replaces detailScreen with a confirmation card after Verify/Reject
+   * succeeds, instead of the old "flash a line of green text, then
+   * immediately jump back to the list" behavior - the reviewer gets a
+   * clear, un-missable confirmation their action actually went through
+   * (title/sub are already-escaped strings, safe to drop straight into
+   * innerHTML). Stays until they choose to go back, same as the
+   * responder-facing success screen in Index.html.
+   */
+  function showActionConfirmation_(title, sub) {
+    const screen = document.getElementById('detailScreen');
+    screen.innerHTML =
+      '<div class="card">' +
+        '<div class="success-card">' +
+          '<div class="success-icon">&check;</div>' +
+          '<div class="success-title">' + title + '</div>' +
+          '<div class="success-sub">' + sub + '</div>' +
+        '</div>' +
+        '<button class="btn btn-primary" id="backToListAfterActionBtn" type="button" style="margin-top:16px; width:100%;">Back to Pending List</button>' +
+      '</div>';
+    document.getElementById('backToListAfterActionBtn').addEventListener('click', loadList_);
+  }
+  /** Compact identity line below the org header, once verified - see the matching function in Index.html for the full explanation; identical behavior here. */
+  function showIdentityStrip_(identity) {
+    if (!identity || !identity.name) return;
+    const parts = [identity.name];
+    if (identity.designation) parts.push('(' + identity.designation + ')');
+    if (identity.schoolName) parts.push(identity.schoolName + (identity.schoolCode ? ' (' + identity.schoolCode + ')' : ''));
+    if (identity.block) parts.push(identity.block);
+    parts.push('Chamba');
+    const el = document.getElementById('identityStrip');
+    el.textContent = parts.join(', ');
+    el.style.display = 'block';
+  }
+  function escapeXml_(str) {
+    return String(str == null ? '' : str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+
+  // ---------------- LOGIN (same pattern as Builder.html/MarksIndex.html) ----------------
+  function tryDeviceLogin_() {
+    let token;
+    try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) { token = null; }
+    if (!token) { showNormalLogin_(); return; }
+
+    google.script.run.withSuccessHandler(function (res) {
+      if (!res.valid) {
+        try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+        showNormalLogin_();
+        return;
+      }
+      STATE.email = res.email;
+      STATE.emailToken = res.emailToken;
+      STATE.waToken = res.waToken;
+      showIdentityStrip_(res.identity);
+      document.getElementById('deviceRememberedRow').style.display = 'flex';
+      enterApp();
+    }).withFailureHandler(function () { showNormalLogin_(); })
+      .verifyDeviceToken(token);
+  }
+
+  function showNormalLogin_() {
+    document.getElementById('deviceCheckingNote').style.display = 'none';
+    document.getElementById('notVerifiedNotice').style.display = 'block';
+    prepareWhatsAppLink_();
+  }
+
+  tryDeviceLogin_();
+
+  function prepareWhatsAppLink_() {
+    const waStartLink = document.getElementById('waStartLink');
+    google.script.run.withSuccessHandler(function (businessNumber) {
+      if (!businessNumber) {
+        setStatus('waStartMsg', 'Server not configured: missing WhatsApp business number.', 'err');
+        return;
+      }
+      waStartLink.href = 'https://wa.me/' + businessNumber + '?text=' + encodeURIComponent('mydata');
+      waStartLink.target = '_blank';
+      waStartLink.textContent = 'Open WhatsApp';
+      waStartLink.style.opacity = '1';
+      waStartLink.style.pointerEvents = 'auto';
+    }).withFailureHandler(function (err) { setStatus('waStartMsg', 'Error: ' + err.message, 'err'); }).getBusinessNumber();
+  }
+
+  function tryContinueTokenLogin_() {
+    if (!CONTINUE_TOKEN) return;
+    google.script.run.withSuccessHandler(function (res) {
+      if (STATE.emailToken) return;
+      if (!res.valid) return;
+
+      STATE.email = res.email;
+      STATE.emailToken = res.emailToken;
+      STATE.waToken = res.waToken;
+      showIdentityStrip_(res.identity);
+
+      document.getElementById('notVerifiedNotice').style.display = 'none';
+      document.getElementById('waLinkVerifiedRow').style.display = 'flex';
+
+      google.script.run
+        .withSuccessHandler(function (deviceRes) {
+          if (deviceRes.status === 'success' && deviceRes.token) {
+            try {
+              sessionStorage.setItem(DEVICE_TOKEN_STORAGE_KEY, deviceRes.token);
+              document.getElementById('deviceRememberedNotice').style.display = 'flex';
+            } catch (e) {}
+          }
+        })
+        .withFailureHandler(function () {})
+        .issueDeviceToken(STATE.email, STATE.emailToken, STATE.waToken);
+
+      enterApp();
+    }).withFailureHandler(function () {}).verifyContinueToken(CONTINUE_TOKEN);
+  }
+  tryContinueTokenLogin_();
+
+  document.getElementById('forgetDeviceBtn').addEventListener('click', forgetThisDevice_);
+  document.getElementById('forgetDeviceNowBtn').addEventListener('click', forgetThisDevice_);
+  function forgetThisDevice_() {
+    let token;
+    try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+    try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+    if (token) google.script.run.withFailureHandler(function () {}).forgetDeviceToken(token);
+    location.reload();
+  }
+
+  // ---------------- ENTER APP ----------------
+  function enterApp() {
+    document.getElementById('loginWrap').style.display = 'none';
+    document.getElementById('appWrap').style.display = 'block';
+    loadList_();
+  }
+
+  // ---------------- LIST ----------------
+  function loadList_() {
+    document.getElementById('notEligibleCard').style.display = 'none';
+    document.getElementById('detailScreen').style.display = 'none';
+    document.getElementById('detailScreen').innerHTML = '';
+    document.getElementById('listScreen').style.display = 'none';
+
+    google.script.run
+      .withSuccessHandler(function (items) {
+        if (!items.length) {
+          document.getElementById('notEligibleCard').style.display = 'block';
+          document.getElementById('notEligibleMsg').textContent = 'Nothing pending right now - either everything is verified, or nothing in your coverage is waiting for review.';
+          return;
+        }
+        document.getElementById('listScreen').style.display = 'block';
+
+        // "Finish Registering" (REGISTER_SURVEY_CONFIG.SURVEY_ID,
+        // RegisterCode.gs) items are account APPROVALS, not ordinary survey
+        // review - grouped into their own section with approval-specific
+        // wording, same way the picker (Index.html) separates Survey
+        // Builder/Reviews/Approvals into distinct groups.
+        const approvals = items.filter(function (item) { return item.surveyId === 'Register'; });
+        const reviews = items.filter(function (item) { return item.surveyId !== 'Register'; });
+
+        function renderGroup_(groupItems, heading, buttonLabel, nameOverride) {
+          if (!groupItems.length) return '';
+          return '<h2 style="margin-top:16px;">' + heading + '</h2>' +
+            groupItems.map(function (item) {
+              const i = items.indexOf(item);
+              return '<div class="pending-item">' +
+                '<div><b>' + escapeXml_(nameOverride || item.surveyName) + '</b>' +
+                '<div class="pending-meta">' + escapeXml_(item.responderEmail) + ' - ' + escapeXml_(item.responderDesignation || item.responderRole) + '</div>' +
+                '<div class="pending-meta">Submitted ' + escapeXml_(item.submittedAt) + '</div></div>' +
+                '<button class="btn btn-secondary btn-small" data-i="' + i + '">' + buttonLabel + '</button>' +
+                '</div>';
+            }).join('');
+        }
+
+        const list = document.getElementById('pendingList');
+        list.innerHTML =
+          renderGroup_(approvals, 'Approvals', 'Approve', 'Finish Approving') +
+          renderGroup_(reviews, 'Reviews', 'Review');
+
+        list.querySelectorAll('button[data-i]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const item = items[Number(btn.dataset.i)];
+            loadDetail_(item.surveyId, item.rowNumber);
+          });
+        });
+      })
+      .withFailureHandler(function (err) {
+        document.getElementById('notEligibleCard').style.display = 'block';
+        document.getElementById('notEligibleMsg').textContent = err.message;
+      })
+      .getPendingVerificationsForVerifier(STATE.email, STATE.emailToken, STATE.waToken);
+  }
+
+  // ---------------- DETAIL / EDIT ----------------
+  function loadDetail_(surveyId, rowNumber) {
+    google.script.run
+      .withSuccessHandler(renderDetail_)
+      .withFailureHandler(function (err) { alert(err.message); loadList_(); })
+      .getResponseForVerification(STATE.email, STATE.emailToken, STATE.waToken, surveyId, rowNumber);
+  }
+
+  function renderDetail_(resp) {
+    document.getElementById('listScreen').style.display = 'none';
+    const screen = document.getElementById('detailScreen');
+    screen.style.display = 'block';
+
+    // Must match REGISTER_SURVEY_CONFIG.SURVEY_ID (RegisterCode.gs) -
+    // "Verifying" a survey response and "approving" a person's account are
+    // conceptually different actions even though they're the exact same
+    // button/click/saveVerification call under the hood, so the label
+    // adapts to which one this actually is.
+    const isRegisterSurvey = resp.surveyId === 'Register';
+
+    let html = '<div class="card">';
+    html += '<h1>' + escapeXml_(isRegisterSurvey ? 'Finish Approving' : resp.surveyName) + '</h1>';
+    html += '<p class="hint">' + escapeXml_(resp.responderEmail) + ' - ' + escapeXml_(resp.responderDesignation || resp.responderRole) + '</p>';
+    html += '</div>';
+
+    html += '<div class="card"><h2>Answers</h2>';
+    resp.answers.forEach(function (a) {
+      html += '<div class="answer-block"><label>' + escapeXml_(a.question) + '</label>';
+      if (a.type === 'PICTURE') {
+        html += a.value
+          ? '<a class="link" href="' + escapeXml_(a.value) + '" target="_blank">View uploaded file</a><p class="hint" style="margin-top:6px;">Pictures can\'t be edited here - contact the responder directly if it needs to change.</p>'
+          : '<p class="hint">No file uploaded.</p>';
+      } else if (a.type === 'TEXTAREA') {
+        html += '<textarea class="ans-edit" data-qid="' + a.questionId + '">' + escapeXml_(a.value) + '</textarea>';
+      } else if (a.type === 'DROPDOWN' || a.type === 'RADIO') {
+        html += '<select class="ans-edit" data-qid="' + a.questionId + '">' +
+          a.options.map(function (o) { return '<option value="' + escapeXml_(o) + '"' + (o === a.value ? ' selected' : '') + '>' + escapeXml_(o) + '</option>'; }).join('') +
+          '</select>';
+      } else if (a.type === 'CHECKBOX') {
+        // Pre-checked from the semicolon-joined current value, same
+        // separator convention as everywhere else CHECKBOX answers are
+        // stored in this project (see parseResponderRoleList_, Utilities.gs).
+        // Deliberately NOT class="ans-edit" - the save handler below
+        // collects checkbox-group answers separately from other field types.
+        const currentValues = String(a.value || '').split(';').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+        html += '<div class="checkbox-group ans-checkbox-group" data-qid="' + a.questionId + '">' +
+          a.options.map(function (o) {
+            const checked = currentValues.indexOf(o.trim().toLowerCase()) !== -1 ? ' checked' : '';
+            return '<label class="radio-option"><input type="checkbox" value="' + escapeXml_(o) + '"' + checked + '> ' + escapeXml_(o) + '</label>';
+          }).join('') + '</div>';
+      } else if (a.type === 'DATE') {
+        html += '<input type="date" class="ans-edit" data-qid="' + a.questionId + '" value="' + escapeXml_(a.value) + '">';
+      } else if (a.type === 'NUMBER') {
+        html += '<input type="number" class="ans-edit" data-qid="' + a.questionId + '" value="' + escapeXml_(a.value) + '">';
+      } else {
+        html += '<input type="text" class="ans-edit" data-qid="' + a.questionId + '" value="' + escapeXml_(a.value) + '">';
+      }
+      html += '</div>';
+    });
+    html += '</div>';
+
+    html += '<div class="card">';
+    html += '<button class="btn btn-primary" id="saveVerifyBtn" type="button">' + (isRegisterSurvey ? 'Approve and Save' : 'Verify and Save') + '</button> ';
+    html += '<button class="btn btn-secondary" id="backToListBtn" type="button">Back to List</button>';
+    html += '<div id="verifyStatus" class="status"></div>';
+    html += '</div>';
+
+    html += '<div class="card">';
+    html += '<h2>Reject Instead</h2>';
+    html += '<p class="hint">Use this if the response is wrong in a way you can\'t fix yourself - the original answers are left untouched, and this responder\'s status shows as Rejected rather than Verified.</p>';
+    html += '<label for="rejectComment">Comment <span class="hint" style="display:inline;">(optional)</span></label>';
+    html += '<textarea id="rejectComment" placeholder="Why this is being rejected&hellip;"></textarea>';
+    html += '<button class="btn btn-danger" id="rejectBtn" type="button" style="margin-top:10px;">Reject</button>';
+    html += '<div id="rejectStatus" class="status"></div>';
+    html += '</div>';
+
+    screen.innerHTML = html;
+
+    document.getElementById('backToListBtn').addEventListener('click', loadList_);
+    document.getElementById('saveVerifyBtn').addEventListener('click', function () {
+      const editedAnswers = {};
+      screen.querySelectorAll('.ans-edit').forEach(function (el) { editedAnswers[el.dataset.qid] = el.value; });
+      // CHECKBOX questions render as a group of individual checkboxes (see
+      // renderDetail_ above), not a single .ans-edit element - gathered
+      // separately, joined with "; " to match how every CHECKBOX answer is
+      // stored throughout this project (see Index.html's readAnswers()).
+      screen.querySelectorAll('.ans-checkbox-group').forEach(function (group) {
+        const checked = Array.from(group.querySelectorAll('input[type="checkbox"]:checked')).map(function (c) { return c.value; });
+        editedAnswers[group.dataset.qid] = checked.join('; ');
+      });
+
+      setStatus('verifyStatus', 'Saving&hellip;', '');
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (res.status === 'success') {
+            showActionConfirmation_(
+              isRegisterSurvey ? 'Account approved successfully!' : 'Response verified successfully!',
+              isRegisterSurvey ? 'They now have full access.' : 'Thank you for reviewing "' + escapeXml_(resp.surveyName) + '".'
+            );
+          } else {
+            setStatus('verifyStatus', res.message, 'err');
+          }
+        })
+        .withFailureHandler(function (err) { setStatus('verifyStatus', 'Error: ' + err.message, 'err'); })
+        .saveVerification(STATE.email, STATE.emailToken, STATE.waToken, resp.surveyId, resp.rowNumber, editedAnswers);
+    });
+    document.getElementById('rejectBtn').addEventListener('click', function () {
+      const comment = document.getElementById('rejectComment').value.trim();
+      setStatus('rejectStatus', 'Rejecting&hellip;', '');
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (res.status === 'success') {
+            showActionConfirmation_('Response rejected.', 'The responder\'s status for "' + escapeXml_(resp.surveyName) + '" now shows as Rejected' + (comment ? ', with your comment.' : '.'));
+          } else {
+            setStatus('rejectStatus', res.message, 'err');
+          }
+        })
+        .withFailureHandler(function (err) { setStatus('rejectStatus', 'Error: ' + err.message, 'err'); })
+        .rejectResponse(STATE.email, STATE.emailToken, STATE.waToken, resp.surveyId, resp.rowNumber, comment);
+    });
+  }
+</script>
+
+</body>
+</html>

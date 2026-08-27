@@ -1,0 +1,1355 @@
+<!--
+  Index.html - must be named exactly "Index" in your Apps Script project.
+  Renders either a picker of active surveys, or a specific survey (via ?survey=ID).
+-->
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      background: #f2f4f7;
+      margin: 0;
+      padding: 24px 12px;
+      color: #1f2937;
+      font-size: 16px;
+      line-height: 1.5;
+    }
+    .card {
+      max-width: 620px;
+      margin: 0 auto 24px;
+      background: #fff;
+      border-radius: 10px;
+      padding: 24px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+    }
+    h1 { font-size: 22px; margin: 0 0 8px; color: #14532d; text-align: center; }
+    h2 { font-size: 17px; margin: 0 0 10px; color: #14532d; }
+    p.sub { margin: 0 0 16px; font-size: 15px; color: #6b7280; }
+    label { display: block; font-size: 15px; font-weight: bold; margin: 14px 0 6px; }
+    select, input, textarea {
+      width: 100%; padding: 12px; font-size: 16px;
+      border: 1px solid #d1d5db; border-radius: 6px; background: #fff; font-family: inherit;
+    }
+    textarea { resize: vertical; min-height: 70px; }
+    select:disabled, input:disabled { background: #f3f4f6; color: #9ca3af; }
+    .radio-group, .checkbox-group { display: flex; gap: 18px; flex-wrap: wrap; padding: 4px 0 2px; }
+    .radio-option { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: normal; margin: 0; }
+    .radio-option input { width: 20px; height: 20px; margin: 0; }
+    .q-block { margin-bottom: 6px; }
+    button#submitBtn {
+      margin-top: 10px; width: 100%; padding: 15px; font-size: 17px; font-weight: bold;
+      color: #fff; background: #15803d; border: none; border-radius: 6px; cursor: pointer;
+    }
+    button#submitBtn:disabled { background: #9ca3af; cursor: not-allowed; }
+    #statusMsg { margin-top: 14px; font-size: 14px; text-align: center; }
+    #statusMsg.error { color: #b91c1c; }
+    #statusMsg.success {
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+      background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px;
+      padding: 24px 20px; color: #14532d; font-size: 17px; font-weight: 700;
+    }
+    #statusMsg.success .success-icon {
+      width: 48px; height: 48px; border-radius: 50%; background: #15803d; color: #fff;
+      display: flex; align-items: center; justify-content: center; font-size: 26px; flex-shrink: 0;
+    }
+    #statusMsg.success .success-sub { font-size: 13.5px; font-weight: 400; color: #4b5563; }
+    #loadingMsg { text-align: center; color: #6b7280; font-size: 15px; }
+    .survey-link {
+      display: block; padding: 14px; margin-bottom: 10px; border: 1px solid #e5e7eb;
+      border-radius: 8px; text-decoration: none; color: #1f2937;
+    }
+    .survey-link:hover { border-color: #15803d; background: #f0fdf4; }
+    .survey-link .name { font-weight: bold; font-size: 16px; }
+    .survey-link .date { font-size: 13px; color: #6b7280; margin-top: 4px; }
+    .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; margin-left: 6px; }
+    .badge-active { background: #dcfce7; color: #166534; }
+    .badge-inactive { background: #f3f4f6; color: #6b7280; }
+    .badge-responses { background: #fffbeb; color: #92400e; }
+    .builder-list-item { display: flex; justify-content: space-between; align-items: center; padding: 12px; margin-bottom: 8px; border: 1px solid #e5e7eb; border-radius: 8px; }
+    .builder-list-item .hint { font-size: 12px; color: #6b7280; margin-top: 2px; }
+    .btn-small-link { padding: 6px 10px; font-size: 12.5px; font-weight: 600; border: 1px solid #e5e7eb; border-radius: 6px; text-decoration: none; color: #1f2937; white-space: nowrap; }
+    .org-header {
+      max-width: 620px; margin: 0 auto 18px; text-align: center;
+      padding: 4px 0 16px; border-bottom: 3px solid #15803d;
+    }
+    .org-header .org-name {
+      font-size: 23px; font-weight: 800; color: #14532d; letter-spacing: 0.3px; line-height: 1.35;
+    }
+    .org-header .org-location {
+      font-size: 13px; font-weight: 700; color: #4b5563; text-transform: uppercase;
+      letter-spacing: 2px; margin-top: 6px;
+    }
+    .identity-strip {
+      max-width: 620px; margin: -10px auto 18px; text-align: center;
+      font-size: 12.5px; color: #4b5563; padding: 0 12px;
+    }
+    .selector-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-top: 12px; }
+    .selector-bar .field { flex: 1; min-width: 150px; }
+    .selector-bar label { margin: 0 0 4px; }
+  </style>
+</head>
+<body>
+  <div class="org-header">
+    <div class="org-name">District Institute of Education and Training</div>
+    <div class="org-location">Chamba &middot; Himachal Pradesh</div>
+  </div>
+  <div id="identityStrip" class="identity-strip" style="display:none;"></div>
+  <div id="pickerCard" class="card" style="display:none;">
+    <h1 style="margin:0 0 20px;">Select a survey or exam to begin.</h1>
+    <div id="pickerVerifiedRow" style="display:none; align-items:center; gap:8px; margin-bottom:8px; font-size:13px; color:#166534; font-weight:600;">
+      <span>✓ Verified via WhatsApp - your Email and WhatsApp number are both confirmed. Pick a survey or exam below.</span>
+    </div>
+    <div id="pickerDeviceRememberedNotice" style="display:none; align-items:flex-start; gap:8px; margin-bottom:16px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:12.5px; color:#78350f;">
+      <span>This device will stay signed in until you submit or close this browser tab - <b>don't use this on a shared or school computer</b>. <button type="button" id="forgetDeviceOnPickerBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:12.5px; padding:0; font-weight:600;">Forget this device now</button></span>
+    </div>
+    <div id="pickerBuilderLinkRow" style="display:none; margin-bottom:16px;"></div>
+    <div id="pickerVerifyLinkRow" style="display:none; margin-bottom:16px;"></div>
+    <div id="pickerApprovalsLinkRow" style="display:none; margin-bottom:16px;"></div>
+    <h2>Surveys</h2>
+    <div id="surveyList"></div>
+    <h2 style="margin-top:24px;">Exams (Marks Collection)</h2>
+    <div id="examList"></div>
+  </div>
+
+  <div id="loadingCard" class="card">
+    <div id="loadingMsg">Loading...</div>
+  </div>
+
+  <div id="closedCard" class="card" style="display:none;">
+    <h1 id="closedTitle"></h1>
+    <p id="closedMsg" class="sub"></p>
+  </div>
+
+  <div id="exitedCard" class="card" style="display:none;">
+    <h1>Form Closed</h1>
+    <p class="sub">You have exited this form. If you'd like to fill it in, reload this page to start again.</p>
+  </div>
+
+  <div id="surveyCard" class="card" style="display:none;">
+    <h1 id="surveyTitle"></h1>
+    <p id="surveyLastDate" class="sub"></p>
+    <p id="surveyInstructions" class="sub" style="white-space:pre-wrap;"></p>
+
+    <form id="dataForm">
+      <div id="notVerifiedNotice" style="display:none;">
+        <h2>Get Started</h2>
+        <p class="sub">To respond to this survey, message <b>mydata</b> to our WhatsApp 78762 48058 number from your <b>own registered WhatsApp number</b>. We'll email you a link to continue.</p>
+        <a href="#" id="waStartLink" style="display:block; text-align:center; width:100%; padding:12px; font-size:15px; background:#9ca3af; color:#fff; border-radius:6px; text-decoration:none; font-weight:bold; pointer-events:none; box-sizing:border-box; margin-top:8px;">Preparing...</a>
+        <div id="waStartMsg" style="font-size:13px; margin-top:6px;"></div>
+        <p style="font-size:13px; color:#6b7280; margin-top:8px;">Tapping the button above opens WhatsApp with the message already filled in - just hit Send. Then check your email (the one on file with DIET Chamba) for a link to continue.</p>
+      </div>
+      <div id="waLinkVerifiedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:#166534; font-weight:600;">
+        <span>✓ Verified via WhatsApp - your Email and WhatsApp number are both confirmed.</span>
+      </div>
+      <div id="deviceRememberedNotice" style="display:none; align-items:flex-start; gap:8px; margin-top:6px; margin-bottom:8px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:12.5px; color:#78350f;">
+        <span>This device will stay signed in until you submit or close this browser tab - <b>don't use this on a shared or school computer</b>. <button type="button" id="forgetDeviceNowBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:12.5px; padding:0; font-weight:600;">Forget this device now</button></span>
+      </div>
+      <div id="deviceRememberedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:#6b7280;">
+        <span>✓ Recognized this device - logged in automatically.</span>
+        <button type="button" id="forgetDeviceBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:13px; padding:0;">Not you? Forget this device</button>
+      </div>
+
+      <div id="locationBlock"></div>
+      <?!= include_('LocationPicker') ?>
+
+      <h2 style="margin-top:20px;">Questions</h2>
+      <div id="questionsBlock"></div>
+
+      <button type="submit" id="submitBtn">Submit</button>
+    </form>
+    <!-- Outside the form on purpose: the success handler sets
+         dataForm.style.display = 'none' after a successful submit, which
+         would hide statusMsg's "Response submitted successfully!" message
+         along with it if it stayed a child of the form - responders would
+         just see the survey title/date with nothing else, and no
+         confirmation their submission actually went through. -->
+    <div id="statusMsg"></div>
+  </div>
+
+  <script>
+    const SURVEY_ID = <?!= JSON.stringify(surveyId || '') ?>;
+    const BASE_URL = <?!= JSON.stringify(baseUrl || '') ?>;
+    // Present when this page load came from tapping the link in a
+    // WhatsApp instant-verify email (see doPost/verifyContinueToken in
+    // Auth.gs) - checked once on load, see tryContinueTokenLogin_().
+    const CONTINUE_TOKEN = <?!= JSON.stringify(continueToken || '') ?>;
+    // Once "mydata" verifies someone, this is what lets that verification
+    // cover every survey they visit for the rest of this browser tab
+    // session, not just the picker page - clicking into a specific survey
+    // is a full page navigation with nothing else carried forward, so
+    // without this, they'd need to message "mydata" again for every
+    // single survey. Uses sessionStorage (not localStorage) - cleared
+    // automatically the moment this tab closes, no expiry time needed.
+    // NOTE: this is a DIFFERENT storage key/mechanism than Marks
+    // Collection's own "Remember this device" (which still uses
+    // localStorage, opt-in via its own checkbox) - a "mydata" verification
+    // here no longer auto-carries into Marks Collection, since sessionStorage
+    // and localStorage are separate storage areas even with the same key name.
+    const DEVICE_TOKEN_STORAGE_KEY = 'dietChambaDeviceToken';
+
+    // "Finish Registering" only - mirrors DISTRICT_WIDE_DESIGNATIONS_
+    // (RegisterCode.gs) exactly; keep both lists in sync. A registrant
+    // claiming one of these (as Designation or Additional Role) serves the
+    // whole district, so the Location picker isn't required for them - see
+    // updateLocationRequirementForDesignation_ below and its use in the
+    // submit handler.
+    const DISTRICT_WIDE_DESIGNATIONS_ = [
+      'deputy director of education (elementary)',
+      'deputy director of education (higher)',
+      'deputy director of education (quality)',
+      'diet lecturer',
+      'diet principal'
+    ];
+    let registrantIsDistrictWide = false;
+
+    let surveyDef = null;
+    let emailVerified = false, emailVerifyToken = null;
+    let waSessionToken = null, waVerified = false, waPollInterval = null;
+    let responderRoles = []; // populated once email OTP is verified; [] means unknown/no role on file
+    let verifiedEmail = ''; // set once verification succeeds (device login or WhatsApp continue-link) - there's no in-page email input anymore to read this from
+
+    // Coordinates tryDeviceLogin_ and tryContinueTokenLogin_, which both
+    // run at page load - the "Get Started / message mydata" notice must
+    // stay hidden until BOTH have genuinely finished without succeeding,
+    // or it flashes visibly for a fraction of a second even for an
+    // already-verified responder before flipping away. Set to exactly 2
+    // right before both run (not incremented by each individually - they
+    // run one after another, not truly in parallel, so if the first one
+    // finishes synchronously before the second has even started, an
+    // incremented counter would hit zero prematurely and reveal the
+    // notice too early). Never shown at all if a denial screen (not
+    // authorized / already responded) took over instead - there's
+    // nothing to show a login prompt for at that point.
+    let pendingAutoLoginChecks = 0;
+    let autoLoginDenied = false;
+    function finishAutoLoginCheck_() {
+      pendingAutoLoginChecks--;
+      if (pendingAutoLoginChecks <= 0 && !emailVerified && !autoLoginDenied) {
+        document.getElementById('notVerifiedNotice').style.display = 'block';
+      }
+    }
+
+    function show(id, mode) {
+      document.getElementById(id).style.display = mode || 'block';
+    }
+    function hide(id) {
+      document.getElementById(id).style.display = 'none';
+    }
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    /**
+     * Compact identity line shown right below the org header, on every
+     * screen, once verified - "Name, (Designation), School (Code), Block,
+     * Chamba". Missing pieces are simply omitted (e.g. a District-level
+     * person with no School Code just shows Name, (Designation), Chamba).
+     * identity comes from verifyContinueToken/verifyDeviceToken's response
+     * (see getResponderIdentitySummary_, Utilities.gs) - null if this
+     * email has no Responders row at all, in which case the strip stays
+     * hidden entirely.
+     */
+    function showIdentityStrip_(identity) {
+      if (!identity || !identity.name) return;
+      const parts = [identity.name];
+      if (identity.designation) parts.push('(' + identity.designation + ')');
+      if (identity.schoolName) parts.push(identity.schoolName + (identity.schoolCode ? ' (' + identity.schoolCode + ')' : ''));
+      if (identity.block) parts.push(identity.block);
+      parts.push('Chamba');
+      const el = document.getElementById('identityStrip');
+      el.textContent = parts.join(', ');
+      el.style.display = 'block';
+    }
+
+    /**
+     * Checked right after Email verification succeeds (the earliest point
+     * we actually know the responder's Designation/Role), for surveys
+     * with a non-blank Designation gate (surveyDef.audienceRoles). If
+     * they don't qualify, denies access IMMEDIATELY - hiding the survey
+     * form entirely and reusing the same closedCard screen already used
+     * for closed/not-found surveys - rather than letting them fill out
+     * the whole form (WhatsApp verification, Location, every question)
+     * only to be rejected at submission. The server still enforces this
+     * exact same check in submitSurveyResponse() regardless - this is
+     * purely a client-side UX improvement, not a new/different rule.
+     */
+    function denyIfNotAuthorized_() {
+      if (!surveyDef.audienceRoles || surveyDef.audienceRoles.length === 0) return false;
+      const lowerResponderRoles = responderRoles.map(r => r.toLowerCase());
+      const authorized = surveyDef.audienceRoles.some(r => lowerResponderRoles.includes(r.toLowerCase()));
+      if (authorized) return false;
+
+      hide('surveyCard');
+      show('closedCard');
+      document.getElementById('closedTitle').textContent = surveyDef.name;
+      document.getElementById('closedMsg').textContent =
+        'This survey is open only to: ' + surveyDef.audienceRoles.join(', ') + '. ' +
+        'If you believe you should have access, please contact Atul Mahajan, DIET Chamba @ 78762 48058.';
+      return true;
+    }
+
+    /**
+     * Checked right after denyIfNotAuthorized_ passes, in
+     * tryContinueTokenLogin_ - stops a repeat
+     * responder immediately, before revealing Location or any question,
+     * rather than only discovering this at submission time after they've
+     * filled out the whole form. Mirrors the same duplicate check
+     * submitSurveyResponse enforces server-side at actual submission -
+     * this is purely a UX improvement, not a new rule.
+     *
+     * onProceed is only called if this responder hasn't submitted before -
+     * that's where the caller should do its own "reveal the form" work.
+     * If the check itself fails for some other reason (network error
+     * etc.), this fails OPEN (calls onProceed anyway) rather than
+     * blocking a legitimate first-time responder over a transient error -
+     * the server still re-checks for real at actual submission regardless.
+     */
+    function proceedIfNotDuplicate_(onProceed) {
+      google.script.run
+        .withSuccessHandler(res => {
+          if (res.alreadyResponded) {
+            autoLoginDenied = true;
+            hide('surveyCard');
+            show('closedCard');
+            document.getElementById('closedTitle').textContent = surveyDef.name;
+            document.getElementById('closedMsg').textContent =
+              'A response to this survey has already been submitted using this Email ID or WhatsApp Number.';
+            finishAutoLoginCheck_();
+            return;
+          }
+          onProceed();
+          finishAutoLoginCheck_();
+        })
+        .withFailureHandler(() => { onProceed(); finishAutoLoginCheck_(); })
+        .checkAlreadyResponded(SURVEY_ID, verifiedEmail, emailVerifyToken, waSessionToken);
+    }
+
+    /**
+     * Checked once per page load, before the responder does anything -
+     * silently tries a stored device token (if any) against the server.
+     * This is what lets a "mydata" verification, done once, cover every
+     * survey visited afterward for the rest of this tab session - without this, each survey
+     * page would be a totally fresh, unverified page load with no memory
+     * of the verification that just happened on the picker (or a
+     * different survey). On success, fills in the exact same state a live
+     * verification would have produced. On failure (no token, or
+     * expired/invalid), this is a total no-op and the normal
+     * "message mydata" flow proceeds exactly as it always has.
+     */
+    function tryDeviceLogin_() {
+      let token;
+      try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) { finishAutoLoginCheck_(); return; }
+      if (!token) { finishAutoLoginCheck_(); return; }
+
+      google.script.run
+        .withSuccessHandler(res => {
+          if (emailVerified) { finishAutoLoginCheck_(); return; } // already verified via a different path that resolved first - ignore this late result entirely
+          if (!res.valid) {
+            try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+            finishAutoLoginCheck_();
+            return;
+          }
+          emailVerified = true;
+          emailVerifyToken = res.emailToken;
+          waSessionToken = res.waToken;
+          waVerified = true;
+          responderRoles = res.roles || [];
+          verifiedEmail = res.email;
+          showIdentityStrip_(res.identity);
+
+          if (denyIfNotAuthorized_()) { autoLoginDenied = true; finishAutoLoginCheck_(); return; } // survey has a Designation gate this responder doesn't meet - stop here, don't reveal the form at all
+
+          proceedIfNotDuplicate_(() => {
+            document.getElementById('notVerifiedNotice').style.display = 'none';
+            document.getElementById('deviceRememberedRow').style.display = 'flex';
+
+            applyRoleVisibility();
+            resolveLocationForResponder_(); // auto-derive Block/Cluster/School from this now-verified identity, if this survey shows Location
+          });
+        })
+        .withFailureHandler(() => { finishAutoLoginCheck_(); }) // non-fatal - normal login flow just proceeds
+        .verifyDeviceToken(token);
+    }
+
+    /**
+     * Checked once per page load - if CONTINUE_TOKEN is present (this
+     * page load came from tapping the link in a WhatsApp instant-verify
+     * email), silently exchanges it for the same verified state a live
+     * Email+WhatsApp OTP flow would have produced. Single-use: a second
+     * load with the same link (e.g. accidentally opened twice) will
+     * simply fail quietly here and fall
+     * through to the normal login flow, since the server already deleted
+     * the token on first use.
+     */
+    function tryContinueTokenLogin_() {
+      if (!CONTINUE_TOKEN) { finishAutoLoginCheck_(); return; }
+
+      google.script.run
+        .withSuccessHandler(res => {
+          if (emailVerified) { finishAutoLoginCheck_(); return; } // already verified via a different path that resolved first - ignore this late result entirely
+          if (!res.valid) { finishAutoLoginCheck_(); return; } // link already used, or expired - normal login flow just proceeds
+
+          emailVerified = true;
+          emailVerifyToken = res.emailToken;
+          waSessionToken = res.waToken;
+          waVerified = true;
+          responderRoles = res.roles || [];
+          verifiedEmail = res.email;
+          showIdentityStrip_(res.identity);
+
+          if (denyIfNotAuthorized_()) { autoLoginDenied = true; finishAutoLoginCheck_(); return; } // survey has a Designation gate this responder doesn't meet - stop here, don't reveal the form at all
+
+          proceedIfNotDuplicate_(() => {
+            document.getElementById('notVerifiedNotice').style.display = 'none';
+            document.getElementById('waLinkVerifiedRow').style.display = 'flex';
+
+            // Always remember this device (no opt-in checkbox - "mydata"
+            // already IS the verification; this just carries that same
+            // verification forward to every OTHER survey on this browser
+            // for the rest of this tab session, instead of needing a fresh "mydata" message per
+            // survey - see the DEVICE_TOKEN_STORAGE_KEY comment above.
+            google.script.run
+              .withSuccessHandler(deviceRes => {
+                if (deviceRes.status === 'success' && deviceRes.token) {
+                  try {
+                    sessionStorage.setItem(DEVICE_TOKEN_STORAGE_KEY, deviceRes.token);
+                    document.getElementById('deviceRememberedNotice').style.display = 'flex';
+                  } catch (e) {}
+                }
+              })
+              .withFailureHandler(() => {}) // non-fatal - just means this particular browser won't stay remembered
+              .issueDeviceToken(verifiedEmail, emailVerifyToken, waSessionToken);
+
+            applyRoleVisibility();
+            // A Teachers-sheet match from "register <code> <name> <email>"
+            // (see handleRegisterKeyword_, Auth.gs) replaces the normal
+            // home-location lookup below - that lookup is built around an
+            // EXISTING Responders row's own School Code, which a brand-new
+            // self-registration never has. See applyRegisterPrefill_.
+            if (SURVEY_ID === 'Register' && res.prefill) {
+              applyRegisterPrefill_(res.prefill);
+            } else {
+              resolveLocationForResponder_(); // auto-derive Block/Cluster/School from this now-verified identity, if this survey shows Location
+            }
+          });
+        })
+        .withFailureHandler(() => { finishAutoLoginCheck_(); }) // non-fatal - normal login flow just proceeds
+        .verifyContinueToken(CONTINUE_TOKEN);
+    }
+
+    /**
+     * Pre-populates "Finish Registering"'s Name/Designation fields
+     * (data-qid matches REGISTER_SURVEY_CONFIG's QuestionIDs,
+     * RegisterCode.gs) from a Teachers-sheet match made back at
+     * "register <code> <name> <email>" time, and stashes the matched
+     * National_Code (in REGISTER_PREFILL_CODE, read at submit time below)
+     * so it rides along to submitSurveyResponse without needing its own
+     * form field - it's just an internal anchor, not something to show or
+     * hand-edit. Name/Designation/Location DO stay fully editable, though -
+     * the Teachers sheet can be months stale (a transfer, a retirement), so
+     * this is meant to save typing, not lock anyone into possibly-outdated
+     * data. See applyRegisterLocationPrefill_ for the Location half.
+     */
+    let REGISTER_PREFILL_CODE = '';
+    function applyRegisterPrefill_(prefill) {
+      REGISTER_PREFILL_CODE = prefill.nationalCode || '';
+      // Each question is wrapped in its own '.q-block[data-qid]' container
+      // (see buildQuestionHtml/renderQuestions above) carrying the SAME
+      // data-qid as the actual form control inside it - a bare
+      // '[data-qid="..."]' selector matches that wrapper DIV first (it's
+      // first in document order), not the input/select, so .ans-input is
+      // required here to land on the real control.
+      const setVal_ = (qid, value) => {
+        if (!value) return;
+        const el = document.querySelector('.ans-input[data-qid="' + qid + '"]');
+        if (el) el.value = value;
+      };
+      setVal_('Q_NAME', prefill.name);
+      setVal_('Q_DESIGNATION', prefill.designation);
+
+      if (prefill.schoolCode) applyRegisterLocationPrefill_(prefill.schoolCode);
+    }
+
+    /**
+     * Renders the normal full-district Location picker (same one a
+     * brand-new registrant always gets - LocationPicker.html's
+     * renderManualLocationPicker_), then pre-selects (does NOT lock)
+     * Block/Cluster/School to the Teachers-sheet match - found by walking
+     * surveyDef.locationHierarchy (already loaded client-side for the
+     * manual picker) rather than a second server round-trip. Setting a
+     * <select>'s .value doesn't fire its cascade listener on its own, so
+     * each level's change is dispatched manually to populate the next.
+     */
+    /**
+     * Client-side equivalent of normalizeCode_ (Markscode.gs) - the same
+     * UDISE-style code can be stored as Number vs Text differently between
+     * the Teachers sheet and Sheet1's own School Code column, so a bare
+     * string comparison can miss a real match (a dropped leading zero, or a
+     * trailing ".0" from a number-formatted cell). Trims and strips a
+     * spurious ".0"/".00" suffix; deliberately does NOT strip genuine
+     * leading zeros.
+     */
+    function normalizeCode_(v) {
+      let s = String(v === null || v === undefined ? '' : v).trim();
+      if (/^\d+\.0+$/.test(s)) s = s.split('.')[0];
+      return s;
+    }
+
+    function applyRegisterLocationPrefill_(schoolCode) {
+      if (!document.getElementById('locationBlock')) return; // defensive - "Finish Registering" always has Show Location=Yes (setupRegisterSurvey_), so this shouldn't trigger
+      renderManualLocationPicker_(surveyDef.locationHierarchy || {});
+
+      const targetCode = normalizeCode_(schoolCode);
+      const tree = surveyDef.locationHierarchy || {};
+      let target = null;
+      Object.keys(tree).some(block => Object.keys(tree[block]).some(cluster => {
+        const school = (tree[block][cluster] || []).find(s => normalizeCode_(s.code) === targetCode);
+        if (school) { target = { block: block, cluster: cluster, name: school.name }; return true; }
+        return false;
+      }));
+      if (!target) return; // school code from the Teachers sheet isn't in the location hierarchy - leave the default manual picker as-is
+
+      const blockSelect = document.getElementById('locBlock');
+      const clusterSelect = document.getElementById('locCluster');
+      const schoolSelect = document.getElementById('locSchool');
+      if (!blockSelect || !clusterSelect || !schoolSelect) return;
+
+      blockSelect.value = target.block;
+      blockSelect.dispatchEvent(new Event('change'));
+      clusterSelect.value = target.cluster;
+      clusterSelect.dispatchEvent(new Event('change'));
+      schoolSelect.value = target.name;
+      // Not dispatched as a 'change' event (the delegated listener set up
+      // in renderSurvey would catch it, but only AFTER re-reading whatever
+      // default populateSchools() just landed on - not yet this final
+      // target) - called directly instead, with the ORIGINAL schoolCode,
+      // so the Designation filter reflects the actual matched school right
+      // away rather than a transient intermediate default.
+      refreshDesignationOptionsForSchool_(schoolCode);
+      refreshClassOptionsForSchool_(schoolCode);
+    }
+
+    /**
+     * Restricts "Finish Registering"'s Designation dropdown AND "Additional
+     * Role" checkboxes to only what's plausible at the currently-selected
+     * School (getDesignationOptionsForSchool, RegisterCode.gs) - both draw
+     * from the exact same Staff_Type-derived vocabulary
+     * (syncRegisterCheckboxOptions_, RegisterCode.gs), so the one narrowed
+     * list applies to both. Called once for the Teachers-sheet-matched
+     * school at prefill time (above), and again on every subsequent manual
+     * School/Cluster/Block change (see the delegated listener in
+     * renderSurvey). Fails OPEN: an empty/failed result leaves every
+     * Staff_Type-derived Designation/Role selectable, same as before this
+     * feature existed, rather than ever blocking registration over incomplete
+     * reference data. Preserves whatever's already selected (self-claimed,
+     * or already prefilled) if it's still one of the filtered options;
+     * clears the Designation selection (or unchecks a Role) back to
+     * unselected if not, rather than silently leaving an invalid,
+     * no-longer-offered value selected.
+     *
+     * Can now fire several times in quick succession for a single school
+     * pick (populateSchools() dispatches on every repopulation, including
+     * the intermediate default landed on mid-cascade before the final
+     * target - see applyRegisterLocationPrefill_) - REGISTER_DESIG_SEQ_
+     * guards against a slower EARLIER call's response arriving after a
+     * later one and clobbering it with a stale/wrong school's options.
+     */
+    let REGISTER_DESIG_SEQ_ = 0;
+    function refreshDesignationOptionsForSchool_(schoolCode) {
+      if (!schoolCode) return;
+      const seq = ++REGISTER_DESIG_SEQ_;
+      google.script.run
+        .withSuccessHandler(res => {
+          if (seq !== REGISTER_DESIG_SEQ_) return; // a newer request has since been made for a different school - this result is stale
+          if (!res.designations || res.designations.length === 0) return;
+
+          const desigEl = document.querySelector('.ans-input[data-qid="Q_DESIGNATION"]');
+          if (desigEl) {
+            const current = desigEl.value;
+            desigEl.innerHTML = '<option value="">-- Select --</option>' +
+              res.designations.map(d => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('');
+            desigEl.value = res.designations.includes(current) ? current : '';
+          }
+
+          const roleGroup = document.querySelector('.ans-checkbox-group[data-qid="Q_ROLE"]');
+          if (roleGroup) {
+            const allowed = new Set(res.designations);
+            roleGroup.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+              const show = allowed.has(cb.value);
+              cb.closest('label').style.display = show ? '' : 'none';
+              if (!show) cb.checked = false;
+            });
+          }
+
+          // Narrowing above may have just unchecked a district-wide
+          // Additional Role or cleared a district-wide Designation - this
+          // doesn't fire as a real 'change' event, so the delegated
+          // listener that normally calls this won't see it.
+          updateLocationRequirementForDesignation_();
+        })
+        .withFailureHandler(() => {}) // non-fatal - leaves the dropdown/checkboxes exactly as they were (every Staff_Type-derived Designation/Role)
+        .getDesignationOptionsForSchool(schoolCode);
+    }
+
+    /**
+     * Hides (and stops requiring) the Location picker when the currently
+     * self-claimed Designation or Additional Role matches
+     * DISTRICT_WIDE_DESIGNATIONS_ - mirrors isDistrictWideDesignation_
+     * (RegisterCode.gs), which the server re-checks authoritatively at
+     * submit time regardless of what this does client-side. Re-shows it if
+     * the responder changes their mind back to an ordinary Designation.
+     */
+    function updateLocationRequirementForDesignation_() {
+      const desigEl = document.querySelector('.ans-input[data-qid="Q_DESIGNATION"]');
+      const roleChecked = Array.from(document.querySelectorAll('.ans-checkbox-group[data-qid="Q_ROLE"] input:checked')).map(c => c.value);
+      const values = [].concat(desigEl ? [desigEl.value] : [], roleChecked).map(v => v.trim().toLowerCase()).filter(Boolean);
+      registrantIsDistrictWide = values.some(v => DISTRICT_WIDE_DESIGNATIONS_.includes(v));
+
+      const locationBlock = document.getElementById('locationBlock');
+      if (locationBlock) locationBlock.style.display = registrantIsDistrictWide ? 'none' : '';
+    }
+
+    /**
+     * Restricts "Finish Registering"'s "Classes You Teach" checkboxes to
+     * only the classes that actually exist at the currently-selected
+     * School (getClassOptionsForSchool, RegisterCode.gs) - same call
+     * sites and same fail-OPEN/stale-response-guard shape as
+     * refreshDesignationOptionsForSchool_ above, just hiding/showing
+     * individual checkbox <label>s instead of replacing <select> options.
+     * Unchecks (rather than just hides) any box that becomes hidden, so a
+     * class the person had already ticked before switching schools can
+     * never get silently submitted as "Classes You Teach" for a school
+     * that doesn't actually have it.
+     */
+    let REGISTER_CLASSES_SEQ_ = 0;
+    function refreshClassOptionsForSchool_(schoolCode) {
+      if (!schoolCode) return;
+      const seq = ++REGISTER_CLASSES_SEQ_;
+      google.script.run
+        .withSuccessHandler(res => {
+          if (seq !== REGISTER_CLASSES_SEQ_) return; // a newer request has since been made for a different school - this result is stale
+          const group = document.querySelector('.ans-checkbox-group[data-qid="Q_CLASSES"]');
+          if (!group || !res.classes || res.classes.length === 0) return;
+          const allowed = new Set(res.classes);
+          group.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            const show = allowed.has(cb.value);
+            cb.closest('label').style.display = show ? '' : 'none';
+            if (!show) cb.checked = false;
+          });
+          // The unchecking above doesn't fire a real 'change' event, so the
+          // delegated listener that normally keeps Subjects in sync with
+          // checked Classes won't see it - re-narrow explicitly.
+          refreshSubjectOptionsForClasses_();
+        })
+        .withFailureHandler(() => {}) // non-fatal - leaves every class 1-12 showing
+        .getClassOptionsForSchool(schoolCode);
+    }
+
+    /**
+     * Restricts "Finish Registering"'s "Subjects You Teach" checkboxes to
+     * only the subjects actually taught at ANY of the currently-checked
+     * "Classes You Teach" boxes (getSubjectOptionsForClasses, RegisterCode.gs) -
+     * same fail-OPEN/hide-and-uncheck shape as refreshClassOptionsForSchool_
+     * above. Reads checked classes directly from the DOM rather than taking
+     * them as a parameter, since this is called both from the Q_CLASSES
+     * change listener (renderSurvey below) AND from refreshClassOptionsForSchool_
+     * above (whenever a school change silently unchecks a class). Shows
+     * every subject (no filtering) when no class is checked yet - fails
+     * open rather than forcing a Class to be picked first.
+     */
+    let REGISTER_SUBJECTS_SEQ_ = 0;
+    function refreshSubjectOptionsForClasses_() {
+      const group = document.querySelector('.ans-checkbox-group[data-qid="Q_SUBJECTS"]');
+      if (!group) return;
+      const classGroup = document.querySelector('.ans-checkbox-group[data-qid="Q_CLASSES"]');
+      const checkedClasses = classGroup ? Array.from(classGroup.querySelectorAll('input:checked')).map(c => c.value) : [];
+      // Nothing manually checked yet - fall back to whichever classes this
+      // school actually offers (refreshClassOptionsForSchool_ has already
+      // hidden the rest), rather than showing every subject in the entire
+      // district regardless of school level. Before the school resolves (or
+      // if its class lookup failed), every class checkbox is still visible,
+      // so this naturally falls through to the full unfiltered list anyway -
+      // same as before.
+      const classesToUse = checkedClasses.length ? checkedClasses :
+        (classGroup ? Array.from(classGroup.querySelectorAll('input')).filter(cb => cb.closest('label').style.display !== 'none').map(cb => cb.value) : []);
+      if (classesToUse.length === 0) {
+        group.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.closest('label').style.display = ''; });
+        return;
+      }
+      const seq = ++REGISTER_SUBJECTS_SEQ_;
+      google.script.run
+        .withSuccessHandler(res => {
+          if (seq !== REGISTER_SUBJECTS_SEQ_) return; // a newer request has since been made for different checked classes - this result is stale
+          if (!res.subjects || res.subjects.length === 0) return;
+          const allowed = new Set(res.subjects);
+          group.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            const show = allowed.has(cb.value);
+            cb.closest('label').style.display = show ? '' : 'none';
+            if (!show) cb.checked = false;
+          });
+        })
+        .withFailureHandler(() => {}) // non-fatal - leaves every subject showing
+        .getSubjectOptionsForClasses(classesToUse);
+    }
+
+    /**
+     * Picker-page equivalent of tryContinueTokenLogin_() - called when
+     * CONTINUE_TOKEN arrives with no specific survey selected, which is
+     * the normal case for "mydata" (that keyword doesn't say which
+     * survey, so handleMyDataKeyword_ in Auth.gs always links to the base
+     * picker). Just shows a confirmation that the link worked - no
+     * device-remembering, no persistence past this page load. Picking a
+     * specific survey from here is a fresh page load with no verification
+     * state carried forward, so responding to a different survey requires
+     * messaging "mydata" again.
+     */
+    function tryContinueTokenLoginOnPicker_() {
+      if (!CONTINUE_TOKEN) return;
+
+      google.script.run
+        .withSuccessHandler(res => {
+          if (!res.valid) return; // link already used, or expired - picker just loads normally
+          document.getElementById('pickerVerifiedRow').style.display = 'flex';
+          showIdentityStrip_(res.identity);
+
+          const roles = (res.roles || []).map(r => r.toLowerCase());
+          if (roles.includes('survey creator') || roles.includes('super user')) {
+            google.script.run
+              .withSuccessHandler(surveys => {
+                const row = document.getElementById('pickerBuilderLinkRow');
+                row.style.display = 'block';
+                let html = '<h2 style="margin:0 0 4px;">Survey Builder</h2>';
+                html += '<p class="hint" style="margin:0 0 12px;">Create a new survey, or edit an existing one.</p>';
+                html += '<a href="' + BASE_URL + '?app=builder&survey=new" class="btn-small-link" style="display:inline-block; margin-bottom:14px; background:#15803d; color:#fff; border-color:#15803d;">+ Create New Survey</a>';
+                if (surveys.length) {
+                  html += surveys.map(s =>
+                    '<div class="builder-list-item">' +
+                      '<div><b>' + escapeHtml(s.name) + '</b> <span style="color:#9ca3af; font-size:12px;">(' + escapeHtml(s.surveyId) + ')</span>' +
+                      (s.active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-inactive">Inactive</span>') +
+                      (s.hasResponses ? '<span class="badge badge-responses">Has responses</span>' : '') +
+                      (s.createdBy ? '<div class="hint">Built by ' + escapeHtml(s.createdBy) + '</div>' : '') +
+                      '</div>' +
+                      (s.canEdit
+                        ? '<a href="' + BASE_URL + '?app=builder&survey=' + encodeURIComponent(s.surveyId) + '" class="btn-small-link">Edit</a>'
+                        : '<span class="hint" style="white-space:nowrap;">View only</span>') +
+                      '</div>'
+                  ).join('');
+                }
+                row.innerHTML = html;
+              })
+              .withFailureHandler(() => {}) // non-fatal - just leaves this row hidden, same as before this check existed
+              .getAllSurveysForBuilder(res.email, res.emailToken, res.waToken);
+          }
+
+          // Eligibility is computed dynamically from StaffTypeApprover,
+          // not a fixed role, so there's no simple client-side check for
+          // whether this person has anything to verify - ask the server
+          // for the actual count instead, so the picker can show it
+          // upfront rather than making them click through to find out.
+          google.script.run
+            .withSuccessHandler(pending => {
+              // "Finish Registering" (REGISTER_SURVEY_CONFIG.SURVEY_ID,
+              // RegisterCode.gs) items are account APPROVALS, not ordinary
+              // survey review - split into their own group/tile with
+              // approval-specific wording, same way Survey Builder and
+              // Surveys/Exams (Marks Collection) each get their own section
+              // below.
+              const approvals = pending.filter(p => p.surveyId === 'Register');
+              const reviews = pending.filter(p => p.surveyId !== 'Register');
+
+              const reviewsRow = document.getElementById('pickerVerifyLinkRow');
+              const approvalsRow = document.getElementById('pickerApprovalsLinkRow');
+
+              if (reviews.length > 0) {
+                reviewsRow.style.display = 'block';
+                reviewsRow.innerHTML = '<h2 style="margin:0 0 4px;">Reviews</h2>' +
+                  '<a href="' + BASE_URL + '?app=verify" class="survey-link" style="display:block;">' +
+                  '<div class="name">' + reviews.length + ' response' + (reviews.length === 1 ? '' : 's') + ' pending, awaiting your review</div>' +
+                  '<div class="date">Review and approve pending responses</div></a>';
+              } else if (approvals.length === 0) {
+                reviewsRow.style.display = 'block';
+                reviewsRow.innerHTML = '<div class="hint" style="margin:0;">No responses are pending to be reviewed.</div>';
+              }
+
+              if (approvals.length > 0) {
+                approvalsRow.style.display = 'block';
+                approvalsRow.innerHTML = '<h2 style="margin:0 0 4px;">Approvals</h2>' +
+                  '<a href="' + BASE_URL + '?app=verify" class="survey-link" style="display:block;">' +
+                  '<div class="name">' + approvals.length + ' response' + (approvals.length === 1 ? '' : 's') + ' pending, awaiting your Approval</div>' +
+                  '<div class="date">Approve pending responses</div></a>';
+              }
+            })
+            .withFailureHandler(() => {}) // non-fatal - just leaves the rows hidden, same as before this check existed
+            .getPendingVerificationsForVerifier(res.email, res.emailToken, res.waToken);
+
+          // Remember this device - this is what makes clicking into any
+          // survey from here pre-verified too, instead of needing a fresh
+          // "mydata" message per survey.
+          google.script.run
+            .withSuccessHandler(deviceRes => {
+              if (deviceRes.status === 'success' && deviceRes.token) {
+                try {
+                  sessionStorage.setItem(DEVICE_TOKEN_STORAGE_KEY, deviceRes.token);
+                  document.getElementById('pickerDeviceRememberedNotice').style.display = 'flex';
+                } catch (e) {}
+              }
+            })
+            .withFailureHandler(() => {}) // non-fatal - just means this particular browser won't stay remembered
+            .issueDeviceToken(res.email, res.emailToken, res.waToken);
+        })
+        .withFailureHandler(() => {}) // non-fatal - picker just loads normally
+        .verifyContinueToken(CONTINUE_TOKEN);
+    }
+
+    /** Immediately clears the just-issued (or previously remembered) device token and reloads - shared by all three "forget this device" buttons (the return-visit one, and the two shown right at the moment of first verification, on the survey page and the picker). */
+    function forgetThisDevice_() {
+      forgetThisDeviceSilently_();
+      location.reload();
+    }
+    /** Same revocation as forgetThisDevice_, but no page reload - used right after a successful submission, where reloading would wipe out the "Submitted successfully!" confirmation the responder needs to see. */
+    function forgetThisDeviceSilently_() {
+      let token;
+      try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+      try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+      if (token) google.script.run.withFailureHandler(() => {}).forgetDeviceToken(token);
+    }
+    document.getElementById('forgetDeviceBtn').addEventListener('click', forgetThisDevice_);
+    document.getElementById('forgetDeviceNowBtn').addEventListener('click', forgetThisDevice_);
+    document.getElementById('forgetDeviceOnPickerBtn').addEventListener('click', forgetThisDevice_);
+
+    if (!SURVEY_ID) {
+      loadPicker();
+    } else {
+      loadSurvey();
+    }
+
+    function loadPicker() {
+      tryContinueTokenLoginOnPicker_(); // if this page was reached via a WhatsApp instant-verify email link, consume it and remember this device
+      Promise.all([
+        runScript('listActiveSurveys'),
+        runScript('getActiveExams')
+      ]).then(([surveys, exams]) => {
+        hide('loadingCard');
+        show('pickerCard');
+        renderPickerGroup('surveyList', surveys, s => ({
+          href: BASE_URL + '?survey=' + encodeURIComponent(s.surveyId),
+          name: s.name,
+          meta: s.lastDate ? ('Closes ' + s.lastDate) : ''
+        }), 'No surveys are currently open.');
+        renderPickerGroup('examList', exams, e => ({
+          href: BASE_URL + '?app=marks&exam=' + encodeURIComponent(e.examId),
+          name: e.name,
+          meta: e.session || ''
+        }), 'No exams are currently open.');
+      }).catch(err => {
+        document.getElementById('loadingMsg').textContent = 'Could not load: ' + err.message;
+      });
+    }
+
+    /** Shared renderer for both the Surveys and Exams groups on the picker screen. */
+    function renderPickerGroup(listId, items, mapFn, emptyMsg) {
+      const list = document.getElementById(listId);
+      if (!items || items.length === 0) {
+        list.innerHTML = '<p style="color:#6b7280;">' + emptyMsg + '</p>';
+        return;
+      }
+      list.innerHTML = '';
+      items.forEach(item => {
+        const m = mapFn(item);
+        const a = document.createElement('a');
+        a.className = 'survey-link';
+        a.href = m.href;
+        a.innerHTML = '<div class="name">' + escapeHtml(m.name) + '</div>' +
+          (m.meta ? '<div class="date">' + escapeHtml(m.meta) + '</div>' : '');
+        list.appendChild(a);
+      });
+    }
+
+    function loadSurvey() {
+      google.script.run.withSuccessHandler(def => {
+        if (!def.found) {
+          hide('loadingCard');
+          show('closedCard');
+          document.getElementById('closedTitle').textContent = 'Survey Not Found';
+          document.getElementById('closedMsg').textContent = 'This survey link does not match any survey. Please check the link.';
+          return;
+        }
+        if (def.closed) {
+          hide('loadingCard');
+          show('closedCard');
+          document.getElementById('closedTitle').textContent = def.name;
+          document.getElementById('closedMsg').textContent = 'This survey is no longer accepting responses.';
+          return;
+        }
+        surveyDef = def;
+        renderSurvey(def);
+        hide('loadingCard');
+        show('surveyCard');
+      }).withFailureHandler(err => {
+        document.getElementById('loadingMsg').textContent = 'Could not load survey: ' + err.message;
+      }).getSurveyDefinition(SURVEY_ID);
+    }
+
+    function renderSurvey(def) {
+      document.getElementById('surveyTitle').textContent = def.name;
+      document.getElementById('surveyLastDate').textContent = def.lastDateText ? ('Closes ' + def.lastDateText) : '';
+      document.getElementById('surveyInstructions').textContent = def.instructions || '';
+
+      // Reserve Location's spot with a loading placeholder BEFORE Questions
+      // renders, not after - resolveLocationForResponder_() (LocationPicker.html)
+      // only actually populates #locationBlock once WhatsApp/device
+      // verification finishes, which happens well after this synchronous
+      // render. Without this placeholder, Location's slot sits empty while
+      // Questions fills in immediately below/around it, so responders see
+      // everything else appear first and Location "pop in" last, out of
+      // its own displayed order - even though it's positioned above
+      // Questions in the markup the whole time.
+      if (def.showLocation) {
+        document.getElementById('locationBlock').innerHTML =
+          '<h2 style="margin-top:20px;">Location</h2><p class="sub">Looking up your school...</p>';
+      }
+      renderQuestions(def);
+      applyRoleVisibility(); // hides role-restricted questions until we know the responder's role
+      prepareWhatsAppLink();
+      startHeartbeat();
+
+      // "Finish Registering" only - restricts the Designation dropdown AND
+      // the "Classes You Teach" checkboxes to whatever's plausible at the
+      // CURRENTLY selected School (see refreshDesignationOptionsForSchool_/
+      // refreshClassOptionsForSchool_ and their RegisterCode.gs endpoints),
+      // re-checked on every subsequent Block/Cluster/School change too, not
+      // just the initial Teachers-sheet-matched prefill
+      // (applyRegisterLocationPrefill_ already calls both once directly
+      // for that one). #locationBlock is a static, always-present
+      // empty container (populated later by renderManualLocationPicker_ -
+      // see LocationPicker.html), so a listener attached to it now via
+      // bubbling keeps working across every re-render of its contents,
+      // rather than needing to be re-attached each time.
+      if (SURVEY_ID === 'Register') {
+        const locationBlock = document.getElementById('locationBlock');
+        if (locationBlock) {
+          locationBlock.addEventListener('change', e => {
+            if (!['locBlock', 'locCluster', 'locSchool'].includes(e.target.id)) return;
+            const schoolSelect = document.getElementById('locSchool');
+            const opt = schoolSelect && schoolSelect.options[schoolSelect.selectedIndex];
+            const code = opt && opt.dataset.code;
+            if (code) { refreshDesignationOptionsForSchool_(code); refreshClassOptionsForSchool_(code); }
+          });
+        }
+        // Same delegated-listener pattern as locationBlock above - hides
+        // (and stops requiring) the Location picker the moment the
+        // self-claimed Designation or Additional Role is one of
+        // DISTRICT_WIDE_DESIGNATIONS_, since that post isn't tied to any
+        // single Block/Cluster/School. Re-checked on every change so
+        // switching back to an ordinary Designation brings the picker back.
+        const questionsBlock = document.getElementById('questionsBlock');
+        if (questionsBlock) {
+          questionsBlock.addEventListener('change', e => {
+            const qid = e.target.closest('[data-qid]') && e.target.closest('[data-qid]').dataset.qid;
+            if (qid === 'Q_DESIGNATION' || qid === 'Q_ROLE') updateLocationRequirementForDesignation_();
+            if (qid === 'Q_CLASSES') refreshSubjectOptionsForClasses_();
+          });
+        }
+        updateLocationRequirementForDesignation_(); // set initial state (covers a Teachers-code prefill, though unlikely to be district-wide)
+        refreshSubjectOptionsForClasses_(); // set initial state (covers a Teachers-code prefill that pre-checks Classes)
+      }
+      // A CONTINUE_TOKEN (this page load came from tapping a WhatsApp
+      // instant-verify email link) always wins over a remembered device -
+      // it's a fresh, explicit, more specific signal for exactly WHO this
+      // page load is for than whatever happens to still be remembered in
+      // this browser tab from unrelated earlier verification. Running both
+      // in parallel let tryDeviceLogin_ silently win that race and skip
+      // tryContinueTokenLogin_'s callback entirely (it bails out as soon as
+      // it sees emailVerified already true) - harmless for an ordinary
+      // survey link, but for "Finish Registering" specifically it meant a
+      // Teachers-sheet-matched prefill was built correctly server-side and
+      // then never actually got applied, since only tryContinueTokenLogin_
+      // knows how to read/apply it. pendingAutoLoginChecks is 1 either way
+      // now, matching whichever single path actually runs.
+      pendingAutoLoginChecks = 1;
+      if (CONTINUE_TOKEN) {
+        tryContinueTokenLogin_(); // silently skips both OTP steps if this page load came from a WhatsApp instant-verify email link
+      } else {
+        tryDeviceLogin_(); // silently skips both OTP steps if this browser has a valid remembered-device token
+      }
+    }
+
+    // ---- Dynamic questions ----
+    function renderQuestions(def) {
+      const wrap = document.getElementById('questionsBlock');
+      let html = '';
+      def.questions.forEach(q => {
+        html += '<div class="q-block" data-qid="' + q.questionId + '">';
+        html += buildQuestionHtml(q);
+        html += '</div>';
+      });
+      wrap.innerHTML = html;
+    }
+
+    /**
+     * Hides any question whose Audience list doesn't overlap with any of the
+     * responder's roles. A blank Audience (question.audience === []) is
+     * visible to everyone. Called once before roles are known (hides all
+     * role-restricted questions by default) and again right after email OTP
+     * verification succeeds (reveals the ones that now match).
+     */
+    function applyRoleVisibility() {
+      if (!surveyDef) return;
+      const lowerResponderRoles = responderRoles.map(r => r.toLowerCase());
+      surveyDef.questions.forEach(q => {
+        const block = document.querySelector('.q-block[data-qid="' + q.questionId + '"]');
+        if (!block) return;
+        const applies = !q.audience || q.audience.length === 0 ||
+          q.audience.some(r => lowerResponderRoles.includes(r.toLowerCase()));
+        block.style.display = applies ? '' : 'none';
+
+        // A hidden block's inputs must not stay `required` - the browser's
+        // native HTML5 validation runs BEFORE our own JS submit handler
+        // even fires, and if it finds a required field it can't focus
+        // (because it's inside a display:none block), it silently cancels
+        // the ENTIRE submission with no visible error and no JS ever
+        // running - this is what caused Submit to appear completely dead
+        // whenever a survey had any role-restricted required question.
+        block.querySelectorAll('[required]').forEach(el => {
+          if (!applies) {
+            el.dataset.wasRequired = '1';
+            el.removeAttribute('required');
+          } else if (el.dataset.wasRequired) {
+            el.setAttribute('required', '');
+            delete el.dataset.wasRequired;
+          }
+        });
+      });
+    }
+
+    function buildQuestionHtml(q) {
+      const req = q.required ? ' required' : '';
+      const label = '<label>' + escapeHtml(q.question) + (q.required ? ' *' : '') + '</label>';
+      const v = q.validation || {};
+      switch (q.type) {
+        case 'TEXTAREA':
+          return label + '<textarea class="ans-input" data-qid="' + q.questionId + '"' + req + '></textarea>';
+        case 'NUMBER': {
+          if (v.mobile) {
+            return label + '<input type="tel" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" class="ans-input" data-qid="' + q.questionId + '"' + req + '>';
+          }
+          const numAttrs = (v.min !== undefined ? ' min="' + escapeHtml(v.min) + '"' : '') + (v.max !== undefined ? ' max="' + escapeHtml(v.max) + '"' : '');
+          return label + '<input type="number" class="ans-input" data-qid="' + q.questionId + '"' + numAttrs + req + '>';
+        }
+        case 'DATE': {
+          const dateAttrs = (v.min ? ' min="' + escapeHtml(v.min) + '"' : '') + (v.max ? ' max="' + escapeHtml(v.max) + '"' : '');
+          return label + '<input type="date" class="ans-input" data-qid="' + q.questionId + '"' + dateAttrs + req + '>';
+        }
+        case 'DROPDOWN':
+          return label + '<select class="ans-input" data-qid="' + q.questionId + '"' + req + '>' +
+            '<option value="">-- Select --</option>' +
+            q.options.map(o => '<option value="' + escapeHtml(o) + '">' + escapeHtml(o) + '</option>').join('') +
+            '</select>';
+        case 'RADIO':
+          return label + '<div class="radio-group ans-radio-group" data-qid="' + q.questionId + '">' +
+            q.options.map(o =>
+              '<label class="radio-option"><input type="radio" name="q-' + q.questionId + '" value="' + escapeHtml(o) + '"' + req + '> ' + escapeHtml(o) + '</label>'
+            ).join('') + '</div>';
+        case 'CHECKBOX':
+          return label + '<div class="checkbox-group ans-checkbox-group" data-qid="' + q.questionId + '">' +
+            q.options.map(o =>
+              '<label class="radio-option"><input type="checkbox" value="' + escapeHtml(o) + '"> ' + escapeHtml(o) + '</label>'
+            ).join('') + '</div>';
+        case 'PICTURE':
+          return label +
+            '<input type="file" accept="image/*" class="ans-file-input" data-qid="' + q.questionId + '"' + req + '>' +
+            '<div class="file-hint" style="font-size:12px; color:#6b7280; margin-top:4px;">Max file size 5 MB.</div>' +
+            '<div class="file-status" style="font-size:13px; margin-top:4px;"></div>' +
+            '<img class="file-preview" style="display:none; max-width:100%; margin-top:8px; border-radius:6px;">';
+        case 'TEXT':
+        default:
+          return label + '<input type="' + (v.email ? 'email' : 'text') + '" class="ans-input" data-qid="' + q.questionId + '"' + req + '>';
+      }
+    }
+
+    function readAnswers() {
+      const answers = {};
+      surveyDef.questions.forEach(q => {
+        const block = document.querySelector('.q-block[data-qid="' + q.questionId + '"]');
+        if (block.style.display === 'none') { answers[q.questionId] = ''; return; } // not applicable to this role
+        if (q.type === 'RADIO') {
+          const checked = block.querySelector('input[type="radio"]:checked');
+          answers[q.questionId] = checked ? checked.value : '';
+        } else if (q.type === 'CHECKBOX') {
+          const checked = Array.from(block.querySelectorAll('input[type="checkbox"]:checked')).map(c => c.value);
+          answers[q.questionId] = checked.join('; ');
+        } else {
+          const input = block.querySelector('.ans-input');
+          answers[q.questionId] = input ? input.value : '';
+        }
+      });
+      return answers;
+    }
+
+    function validateRequiredQuestions() {
+      for (const q of surveyDef.questions) {
+        if (!q.required) continue;
+        const block = document.querySelector('.q-block[data-qid="' + q.questionId + '"]');
+        if (block.style.display === 'none') continue; // not applicable to this role
+        if (q.type === 'RADIO') {
+          if (!block.querySelector('input[type="radio"]:checked')) return q.question;
+        } else if (q.type === 'CHECKBOX') {
+          if (block.querySelectorAll('input[type="checkbox"]:checked').length === 0) return q.question;
+        } else if (q.type === 'PICTURE') {
+          const fileInput = block.querySelector('.ans-file-input');
+          if (!fileInput || !fileInput.files || fileInput.files.length === 0) return q.question;
+        } else {
+          const input = block.querySelector('.ans-input');
+          if (!input || !input.value.trim()) return q.question;
+        }
+      }
+      return null;
+    }
+
+    /**
+     * Mirrors validateAnswerAgainstRule_ (Utilities.gs) client-side, for
+     * instant feedback before a round trip - the server-side check in
+     * submitSurveyResponse is what actually enforces this regardless.
+     * Only checks questions that were actually answered; a blank answer
+     * is validateRequiredQuestions' job, not this one's.
+     */
+    function validateAnswerFormats_() {
+      for (const q of surveyDef.questions) {
+        if (!q.validation) continue;
+        const block = document.querySelector('.q-block[data-qid="' + q.questionId + '"]');
+        if (block.style.display === 'none') continue;
+        const input = block.querySelector('.ans-input');
+        if (!input) continue;
+        const v = input.value.trim();
+        if (!v) continue;
+
+        if (q.validation.mobile) {
+          if (!/^[6-9]\d{9}$/.test(v)) return q.question + ' must be a valid 10-digit mobile number.';
+        } else if (q.validation.email) {
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return q.question + ' must be a valid email address.';
+        } else if (q.type === 'NUMBER') {
+          const n = Number(v);
+          if (isNaN(n)) return q.question + ' must be a number.';
+          if (q.validation.min !== undefined && n < Number(q.validation.min)) return q.question + ' must be at least ' + q.validation.min + '.';
+          if (q.validation.max !== undefined && n > Number(q.validation.max)) return q.question + ' must be at most ' + q.validation.max + '.';
+        } else if (q.type === 'DATE') {
+          if (q.validation.min && v < q.validation.min) return q.question + ' must be on or after ' + q.validation.min + '.';
+          if (q.validation.max && v > q.validation.max) return q.question + ' must be on or before ' + q.validation.max + '.';
+        }
+      }
+      return null;
+    }
+
+    const MAX_PICTURE_BYTES = 5 * 1024 * 1024;
+
+    // Live preview + size check as soon as a picture is chosen
+    document.addEventListener('change', (e) => {
+      if (!e.target.classList.contains('ans-file-input')) return;
+      const block = e.target.closest('.q-block');
+      const statusEl = block.querySelector('.file-status');
+      const previewEl = block.querySelector('.file-preview');
+      const file = e.target.files[0];
+
+      previewEl.style.display = 'none';
+      statusEl.textContent = '';
+
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        statusEl.textContent = 'Please choose an image file.';
+        statusEl.style.color = '#b91c1c';
+        e.target.value = '';
+        return;
+      }
+      if (file.size > MAX_PICTURE_BYTES) {
+        statusEl.textContent = 'That image is too large (max 5 MB). Please choose a smaller one.';
+        statusEl.style.color = '#b91c1c';
+        e.target.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        previewEl.src = reader.result;
+        previewEl.style.display = 'block';
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function readFileAsBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]); // strip the "data:image/...;base64," prefix
+        reader.onerror = () => reject(new Error('Could not read the file.'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function runScript(fnName, ...args) {
+      return new Promise((resolve, reject) => {
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[fnName](...args);
+      });
+    }
+
+    /**
+     * "Open WhatsApp" convenience link - just a plain wa.me link with
+     * "mydata" pre-filled, purely a one-tap shortcut for a responder on
+     * the SAME device as this page. There's no session, token, or polling
+     * involved at all anymore: verification completion happens
+     * independently, via the email link sent once doPost/
+     * handleMyDataKeyword_ (Auth.gs) recognizes the message - see
+     * tryContinueTokenLogin_ above, which is what actually logs someone
+     * in, on whatever device they open THAT email on (may not be this one
+     * at all - e.g. message from a phone, click the email link on a
+     * desktop).
+     */
+    const waStartLink = document.getElementById('waStartLink');
+    const waStartMsg = document.getElementById('waStartMsg');
+
+    function prepareWhatsAppLink() {
+      google.script.run
+        .withSuccessHandler(businessNumber => {
+          if (!businessNumber) {
+            waStartMsg.textContent = 'Server not configured: missing WhatsApp business number.';
+            waStartMsg.style.color = '#b91c1c';
+            return;
+          }
+          waStartLink.href = 'https://wa.me/' + businessNumber + '?text=' + encodeURIComponent('mydata');
+          waStartLink.target = '_blank';
+          waStartLink.textContent = 'Open WhatsApp';
+          waStartLink.style.background = '#1d4ed8';
+          waStartLink.style.pointerEvents = 'auto';
+        })
+        .withFailureHandler(err => {
+          waStartMsg.textContent = 'Error: ' + err.message;
+          waStartMsg.style.color = '#b91c1c';
+        })
+        .getBusinessNumber();
+    }
+
+    // ---- Presence heartbeat ----
+    function startHeartbeat() {
+      const sessionId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
+        'sid-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      const ping = () => google.script.run.withFailureHandler(() => {}).heartbeat(SURVEY_ID, sessionId);
+      ping();
+      setInterval(ping, 25000);
+    }
+
+    // ---- Submit ----
+    document.getElementById('dataForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const statusMsg = document.getElementById('statusMsg');
+      const submitBtn = document.getElementById('submitBtn');
+
+      function showStatus(msg, cls) {
+        statusMsg.textContent = msg;
+        statusMsg.className = cls || '';
+      }
+
+      if (!emailVerified) { showStatus('Please verify your Email ID before submitting.', 'error'); return; }
+      if (!waVerified) { showStatus('Please verify your WhatsApp number before submitting.', 'error'); return; }
+
+      const missing = validateRequiredQuestions();
+      if (missing) { showStatus('Please answer: ' + missing, 'error'); return; }
+
+      const formatError = validateAnswerFormats_();
+      if (formatError) { showStatus(formatError, 'error'); return; }
+
+      if (surveyDef.showLocation && !registrantIsDistrictWide && locationResolving) {
+        showStatus('Still looking up your school - please wait a moment and try again.', 'error');
+        return;
+      }
+      const loc = readLocation();
+      if (surveyDef.showLocation && !registrantIsDistrictWide && (!loc.block || !loc.cluster || !loc.school)) {
+        showStatus('Please select Block, Cluster, and School.', 'error');
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Uploading images...';
+      showStatus('', '');
+
+      const answers = readAnswers();
+
+      // Upload any PICTURE answers to Drive first - the response row stores the
+      // resulting link, not the image itself. Skipped for role-hidden questions
+      // since readAnswers() already left them blank.
+      const pictureQuestions = surveyDef.questions.filter(q => q.type === 'PICTURE');
+      for (const q of pictureQuestions) {
+        const block = document.querySelector('.q-block[data-qid="' + q.questionId + '"]');
+        if (block.style.display === 'none') continue;
+        const fileInput = block.querySelector('.ans-file-input');
+        const file = fileInput && fileInput.files[0];
+        if (!file) { answers[q.questionId] = ''; continue; }
+
+        try {
+          const base64 = await readFileAsBase64(file);
+          const res = await runScript('uploadQuestionImage', base64, file.type, file.name, SURVEY_ID);
+          if (res.status !== 'success') {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Submit';
+            showStatus('Could not upload the image for "' + q.question + '": ' + res.message, 'error');
+            return;
+          }
+          answers[q.questionId] = res.url;
+        } catch (err) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Submit';
+          showStatus('Error uploading image for "' + q.question + '": ' + err.message, 'error');
+          return;
+        }
+      }
+
+      submitBtn.textContent = 'Submitting...';
+
+      const payload = {
+        surveyId: SURVEY_ID,
+        responder: { email: verifiedEmail, emailVerifyToken: emailVerifyToken, mobile: '', whatsappSessionToken: waSessionToken },
+        location: loc,
+        answers: answers,
+        staffCode: REGISTER_PREFILL_CODE // '' for every survey except a code-matched "Finish Registering" - see applyRegisterPrefill_
+      };
+
+      google.script.run
+        .withSuccessHandler(res => {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Submit';
+          if (res.status === 'success') {
+            document.getElementById('dataForm').style.display = 'none';
+            statusMsg.className = 'success';
+            // res.approvers (findApproversFor_, VerifyCode.gs) names who
+            // will actually see this in their own Pending Verifications
+            // list, right now, for a Require-Verification survey - the
+            // exact same immediate-senior/location-coverage rule Verify
+            // itself routes by, just surfaced here too. Omitted entirely
+            // (not "nobody will review this") when empty - a survey that
+            // doesn't require verification never sends this, and an
+            // unfilled post/misconfigured StaffTypeApprover row is the same
+            // silently-tolerated case Verify's own routing already allows for.
+            const approverLine = (res.approvers && res.approvers.length > 0)
+              ? '<div class="success-sub">This will be reviewed by ' +
+                res.approvers.map(a => escapeHtml(a.name || a.email) + (a.designation ? ' (' + escapeHtml(a.designation) + ')' : '')).join(', ') +
+                '.</div>'
+              : '';
+            statusMsg.innerHTML =
+              '<div class="success-icon">&#10003;</div>' +
+              '<div>Response submitted successfully!</div>' +
+              '<div class="success-sub">Thank you for completing "' + escapeHtml(surveyDef.name) + '".</div>' +
+              approverLine;
+            forgetThisDeviceSilently_(); // revoke immediately on successful submission - don't wait for the tab to close
+          } else {
+            showStatus(res.message || 'Something went wrong.', 'error');
+          }
+        })
+        .withFailureHandler(err => {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Submit';
+          showStatus('Error: ' + err.message, 'error');
+        })
+        .submitSurveyResponse(payload);
+    });
+  </script>
+</body>
+</html>

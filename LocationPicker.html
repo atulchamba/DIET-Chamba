@@ -1,0 +1,227 @@
+<!--
+  LOCATION (LocationPicker.html)
+  ============================================================
+  Pulled into Index.html at template-evaluation time via
+  <?!= include_('LocationPicker') ?> (see include_() in Utilities.gs) -
+  the browser sees one flat page either way, this split is purely for
+  keeping the code organized in its own file.
+
+  Runs automatically for EVERY survey once Email verification succeeds -
+  no per-survey opt-in needed, since the point of auto-derivation is that
+  it adds zero friction for the responder (the earlier objection was
+  about MANUAL picking, which no longer applies once it's just a locked
+  display of already-known data).
+
+  Rather than a manual district-wide picker, this AUTO-DETECTS the
+  responder's Block/Cluster/School from their own verified identity - the
+  SAME School Code assignment(s) already on file in the Responders sheet
+  for Marks Collection (see getResponderHomeLocation in SurveysCode.gs,
+  which reuses MarksCode.gs's getRoleScope_/getSchoolMeta_ directly
+  rather than duplicating that lookup). No picker needed for anyone who
+  already has a School Code on file - which is normally everyone, since
+  that's the same data driving their Designation/Role access throughout
+  this whole project.
+
+  All three modes render into the SAME three dropdowns (#locBlock/
+  #locCluster/#locSchool), shown in a row - matching Marks Collection's
+  own Block/Cluster/School layout (.selector-bar/.field, see Index.html's
+  <style>) - just with different interactivity per mode. Because every
+  mode ultimately populates the same three elements, readLocation() at
+  the bottom of this file doesn't need to know or care which mode was
+  used; it just reads whatever's currently selected.
+
+  Three render modes, resolved server-side by getResponderHomeLocation:
+    - 'auto'   - exactly one School Code on file -> all three dropdowns
+                 show ONE option each (the resolved value) and are
+                 disabled/locked - nothing to pick, just displayed.
+    - 'pick'   - more than one (a multi-school Teacher/Principal) -> Block
+                 and Cluster stay locked (reflecting whichever school is
+                 currently chosen); School is the one real, interactive
+                 dropdown, narrowed to ONLY this responder's own schools.
+    - 'manual' - no School Code on file at all -> the original fully
+                 interactive Block -> Cluster -> School cascade over the
+                 whole district, since there's no identity to auto-derive
+                 from.
+
+  Called only AFTER Email verification succeeds - via
+  resolveLocationForResponder_(), invoked from both the live OTP verify
+  handler and the remembered-device auto-login handler in Index.html's
+  main script. NOT called at page load, since it needs a verified
+  identity to look anything up.
+-->
+<script>
+  let locationResolving = false; // true only while the async lookup is actually in flight - guards against submitting in the gap between verification succeeding and this finishing
+
+  function resolveLocationForResponder_() {
+    locationResolving = true;
+    setSubmitBlockedForLocation_(true, 'Looking up your school...');
+    const wrap = document.getElementById('locationBlock');
+    wrap.innerHTML = '<h2 style="margin-top:20px;">Location</h2><p class="sub">Looking up your school...</p>';
+
+    google.script.run
+      .withSuccessHandler(res => {
+        locationResolving = false;
+        setSubmitBlockedForLocation_(false);
+        if (res.mode === 'auto') {
+          renderAutoLocation_(res.location);
+        } else if (res.mode === 'pick') {
+          renderPickLocation_(res.options);
+        } else {
+          renderManualLocationPicker_(surveyDef.locationHierarchy || {});
+        }
+      })
+      .withFailureHandler(() => {
+        // Non-fatal - fall back to the manual picker rather than leaving
+        // the responder stuck with no way to supply a location at all.
+        locationResolving = false;
+        setSubmitBlockedForLocation_(false);
+        renderManualLocationPicker_(surveyDef.locationHierarchy || {});
+      })
+      .getResponderHomeLocation(verifiedEmail, emailVerifyToken);
+  }
+
+  /** Disables Submit with an explanatory label while the async location lookup is in flight, so a fast responder can't submit in the gap and hit a confusing "Please select..." message for a location that would have resolved a second later. Restores the normal Submit label once resolution completes. */
+  function setSubmitBlockedForLocation_(blocked, label) {
+    const btn = document.getElementById('submitBtn');
+    if (!btn) return;
+    if (blocked) {
+      btn.dataset.locationBlocking = '1';
+      btn.disabled = true;
+      btn.textContent = label || 'Please wait...';
+    } else if (btn.dataset.locationBlocking) {
+      delete btn.dataset.locationBlocking;
+      btn.disabled = false;
+      btn.textContent = 'Submit';
+    }
+  }
+
+  /** The shared row markup every mode renders into - three dropdowns side by side, same visual pattern as Marks Collection's Block/Cluster/School row. */
+  function buildLocationRowHtml_() {
+    return '<h2 style="margin-top:20px;">Location</h2>' +
+      '<div class="selector-bar">' +
+        '<div class="field"><label for="locBlock">Block</label><select id="locBlock"></select></div>' +
+        '<div class="field"><label for="locCluster">Cluster</label><select id="locCluster"></select></div>' +
+        '<div class="field"><label for="locSchool">School</label><select id="locSchool"></select></div>' +
+      '</div>';
+  }
+
+  /** A single-school "tree" naturally auto-selects and locks all three dropdowns through the SAME cascade logic every other mode uses - one option at every level means renderManualLocationPicker_'s own disabled-when-single-option rule handles the locking for us. */
+  function renderAutoLocation_(loc) {
+    const tree = {};
+    tree[loc.block] = {};
+    tree[loc.block][loc.cluster] = [{ name: loc.name, code: loc.code }];
+    renderManualLocationPicker_(tree);
+  }
+
+  /**
+   * Narrows `options` (this responder's own schools) into a
+   * Block -> Cluster -> [Schools] tree, then hands it straight to
+   * renderManualLocationPicker_ - genuinely the SAME cascade logic Marks
+   * Collection uses for a multi-school responder (populate Block ->
+   * choose it -> Cluster populates -> choose it -> School populates),
+   * just narrowed to their own schools instead of the whole district.
+   * No separate rendering logic to maintain in parallel.
+   */
+  function renderPickLocation_(options) {
+    const narrowedTree = {};
+    options.forEach(o => {
+      if (!narrowedTree[o.block]) narrowedTree[o.block] = {};
+      if (!narrowedTree[o.block][o.cluster]) narrowedTree[o.block][o.cluster] = [];
+      narrowedTree[o.block][o.cluster].push({ name: o.name, code: o.code });
+    });
+    renderManualLocationPicker_(narrowedTree);
+  }
+
+  /**
+   * Cascades Block -> Cluster -> School, matching Marks Collection's own
+   * populateBlocks/populateClusters/populateSchools EXACTLY: no
+   * "-- Select --" placeholder forcing an explicit first choice - each
+   * level defaults to a real option and cascades immediately, the same
+   * way a native <select> defaults to its first option. A level is
+   * disabled (locked) whenever it has only ONE option, whether that's
+   * because this is a narrowed 'pick' tree with a single Block/Cluster,
+   * or simply because the full district data only has one entry there -
+   * not just when the responder has exactly one school overall.
+   *
+   * Used for BOTH the 'manual' fallback (full district tree, no School
+   * Code on file) and 'pick' mode (narrowed tree, via renderPickLocation_
+   * above) - same cascade logic either way, just fed a different tree.
+   */
+  function renderManualLocationPicker_(hierarchy) {
+    const wrap = document.getElementById('locationBlock');
+    wrap.innerHTML = buildLocationRowHtml_();
+    const blockSelect = document.getElementById('locBlock');
+    const clusterSelect = document.getElementById('locCluster');
+    const schoolSelect = document.getElementById('locSchool');
+
+    function populateBlocks() {
+      const blocks = Object.keys(hierarchy).sort();
+      if (!blocks.length) {
+        blockSelect.innerHTML = '<option value="">No location data available</option>';
+        clusterSelect.innerHTML = '';
+        schoolSelect.innerHTML = '';
+        return;
+      }
+      blockSelect.innerHTML = blocks.map(b => '<option value="' + b + '">' + b + '</option>').join('');
+      blockSelect.disabled = blocks.length === 1;
+      populateClusters();
+    }
+
+    function populateClusters() {
+      const clusters = Object.keys(hierarchy[blockSelect.value] || {}).sort();
+      clusterSelect.innerHTML = clusters.map(c => '<option value="' + c + '">' + c + '</option>').join('');
+      clusterSelect.disabled = clusters.length === 1;
+      populateSchools();
+    }
+
+    function populateSchools() {
+      const schools = ((hierarchy[blockSelect.value] || {})[clusterSelect.value] || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+      schoolSelect.innerHTML = schools.map(s => '<option value="' + s.name + '" data-code="' + s.code + '">' + s.name + '  (' + s.code + ')</option>').join('');
+      schoolSelect.disabled = schools.length === 1;
+      // Dispatched (not just relied on for user-driven selection) so that
+      // even the very FIRST automatic population - populateBlocks() calling
+      // this synchronously on initial render, before any user interaction -
+      // still notifies anything listening for a School change. "Finish
+      // Registering" (Index.html) uses this to filter its Designation
+      // dropdown by the currently selected school - without this, that
+      // filter only ever ran after a user manually touched a dropdown, never
+      // for whatever school was already selected on page load. Harmless
+      // no-op for every other survey (nothing else listens for this).
+      // bubbles:true is required - Index.html's listener is attached to the
+      // parent #locationBlock (event delegation), and a plain
+      // `new Event('change')` defaults to bubbles:false, so it would never
+      // reach that listener; only a genuine user-driven <select> change
+      // (which always bubbles) would. Without this, an auto-detected
+      // single-school responder saw an unfiltered Designation list until
+      // they manually re-touched a Block/Cluster/School dropdown that had
+      // nothing left to actually change.
+      schoolSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    blockSelect.addEventListener('change', populateClusters);
+    clusterSelect.addEventListener('change', populateSchools);
+
+    populateBlocks();
+  }
+
+  /**
+   * Works identically regardless of which mode rendered the row - every
+   * mode populates the same #locBlock/#locCluster/#locSchool elements, so
+   * this doesn't need to know or care which one was used. Returns blank
+   * (not an error) if Location was never shown at all for this survey,
+   * so submission still works fine for surveys that don't use this module.
+   */
+  function readLocation() {
+    const schoolSelect = document.getElementById('locSchool');
+    if (!schoolSelect) {
+      return { block: '', cluster: '', school: '', schoolCode: '' };
+    }
+    const opt = schoolSelect.options[schoolSelect.selectedIndex];
+    return {
+      block: document.getElementById('locBlock').value,
+      cluster: document.getElementById('locCluster').value,
+      school: schoolSelect.value,
+      schoolCode: opt ? opt.dataset.code : ''
+    };
+  }
+</script>

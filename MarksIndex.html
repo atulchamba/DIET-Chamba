@@ -1,0 +1,1678 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    :root {
+      --green: #188038; --green-dark: #0f5e27; --border: #d0d5da;
+      --header-bg: #f1f3f4; --frozen-bg: #f8f9fa; --blue: #1a73e8;
+      --edited-bg: #fff8e1; --error: #d93025;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: 'Google Sans', Roboto, Arial, sans-serif; margin: 0; background: #f8f9fa; color: #202124; }
+    .topbar { background: var(--green); color: #fff; padding: 14px 20px; font-size: 18px; font-weight: 500; display: flex; align-items: center; gap: 10px; }
+    .topbar svg { flex-shrink: 0; }
+    .wrap { max-width: 480px; margin: 40px auto; padding: 0 16px; }
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 28px; margin-bottom: 16px; }
+    .card h2 { margin: 0 0 4px; font-size: 17px; }
+    .card p.hint { color: #5f6368; font-size: 13px; margin: 4px 0 16px; }
+    label { display: block; font-size: 13px; color: #5f6368; margin: 14px 0 4px; }
+    input[type=text], input[type=email], input[type=tel], select {
+      width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 4px; font-size: 14px;
+    }
+    input:focus, select:focus { outline: 2px solid var(--blue); border-color: var(--blue); }
+    button.primary {
+      background: var(--green); color: #fff; border: none; border-radius: 4px; padding: 9px 18px;
+      font-size: 14px; font-weight: 500; cursor: pointer; margin-top: 16px;
+    }
+    button.primary:hover { background: var(--green-dark); }
+    button.primary:disabled { background: #9aa0a6; cursor: not-allowed; }
+    button.link { background: none; border: none; color: var(--blue); cursor: pointer; font-size: 13px; padding: 0; margin-top: 8px; }
+    .status { font-size: 13px; margin-top: 10px; min-height: 18px; }
+    .status.ok { color: var(--green-dark); }
+    .status.err { color: var(--error); }
+    .step-badge { display: inline-block; background: var(--header-bg); color: #5f6368; font-size: 11px; padding: 2px 8px; border-radius: 10px; margin-bottom: 8px; }
+
+    /* ---- Selector row ---- */
+    .selector-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; background: #fff; border-bottom: 1px solid var(--border); padding: 12px 20px; }
+    .selector-bar .field { min-width: 150px; }
+    .selector-bar label { margin: 0 0 4px; }
+    .selector-bar button.primary { margin-top: 0; height: 36px; }
+    #gridArea { padding: 16px 20px 60px; }
+    #gridMeta { font-size: 13px; color: #5f6368; margin-bottom: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    #gridMeta .grid-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+    #gridMeta .grid-actions button { flex: 0 0 auto; margin-top: 0; }
+    #saveStatus { font-size: 13px; }
+
+    /* ---- Excel-like grid ---- */
+    .grid-scroll { overflow: auto; border: 1px solid var(--border); max-height: 70vh; background: #fff; }
+    table.grid { border-collapse: collapse; font-size: 13px; min-width: 100%; }
+    table.grid th, table.grid td { border: 1px solid var(--border); padding: 0; white-space: nowrap; }
+    table.grid th { background: var(--header-bg); font-weight: 500; padding: 8px 10px; position: sticky; top: 0; z-index: 3; text-align: left; }
+    table.grid td.rownum { background: var(--frozen-bg); text-align: center; color: #5f6368; padding: 6px; position: sticky; left: 0; z-index: 1; min-width: 34px; }
+    table.grid th.rownum { position: sticky; left: 0; top: 0; z-index: 4; min-width: 34px; }
+    table.grid td.name-cell, table.grid th.name-cell { position: sticky; left: 34px; z-index: 1; background: var(--frozen-bg); padding: 8px 10px; min-width: 170px; text-align: left; }
+    table.grid th.name-cell { z-index: 4; }
+    table.grid td.mark-cell { min-width: 70px; text-align: center; cursor: cell; }
+    table.grid td.mark-cell.readonly { background: #f8f9fa; color: #9aa0a6; cursor: not-allowed; }
+    table.grid td.mark-cell input {
+      width: 100%; height: 100%; border: none; text-align: center; padding: 7px 4px; font-size: 13px;
+      background: transparent; font-family: inherit;
+    }
+    table.grid td.mark-cell input:disabled { color: #9aa0a6; }
+    table.grid td.mark-cell.selected { outline: 2px solid var(--blue); outline-offset: -2px; z-index: 2; position: relative; }
+    table.grid td.mark-cell.edited { box-shadow: inset 0 0 0 2px #f9ab00; }
+    table.grid td.mark-cell.invalid input { color: var(--error); }
+    /* Value-based coloring - kept in exact sync with the fill/font hex
+       values used in xlsxStylesXml_() so the web grid and the downloaded
+       Excel template always look identical. Every mark cell gets exactly
+       one of these six classes. */
+    table.grid td.mark-cell.mark-valid { background: #FFFFFF; }
+    table.grid td.mark-cell.mark-valid input { color: #000000; }
+    table.grid td.mark-cell.mark-blank { background: #F3F3F3; }
+    table.grid td.mark-cell.mark-blank input { color: #666666; }
+    table.grid td.mark-cell.status-pending { background: #FFF2CC; }
+    table.grid td.mark-cell.status-pending input { color: #B45F06; }
+    table.grid td.mark-cell.status-absent { background: #FFC7CE; }
+    table.grid td.mark-cell.status-absent input { color: #9C0006; }
+    table.grid td.mark-cell.status-migrated { background: #D9EAF7; }
+    table.grid td.mark-cell.status-migrated input { color: #0B5394; }
+    table.grid td.mark-cell.status-leave { background: #D9EAD3; }
+    table.grid td.mark-cell.status-leave input { color: #274E13; }
+    .empty-note { padding: 40px; text-align: center; color: #5f6368; }
+
+    /* ---- OTP send/resend row (Email + WhatsApp steps) ---- */
+    .otp-send-row { display: flex; gap: 8px; align-items: stretch; }
+    .otp-send-row input { flex: 1; }
+    .otp-highlight-input { background: #eaf1fd; border-color: #c3d9f9 !important; }
+    .btn-resend {
+      background: var(--blue); color: #fff; border: none; border-radius: 4px; padding: 9px 16px;
+      font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .btn-resend:hover:not(:disabled) { background: #1557b0; }
+    .btn-resend:disabled { background: #9aa0a6; cursor: not-allowed; }
+
+    /* ---- Picker pills (Exam, Class, Section - replaces those dropdowns) ---- */
+    .picker-pill {
+      background: #fff; border: 1.5px solid var(--border); border-radius: 20px; padding: 7px 16px;
+      font-size: 13.5px; font-weight: 500; color: #3c4043; cursor: pointer; transition: all 0.15s;
+    }
+    .picker-pill:hover { border-color: var(--green); color: var(--green-dark); }
+    .picker-pill.selected { background: var(--green); border-color: var(--green); color: #fff; }
+    .picker-pill:disabled { background: #f8f9fa; border-color: var(--border); color: #9aa0a6; cursor: not-allowed; }
+
+    /* ---- Welcome card (shown before Load is clicked) ---- */
+    .welcome-wrap { display: flex; justify-content: center; padding: 48px 20px; }
+    .welcome-card {
+      background: linear-gradient(135deg, #e6f4ea 0%, #ffffff 60%);
+      border: 1px solid var(--border); border-radius: 12px; padding: 36px 40px;
+      max-width: 480px; width: 100%; text-align: center; box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+      animation: welcomeFadeIn 0.35s ease-out;
+    }
+    @keyframes welcomeFadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+    .welcome-icon {
+      width: 56px; height: 56px; border-radius: 50%; background: var(--green); color: #fff;
+      display: flex; align-items: center; justify-content: center; margin: 0 auto 16px; font-size: 26px; font-weight: 600;
+    }
+    .welcome-card h2 { margin: 0 0 6px; font-size: 20px; color: #202124; }
+    .welcome-card .welcome-role { color: var(--green-dark); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 18px; }
+    .welcome-detail-list { text-align: left; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 14px 18px; margin: 0 0 18px; }
+    .welcome-detail-row { display: flex; justify-content: space-between; padding: 5px 0; font-size: 13.5px; border-bottom: 1px solid #f1f3f4; }
+    .welcome-detail-row:last-child { border-bottom: none; }
+    .welcome-detail-row .k { color: #5f6368; }
+    .welcome-detail-row .v { color: #202124; font-weight: 500; text-align: right; }
+    .welcome-cta { font-size: 13.5px; color: #5f6368; line-height: 1.5; }
+    .welcome-cta b { color: var(--green-dark); }
+
+    .org-header {
+      max-width: 480px; margin: 0 auto; text-align: center;
+      padding: 14px 20px 16px; border-bottom: 3px solid #15803d; background: #fff;
+    }
+    .org-header .org-name {
+      font-size: 20px; font-weight: 800; color: #14532d; letter-spacing: 0.3px; line-height: 1.35;
+    }
+    .org-header .org-location {
+      font-size: 12px; font-weight: 700; color: #4b5563; text-transform: uppercase;
+      letter-spacing: 2px; margin-top: 6px;
+    }
+    .identity-strip {
+      max-width: 480px; margin: 0 auto; text-align: center;
+      font-size: 12.5px; color: #4b5563; padding: 8px 12px 0;
+    }
+  </style>
+</head>
+<body>
+
+<div class="org-header">
+  <div class="org-name">District Institute of Education and Training</div>
+  <div class="org-location">Chamba &middot; Himachal Pradesh</div>
+</div>
+<div id="identityStrip" class="identity-strip" style="display:none;"></div>
+
+<div class="topbar">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM7 17H5v-2h2v2zm0-4H5v-2h2v2zm0-4H5V7h2v2zm4 8H9v-2h2v2zm0-4H9v-2h2v2zm0-4H9V7h2v2zm8 8h-6v-2h6v2zm0-4h-6v-2h6v2zm0-4h-6V7h6v2z"/></svg>
+  Marks Collection
+</div>
+
+<div class="wrap" id="loginWrap">
+  <div id="deviceCheckingNote" class="card">
+    <p class="hint" style="margin:0; text-align:center;">Checking for a remembered device…</p>
+  </div>
+
+  <div class="card" id="notVerifiedNotice" style="display:none;">
+    <h2>Get Started</h2>
+    <p class="hint">To use Marks Collection, message <b>mydata</b> to our WhatsApp 78762 48058 number from your <b>own registered WhatsApp number</b>. We'll email you a link to continue.</p>
+    <a href="#" id="waStartLink" class="btn-resend" style="display:block; text-align:center; text-decoration:none; box-sizing:border-box; opacity:0.55; pointer-events:none;">Preparing...</a>
+    <div id="waStartMsg" class="status"></div>
+    <p class="hint" style="margin-top:8px;">Tapping the button above opens WhatsApp with the message already filled in - just hit Send. Then check your email (the one on file with DIET Chamba) for a link to continue.</p>
+  </div>
+  <div id="waLinkVerifiedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:#166534; font-weight:600;">
+    <span>✓ Verified via WhatsApp - your Email and WhatsApp number are both confirmed.</span>
+  </div>
+  <div id="deviceRememberedNotice" style="display:none; align-items:flex-start; gap:8px; margin-top:6px; margin-bottom:8px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:12.5px; color:#78350f;">
+    <span>This device will stay signed in until you close this browser tab - <b>don't use this on a shared or school computer</b>. <button type="button" id="forgetDeviceNowBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:12.5px; padding:0; font-weight:600;">Forget this device now</button></span>
+  </div>
+  <div id="deviceRememberedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:#6b7280;">
+    <span>✓ Recognized this device - logged in automatically.</span>
+    <button type="button" id="forgetDeviceBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:13px; padding:0;">Not you? Forget this device</button>
+  </div>
+</div>
+
+<div id="appWrap" style="display:none;">
+  <div id="examPickerBar" style="background:#fff; border-bottom:1px solid var(--border); padding:12px 20px;">
+    <label style="display:block; font-size:13px; color:#5f6368; margin:0 0 8px;">Exam</label>
+    <div id="examPicker" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
+  </div>
+  <div class="selector-bar">
+    <div class="field">
+      <label for="blockSelect">Block</label>
+      <select id="blockSelect"></select>
+    </div>
+    <div class="field">
+      <label for="clusterSelect">Cluster</label>
+      <select id="clusterSelect"></select>
+    </div>
+    <div class="field">
+      <label for="schoolSelect">School</label>
+      <select id="schoolSelect"></select>
+    </div>
+  </div>
+  <div id="classPickerBar" style="background:#fff; border-bottom:1px solid var(--border); padding:12px 20px;">
+    <label style="display:block; font-size:13px; color:#5f6368; margin:0 0 8px;">Class</label>
+    <div id="classPicker" style="display:flex; flex-wrap:wrap; gap:8px;"><span style="font-size:13px; color:#5f6368;">Select a School above first.</span></div>
+  </div>
+  <div id="sectionPickerBar" style="background:#fff; border-bottom:1px solid var(--border); padding:12px 20px;">
+    <label style="display:block; font-size:13px; color:#5f6368; margin:0 0 8px;">Section</label>
+    <div id="sectionPicker" style="display:flex; flex-wrap:wrap; gap:8px;"><span style="font-size:13px; color:#5f6368;">Select a Class above first.</span></div>
+  </div>
+  <div class="selector-bar">
+    <button class="primary" id="loadGridBtn" style="width:100%; padding:11px;">Load</button>
+  </div>
+  <div id="examRestrictionNotice" style="display:none; padding:10px 20px; background:#fef7e0; border-bottom:1px solid var(--border); font-size:13px; color:#7a5c00;"></div>
+
+  <div id="gridArea">
+    <div class="empty-note">Choose an Exam above, then School, Class, and Section, then click Load.</div>
+  </div>
+</div>
+
+<div id="markTooltip" style="display:none; position:absolute; background:#3c4043; color:#fff; font-size:12px; padding:6px 10px; border-radius:4px; z-index:2000; max-width:280px; box-shadow:0 2px 6px rgba(0,0,0,0.3);"></div>
+
+<div id="pasteModalOverlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:50; align-items:center; justify-content:center;">
+  <div style="background:#fff; border-radius:8px; padding:24px; width:640px; max-width:92vw; max-height:85vh; display:flex; flex-direction:column;">
+    <h2 style="margin:0 0 6px; font-size:16px;">Paste from Excel</h2>
+    <p style="font-size:13px; color:#5f6368; margin:0 0 10px;">
+      In Excel, select a block starting with a header row — first column <b>Student ID</b> or <b>Name</b>, then one column
+      per subject with headers matching the subject names shown in this grid — copy it, and paste below.
+      Row order doesn't need to match the grid; students are matched automatically. Student ID is more reliable than Name
+      if two students share a name.
+      <br><br>
+      Prefer working in an actual Excel file? Use <b>Download Excel Template</b> on the grid instead — it downloads a
+      ready-made .xlsx with your students and subject columns already filled in, and <b>Import from Excel</b> reads that
+      file straight back in once you've edited it.
+    </p>
+    <textarea id="pasteTextarea" style="flex:1; min-height:220px; font-family:monospace; font-size:12px; border:1px solid var(--border); border-radius:4px; padding:8px;" placeholder="Paste tab-separated data here, copied directly from Excel"></textarea>
+    <div id="pasteResultMsg" class="status" style="margin-top:8px;"></div>
+    <div style="margin-top:12px; text-align:right;">
+      <button class="link" id="pasteCancelBtn" style="margin-right:16px;">Cancel</button>
+      <button class="primary" id="pasteApplyBtn">Apply</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+  const MARKS_STATUS_VALUES = ['Pending', 'Absent', 'Migrated', 'Leave'];
+  // Optional - carried through from Index.html's Exam picker
+  // (?app=marks&exam=<examId>), see doGet(e) in Code.gs. Blank when this
+  // page was opened directly (no exam pre-chosen) - PRESELECTED_EXAM_ID
+  // is then simply ignored by renderExamPicker below.
+  const PRESELECTED_EXAM_ID = <?!= JSON.stringify(examId || '') ?>;
+  const MARKS_DISTRICT_NAME = 'Chamba'; // this deployment only ever serves one district
+
+  /**
+   * Resolves whatever the responder typed/pasted into a mark cell into
+   * either a valid final value, or a rejection. Accepts: blank; an exact
+   * status word (case-insensitive); a SINGLE letter that unambiguously
+   * matches one status word's first letter (P/A/M/L - all four are
+   * distinct, so this is always unambiguous); or a number in 0..maxMarks.
+   * Shared by the web grid's own typing/paste handling AND
+   * applyMatchedMatrix_ (Paste from Excel / Import from Excel), so the
+   * shortcut and the blocking behavior work identically everywhere.
+   */
+  function resolveMarkInput_(raw, maxMarks) {
+    const v = String(raw === null || raw === undefined ? '' : raw).trim();
+    if (v === '') return { ok: true, value: '' };
+    const exact = MARKS_STATUS_VALUES.find(s => s.toLowerCase() === v.toLowerCase());
+    if (exact) return { ok: true, value: exact };
+    if (v.length === 1) {
+      const letter = v.toLowerCase();
+      const matches = MARKS_STATUS_VALUES.filter(s => s[0].toLowerCase() === letter);
+      if (matches.length === 1) return { ok: true, value: matches[0] };
+    }
+    const num = Number(v);
+    if (!isNaN(num) && num >= 0 && (maxMarks === undefined || maxMarks === null || num <= maxMarks)) {
+      return { ok: true, value: num };
+    }
+    return { ok: false, value: v };
+  }
+
+  /**
+   * Classifies a mark cell's current value into exactly one of six visual
+   * categories - used identically by initial grid render, live editing, and
+   * the Excel template builder, so all three always agree on coloring.
+   * Built on resolveMarkInput_ so "is this valid" and "what color is it"
+   * can never disagree with each other.
+   */
+  function markCellClass_(value, maxMarks) {
+    const resolved = resolveMarkInput_(value, maxMarks);
+    if (!resolved.ok) return null;
+    if (resolved.value === '') return 'mark-blank';
+    const statusMatch = MARKS_STATUS_VALUES.find(v => v.toLowerCase() === String(resolved.value).toLowerCase());
+    if (statusMatch) return 'status-' + statusMatch.toLowerCase();
+    return 'mark-valid';
+  }
+
+  // Present when this page load came from tapping the link in a
+  // WhatsApp instant-verify email (see doPost/verifyContinueToken in
+  // Auth.gs) - checked once on load, see tryContinueTokenLogin_().
+  const CONTINUE_TOKEN = <?!= JSON.stringify(continueToken || '') ?>;
+
+  const STATE = {
+    email: '', emailToken: '',
+    waToken: '', waPollTimer: null,
+    scope: null,
+    classSectionMap: {}, // { classNum: [section, ...] } for the currently selected school
+    selectedSchoolCategory: '', // School_Category_Code for the currently selected school - see getClassSectionsForSchool (Markscode.gs) and updateExamRestrictionGate_
+    grid: null, // { subjects, rows, maxMarksDefault, schoolName, canEnterAny } - subjects here is the FULL list (including hidden/not-authorised), used for the Excel template
+    visibleSubjects: null, // subjects filtered to enterable-only - this is what the web grid actually renders/interacts with
+    edits: {},  // "studentId|subjectCode" -> value (pending, unsaved)
+    selected: null // { r, c }
+  };
+
+  // Same key/storage type as Index.html - sessionStorage (not localStorage),
+  // so a "mydata" verification in Survey Forms carries over into Marks
+  // Collection within the same browser tab session, and is automatically
+  // forgotten the moment that tab closes (no expiry time to manage).
+  const DEVICE_TOKEN_STORAGE_KEY = 'dietChambaDeviceToken';
+
+  /**
+   * Runs once, before anything else is shown. Silently tries a stored
+   * device token (if any) against the server - on success, skips
+   * verification entirely and goes straight into the app, exactly as if
+   * the responder had just verified live via "mydata". On failure (no
+   * token, or expired/invalid), this reveals the "message mydata"
+   * instructions instead.
+   */
+  function tryDeviceLogin_() {
+    let token;
+    try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) { token = null; }
+    if (!token) { showNormalLogin_(); return; }
+
+    google.script.run.withSuccessHandler(function (res) {
+      if (!res.valid) {
+        try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+        showNormalLogin_();
+        return;
+      }
+      STATE.email = res.email;
+      STATE.emailToken = res.emailToken;
+      STATE.waToken = res.waToken;
+      showIdentityStrip_(res.identity);
+      document.getElementById('deviceRememberedRow').style.display = 'flex';
+      enterApp();
+    }).withFailureHandler(function () { showNormalLogin_(); }) // non-fatal - just falls back to normal login
+      .verifyDeviceToken(token);
+  }
+
+  function showNormalLogin_() {
+    document.getElementById('deviceCheckingNote').style.display = 'none';
+    document.getElementById('notVerifiedNotice').style.display = 'block';
+    prepareWhatsAppLink_();
+  }
+
+  tryDeviceLogin_();
+
+  /**
+   * "Open WhatsApp" convenience link - a plain wa.me link with "mydata"
+   * pre-filled, purely a one-tap shortcut for a responder on the SAME
+   * device as this page. There's no session, token, or polling involved
+   * at all: verification completion happens independently, via the email
+   * link sent once doPost/handleMyDataKeyword_ (Auth.gs) recognizes the
+   * message - see tryContinueTokenLogin_ below, which is what actually
+   * logs someone in, on whatever device they open THAT email on.
+   */
+  function prepareWhatsAppLink_() {
+    const waStartLink = document.getElementById('waStartLink');
+    google.script.run.withSuccessHandler(function (businessNumber) {
+      if (!businessNumber) {
+        setStatus('waStartMsg', 'Server not configured: missing WhatsApp business number.', 'err');
+        return;
+      }
+      waStartLink.href = 'https://wa.me/' + businessNumber + '?text=' + encodeURIComponent('mydata');
+      waStartLink.target = '_blank';
+      waStartLink.textContent = 'Open WhatsApp';
+      waStartLink.style.opacity = '1';
+      waStartLink.style.pointerEvents = 'auto';
+    }).withFailureHandler(function (err) { setStatus('waStartMsg', 'Error: ' + err.message, 'err'); }).getBusinessNumber();
+  }
+
+  /**
+   * Checked once per page load, alongside tryDeviceLogin_ - if
+   * CONTINUE_TOKEN is present (this page load came from tapping the link
+   * in a WhatsApp instant-verify email), silently exchanges it for the
+   * same verified state a live verification would have produced. Mirrors
+   * tryContinueTokenLogin_ in Index.html.
+   */
+  function tryContinueTokenLogin_() {
+    if (!CONTINUE_TOKEN) return;
+
+    google.script.run.withSuccessHandler(function (res) {
+      if (STATE.emailToken) return; // already verified via a different path that resolved first
+      if (!res.valid) return; // link already used, or expired - normal login flow just proceeds
+
+      STATE.email = res.email;
+      STATE.emailToken = res.emailToken;
+      STATE.waToken = res.waToken;
+      showIdentityStrip_(res.identity);
+
+      document.getElementById('notVerifiedNotice').style.display = 'none';
+      document.getElementById('waLinkVerifiedRow').style.display = 'flex';
+
+      // Always remember this device (no opt-in checkbox anymore -
+      // "mydata" already IS the verification; this just carries that same
+      // verification forward to every OTHER page in this app - and to
+      // Survey Forms too, same key - for the rest of this browser tab
+      // session).
+      google.script.run
+        .withSuccessHandler(function (deviceRes) {
+          if (deviceRes.status === 'success' && deviceRes.token) {
+            try {
+              sessionStorage.setItem(DEVICE_TOKEN_STORAGE_KEY, deviceRes.token);
+              document.getElementById('deviceRememberedNotice').style.display = 'flex';
+            } catch (e) {}
+          }
+        })
+        .withFailureHandler(function () {}) // non-fatal - just means this particular browser won't stay remembered
+        .issueDeviceToken(STATE.email, STATE.emailToken, STATE.waToken);
+
+      enterApp();
+    }).withFailureHandler(function () {}) // non-fatal - normal login flow just proceeds
+      .verifyContinueToken(CONTINUE_TOKEN);
+  }
+  tryContinueTokenLogin_();
+
+  document.getElementById('forgetDeviceBtn').addEventListener('click', forgetThisDevice_);
+  document.getElementById('forgetDeviceNowBtn').addEventListener('click', forgetThisDevice_);
+  function forgetThisDevice_() {
+    let token;
+    try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+    try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+    if (token) google.script.run.withFailureHandler(function () {}).forgetDeviceToken(token);
+    location.reload();
+  }
+
+  // ---------------- STEP 3: ENTER APP ----------------
+  function enterApp() {
+    document.getElementById('loginWrap').style.display = 'none';
+    document.getElementById('appWrap').style.display = 'block';
+    startSessionKeepalive();
+
+    google.script.run.withSuccessHandler(function (res) {
+      STATE.scope = res;
+      STATE.locationTree = res.tree || {};
+      STATE.homeSchools = res.homeSchools || [];
+      STATE.responderName = res.responderName || '';
+      populateBlocks();
+      renderWelcomeScreen();
+    }).withFailureHandler(onScriptError).listSchoolsForScope(STATE.email, STATE.emailToken, STATE.waToken);
+
+    google.script.run.withSuccessHandler(function (exams) {
+      renderExamPicker(exams);
+    }).withFailureHandler(onScriptError).getActiveExams();
+  }
+
+  /**
+   * Renders the exam picker as a row of clickable pills (getActiveExams
+   * already only returns exams that are Active and whose Last Date hasn't
+   * passed - same filtering convention as the Survey picker).
+   *
+   * Auto-selection priority:
+   *   1. PRESELECTED_EXAM_ID, if it's still in the active list - the
+   *      responder already chose this exam on the picker screen before
+   *      logging in (Index.html's Exam links carry it through via
+   *      ?exam=<examId>), so re-asking them to pick it again would be
+   *      redundant. If it's no longer active (expired/deactivated since
+   *      they clicked), this silently falls through to normal behavior
+   *      rather than erroring - they just pick from what's actually
+   *      available now.
+   *   2. Otherwise, auto-select when there's only one option - same
+   *      convention used elsewhere in this app (Block/Cluster/School
+   *      dropdowns auto-lock to a single option too).
+   */
+  function renderExamPicker(exams) {
+    STATE.exams = exams || [];
+    const container = document.getElementById('examPicker');
+    if (!STATE.exams.length) {
+      container.innerHTML = '<span style="font-size:13px; color:#5f6368;">No active exams available right now.</span>';
+      return;
+    }
+    container.innerHTML = STATE.exams.map(e =>
+      '<button type="button" class="picker-pill" data-exam-id="' + e.examId + '">' + escapeXml_(e.name) + ' (' + escapeXml_(e.session) + ')</button>'
+    ).join('');
+    container.querySelectorAll('.picker-pill').forEach(btn => {
+      btn.addEventListener('click', function () { selectExam(btn.dataset.examId); });
+    });
+
+    const preselectedStillActive = PRESELECTED_EXAM_ID && STATE.exams.some(e => e.examId === PRESELECTED_EXAM_ID);
+    if (preselectedStillActive) {
+      selectExam(PRESELECTED_EXAM_ID);
+    } else if (STATE.exams.length === 1) {
+      selectExam(STATE.exams[0].examId);
+    }
+  }
+
+  function selectExam(examId) {
+    STATE.selectedExamId = examId;
+    document.querySelectorAll('#examPicker .picker-pill').forEach(btn => {
+      btn.classList.toggle('selected', btn.dataset.examId === examId);
+    });
+    updateExamRestrictionGate_();
+  }
+
+  /**
+   * Checks one { included, excluded } restriction (from getActiveExams -
+   * see Markscode.gs's parseExamRestrictionColumn_/checkExamRestriction_,
+   * which this mirrors exactly) against a single current value. excluded
+   * wins if a value matches both. Returns '' if allowed, or a ready-to-show
+   * message if blocked - pass '' for either label to skip that check
+   * entirely (used when the current value isn't known yet, e.g. no Class
+   * picked yet).
+   */
+  function checkExamRestrictionClient_(restriction, value, excludedMsg, includedMsg) {
+    if (!value || !restriction) return '';
+    const v = value.toLowerCase();
+    if (restriction.excluded.some(function (x) { return x.toLowerCase() === v; })) return excludedMsg;
+    if (restriction.included.length > 0 && !restriction.included.some(function (x) { return x.toLowerCase() === v; })) return includedMsg;
+    return '';
+  }
+
+  /**
+   * Reactive client-side mirror of examLocationEligible_ (Markscode.gs) -
+   * disables Load and shows why the moment the CURRENTLY selected
+   * Block/Cluster/School/Class conflicts with the selected exam's
+   * Schools/Blocks/Clusters/Classes restrictions (Exams sheet - blank in
+   * any of those columns means no restriction on that dimension), rather
+   * than only finding out after clicking Load and getting an error with a
+   * class grid that was never going to be allowed to load anyway. Purely a
+   * UX convenience - getMarksGrid/saveMarksGrid re-check the exact same
+   * rule server-side regardless, since a disabled button here doesn't stop
+   * a direct API call.
+   *
+   * Checked in the SAME precedence order examLocationEligible_ uses
+   * (Blocks, then Clusters, then Schools, then Classes) so the single
+   * message shown here always matches whichever restriction the server
+   * would actually cite if this got bypassed somehow.
+   */
+  function updateExamRestrictionGate_() {
+    const notice = document.getElementById('examRestrictionNotice');
+    const loadBtn = document.getElementById('loadGridBtn');
+    const exam = (STATE.exams || []).find(e => e.examId === STATE.selectedExamId);
+    if (!exam) { notice.style.display = 'none'; loadBtn.disabled = false; return; }
+
+    const block = document.getElementById('blockSelect').value;
+    const cluster = document.getElementById('clusterSelect').value;
+    const schoolCode = document.getElementById('schoolSelect').value;
+    const classNum = STATE.selectedClass;
+
+    const message =
+      checkExamRestrictionClient_(exam.blocks, block,
+        'This exam is not being collected in Block: ' + block + '.',
+        'This exam is only being collected in Block(s): ' + (exam.blocks && exam.blocks.included || []).join(', ') + '.') ||
+      checkExamRestrictionClient_(exam.clusters, cluster,
+        'This exam is not being collected in Cluster: ' + cluster + '.',
+        'This exam is only being collected in Cluster(s): ' + (exam.clusters && exam.clusters.included || []).join(', ') + '.') ||
+      checkExamRestrictionClient_(exam.schools, schoolCode,
+        'This exam is not being collected at this school.',
+        'This exam is only being collected at specific schools - not this one.') ||
+      checkExamRestrictionClient_(exam.schoolCategories, STATE.selectedSchoolCategory,
+        'This exam is not being collected at this School Category.',
+        'This exam is only being collected at School Categories: ' + (exam.schoolCategories && exam.schoolCategories.included || []).join(', ') + '.') ||
+      checkExamRestrictionClient_(exam.classes, classNum ? String(classNum) : '',
+        'This exam is not being collected for Class ' + classNum + '.',
+        'This exam is only being collected for Class(es): ' + (exam.classes && exam.classes.included || []).join(', ') + '.');
+
+    if (message) {
+      notice.textContent = message + ' Choose a different School/Class, or a different Exam, to continue.';
+      notice.style.display = 'block';
+      loadBtn.disabled = true;
+    } else {
+      notice.style.display = 'none';
+      loadBtn.disabled = false;
+    }
+  }
+
+  /**
+   * Shown in #gridArea from the moment the responder logs in until they
+   * click Load - replaces the plain "Choose School..." placeholder with a
+   * short, attractive greeting using their own Name (from EmailIDs),
+   * Role(s), and School/Cluster/Block, so the blank space before Load is
+   * clicked is actually useful rather than empty. Overwritten entirely by
+   * loadGridBtn's click handler once Load is pressed (which sets a
+   * "Loading…" placeholder, then the real grid) - this never appears at
+   * the same time as the grid's own summary/legend line.
+   */
+  function renderWelcomeScreen() {
+    const area = document.getElementById('gridArea');
+    const name = STATE.responderName;
+    const designations = (STATE.scope && STATE.scope.designations) || [];
+    const assignedRoles = (STATE.scope && STATE.scope.assignedRoles) || [];
+    const designationText = designations.length ? designations.join(', ') : 'Marks Collection';
+    const roleText = assignedRoles.length ? assignedRoles.join(', ') : 'None';
+    const initials = (name ? name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('') : (STATE.email[0] || '?')).toUpperCase();
+
+    let detailsRows = '';
+    if (STATE.homeSchools && STATE.homeSchools.length) {
+      STATE.homeSchools.forEach(hs => {
+        detailsRows += '<div class="welcome-detail-row"><span class="k">School</span><span class="v">' + escapeXml_(hs.name) + ' (' + escapeXml_(hs.code) + ')</span></div>';
+      });
+      const blocks = Array.from(new Set(STATE.homeSchools.map(hs => hs.block).filter(Boolean)));
+      const clusters = Array.from(new Set(STATE.homeSchools.map(hs => hs.cluster).filter(Boolean)));
+      if (clusters.length) detailsRows += '<div class="welcome-detail-row"><span class="k">Cluster</span><span class="v">' + escapeXml_(clusters.join(', ')) + '</span></div>';
+      if (blocks.length) detailsRows += '<div class="welcome-detail-row"><span class="k">Block</span><span class="v">' + escapeXml_(blocks.join(', ')) + '</span></div>';
+    } else if (STATE.scope && STATE.scope.blocks && STATE.scope.blocks.length) {
+      detailsRows += '<div class="welcome-detail-row"><span class="k">Block</span><span class="v">' + escapeXml_(STATE.scope.blocks.join(', ')) + '</span></div>';
+    } else {
+      detailsRows += '<div class="welcome-detail-row"><span class="k">Access</span><span class="v">District-wide</span></div>';
+    }
+    detailsRows += '<div class="welcome-detail-row"><span class="k">District</span><span class="v">' + escapeXml_(MARKS_DISTRICT_NAME) + '</span></div>';
+
+    area.innerHTML =
+      '<div class="welcome-wrap"><div class="welcome-card">' +
+        '<div class="welcome-icon">' + escapeXml_(initials) + '</div>' +
+        '<h2>Welcome' + (name ? ', ' + escapeXml_(name) + ' Jee' : '') + '</h2>' +
+        '<div class="welcome-role">Designation: ' + escapeXml_(designationText) + '</div>' +
+        '<div class="welcome-role">Role: ' + escapeXml_(roleText) + '</div>' +
+        '<div class="welcome-detail-list">' + detailsRows + '</div>' +
+        '<div class="welcome-cta">Choose <b>Class</b>, <b>Section</b>, and <b>Exam</b> above, then click <b>Load</b> to view or enter marks.</div>' +
+      '</div></div>';
+  }
+
+  // ---------------- BLOCK -> CLUSTER -> SCHOOL CASCADE ----------------
+  // School Head/Teacher get a tree already narrowed server-side to just
+  // their own school(s) - never the full district. With EXACTLY one school,
+  // all three dropdowns are also pre-selected and locked, since there's
+  // nothing to choose. With more than one (a Teacher covering multiple
+  // schools), the dropdowns stay free but only ever offer their schools -
+  // each level still auto-disables if it only has a single option, same as
+  // the ordinary free picker District Admin/Block Officer/Viewer get.
+  function populateBlocks() {
+    const blockSel = document.getElementById('blockSelect');
+    const blocks = Object.keys(STATE.locationTree);
+    blockSel.innerHTML = blocks.map(b => '<option value="' + b + '">' + b + '</option>').join('');
+    if (!blocks.length) {
+      document.getElementById('clusterSelect').innerHTML = '';
+      document.getElementById('schoolSelect').innerHTML = '<option value="">No schools available</option>';
+      resetClassPicker_('Select a School above first.');
+      resetSectionPicker_('Select a Class above first.');
+      return;
+    }
+    const singleHome = STATE.homeSchools.length === 1 ? STATE.homeSchools[0] : null;
+    if (singleHome && blocks.includes(singleHome.block)) {
+      blockSel.value = singleHome.block;
+    }
+    populateClusters();
+    blockSel.disabled = !!singleHome || blocks.length === 1;
+  }
+
+  function populateClusters() {
+    const block = document.getElementById('blockSelect').value;
+    const clusterSel = document.getElementById('clusterSelect');
+    const clusters = Object.keys(STATE.locationTree[block] || {});
+    clusterSel.innerHTML = clusters.map(c => '<option value="' + c + '">' + c + '</option>').join('');
+    const singleHome = STATE.homeSchools.length === 1 ? STATE.homeSchools[0] : null;
+    if (singleHome && clusters.includes(singleHome.cluster)) {
+      clusterSel.value = singleHome.cluster;
+    }
+    populateSchools();
+    clusterSel.disabled = !!singleHome || clusters.length === 1;
+  }
+
+  function populateSchools() {
+    const block = document.getElementById('blockSelect').value;
+    const cluster = document.getElementById('clusterSelect').value;
+    const schools = (STATE.locationTree[block] && STATE.locationTree[block][cluster]) || [];
+    const schoolSel = document.getElementById('schoolSelect');
+    schoolSel.innerHTML = schools.map(s => '<option value="' + s.code + '">' + s.name + ' (' + s.code + ')</option>').join('');
+    const singleHome = STATE.homeSchools.length === 1 ? STATE.homeSchools[0] : null;
+    if (singleHome) {
+      schoolSel.value = singleHome.code;
+    }
+    schoolSel.disabled = !!singleHome || schools.length === 1;
+    loadClassSectionsForSelectedSchool();
+    updateExamRestrictionGate_();
+  }
+
+  document.getElementById('blockSelect').addEventListener('change', populateClusters);
+  document.getElementById('clusterSelect').addEventListener('change', populateSchools);
+  document.getElementById('schoolSelect').addEventListener('change', loadClassSectionsForSelectedSchool);
+
+  // ---------------- SCHOOL -> CLASS -> SECTION CASCADE ----------------
+  // Class and Section are populated from what actually exists at the
+  // SELECTED school (real Students data), not a fixed 1-12 / A-E list - not
+  // every school runs every class, and section letters in use vary. Fires
+  // whenever the School dropdown changes, including the initial auto-select
+  // for a single-home-school responder (populateSchools calls this itself).
+  // For Teacher, the server also narrows the class list to that specific
+  // school's own Assigned Classes (see getClassSectionsForSchool). Both
+  // Class and Section render as pill lists (see renderClassPicker /
+  // renderSectionPicker) rather than dropdowns, matching the Exam picker.
+  function loadClassSectionsForSelectedSchool() {
+    const schoolCode = document.getElementById('schoolSelect').value;
+    STATE.classSectionMap = {};
+    STATE.selectedClass = null;
+    STATE.selectedSection = null;
+    if (!schoolCode) {
+      resetClassPicker_('Select a School above first.');
+      resetSectionPicker_('Select a Class above first.');
+      return;
+    }
+    resetClassPicker_('Loading\u2026');
+    resetSectionPicker_('Select a Class above first.');
+    google.script.run.withSuccessHandler(function (res) {
+      STATE.classSectionMap = (res && res.classSections) || {};
+      STATE.selectedSchoolCategory = (res && res.schoolCategoryCode) || '';
+      renderClassPicker();
+      updateExamRestrictionGate_();
+    }).withFailureHandler(onScriptError).getClassSectionsForSchool(STATE.email, STATE.emailToken, STATE.waToken, schoolCode);
+  }
+
+  function resetClassPicker_(message) {
+    document.getElementById('classPicker').innerHTML = '<span style="font-size:13px; color:#5f6368;">' + escapeXml_(message) + '</span>';
+  }
+  function resetSectionPicker_(message) {
+    document.getElementById('sectionPicker').innerHTML = '<span style="font-size:13px; color:#5f6368;">' + escapeXml_(message) + '</span>';
+  }
+
+  /** Renders the Class pill list from STATE.classSectionMap - auto-selects when there's only one Class, same convention as the Exam picker. */
+  function renderClassPicker() {
+    const classes = Object.keys(STATE.classSectionMap).sort((a, b) => Number(a) - Number(b));
+    const container = document.getElementById('classPicker');
+    if (!classes.length) {
+      resetClassPicker_('No classes found for this School.');
+      return;
+    }
+    container.innerHTML = classes.map(c =>
+      '<button type="button" class="picker-pill" data-class="' + escapeXml_(c) + '">Class ' + escapeXml_(c) + '</button>'
+    ).join('');
+    container.querySelectorAll('.picker-pill').forEach(btn => {
+      btn.addEventListener('click', function () { selectClass(btn.dataset.class); });
+    });
+    if (classes.length === 1) selectClass(classes[0]);
+  }
+
+  function selectClass(classNum) {
+    STATE.selectedClass = classNum;
+    STATE.selectedSection = null;
+    document.querySelectorAll('#classPicker .picker-pill').forEach(btn => {
+      btn.classList.toggle('selected', btn.dataset.class === classNum);
+    });
+    renderSectionPicker();
+    updateExamRestrictionGate_();
+  }
+
+  /** Renders the Section pill list for the currently selected Class - auto-selects when there's only one Section. */
+  function renderSectionPicker() {
+    const sections = (STATE.classSectionMap && STATE.classSectionMap[STATE.selectedClass]) || [];
+    const container = document.getElementById('sectionPicker');
+    if (!sections.length) {
+      resetSectionPicker_('No sections found for this Class.');
+      return;
+    }
+    container.innerHTML = sections.map(s =>
+      '<button type="button" class="picker-pill" data-section="' + escapeXml_(s) + '">' + escapeXml_(s) + '</button>'
+    ).join('');
+    container.querySelectorAll('.picker-pill').forEach(btn => {
+      btn.addEventListener('click', function () { selectSection(btn.dataset.section); });
+    });
+    if (sections.length === 1) selectSection(sections[0]);
+  }
+
+  function selectSection(section) {
+    STATE.selectedSection = section;
+    document.querySelectorAll('#sectionPicker .picker-pill').forEach(btn => {
+      btn.classList.toggle('selected', btn.dataset.section === section);
+    });
+  }
+
+  // ---------------- LOAD GRID ----------------
+  document.getElementById('loadGridBtn').onclick = function () {
+    const schoolCode = document.getElementById('schoolSelect').value;
+    const classNum = STATE.selectedClass;
+    const section = STATE.selectedSection;
+    const examId = STATE.selectedExamId;
+    if (!examId) { alert('Please select an Exam above first.'); return; }
+    if (!schoolCode || !classNum) return;
+
+    document.getElementById('gridArea').innerHTML = '<div class="empty-note">Loading…</div>';
+    STATE.edits = {};
+    google.script.run.withSuccessHandler(function (grid) {
+      STATE.grid = grid;
+      // Hide unauthorised columns only for responders who have SOME entry
+      // rights (Teachers scoped to specific subjects) - a genuine view-only
+      // role (Block Officer/Viewer, canEnterAny false) has zero "enterable"
+      // subjects by definition, so filtering the same way would leave them
+      // looking at an empty grid instead of the full read-only view their
+      // role exists for.
+      STATE.visibleSubjects = grid.canEnterAny ? grid.subjects.filter(s => s.enterable) : grid.subjects;
+      STATE.ctx = { schoolCode, classNum, section, examId };
+      renderGrid();
+    }).withFailureHandler(onScriptError).getMarksGrid(STATE.email, STATE.emailToken, STATE.waToken, schoolCode, classNum, section, examId);
+  };
+
+  // ---------------- GRID RENDERING (Sheets-like) ----------------
+  /**
+   * Builds "Showing -> N students in District..., Block..., ..." from
+   * whatever the six dropdowns are CURRENTLY set to - read directly from
+   * the DOM rather than tracked separately, so it always exactly matches
+   * what was actually submitted on the last Load click, with no risk of
+   * drifting out of sync with a separately-stored copy.
+   */
+  function buildSelectionSummary_(count) {
+    return 'Showing\u2192' + count + ' student' + (count === 1 ? '' : 's');
+  }
+
+  function renderGrid() {
+    const g = STATE.grid;
+    const subjects = STATE.visibleSubjects; // enterable-only when canEnterAny, else the full list (view-only roles need to see everything)
+    const area = document.getElementById('gridArea');
+    if (!g.rows.length) {
+      area.innerHTML = '<div style="font-size:13px; color:#5f6368; padding:12px 20px 0;">' + buildSelectionSummary_(0) + '</div>' +
+        '<div class="empty-note">No active students found for this School / Class / Section.</div>';
+      return;
+    }
+
+    let html = '<div id="gridMeta"><span>' + buildSelectionSummary_(g.rows.length)
+      + (g.canEnterAny ? '' : ' (view only)') + '</span>'
+      + '<div class="grid-actions">'
+      + (g.canEnterAny ? '<button class="primary" id="downloadTemplateBtn" style="background:#5f6368;">Download Excel Template</button>' : '')
+      + (g.canEnterAny ? '<button class="primary" id="importExcelBtn" style="background:#5f6368;">Import from Excel</button>'
+          + '<input type="file" id="excelImportInput" accept=".xlsx,.xls" style="display:none;">' : '')
+      + (g.canEnterAny ? '<button class="primary" id="bulkPasteBtn" style="background:#1a73e8;">Paste from Excel</button>' : '')
+      + '<button class="primary" id="saveBtn" ' + (g.canEnterAny ? '' : 'disabled') + '>Save changes</button>'
+      + '</div>'
+      + '<span id="saveStatus"></span></div>';
+    if (g.canEnterAny) {
+      html += '<div style="font-size:12px; color:#5f6368; margin:-4px 0 10px;">The downloaded template only shows subject columns you\u2019re authorised to fill in \u2014 others are hidden (unhide in Excel via Home &gt; Format &gt; Hide &amp; Unhide if you need them for reference; they won\u2019t be imported back either way). A mark can be a number 0\u2013Max, or Pending/Absent/Migrated/Leave \u2014 just the first letter (P/A/M/L) is enough, in both the grid below and the Excel template. Anything else is rejected, not just flagged.</div>';
+    }
+    html += '<div style="font-size:12px; color:#5f6368; margin:0 0 10px; display:flex; flex-wrap:wrap; gap:12px; align-items:center;">' +
+      '<span><span style="display:inline-block;width:12px;height:12px;background:#FFFFFF;border:1px solid #d0d5da;vertical-align:middle;margin-right:4px;"></span>Valid marks</span>' +
+      '<span><span style="display:inline-block;width:12px;height:12px;background:#F3F3F3;vertical-align:middle;margin-right:4px;"></span>Blank</span>' +
+      '<span><span style="display:inline-block;width:12px;height:12px;background:#FFF2CC;vertical-align:middle;margin-right:4px;"></span>Pending</span>' +
+      '<span><span style="display:inline-block;width:12px;height:12px;background:#F4CCCC;vertical-align:middle;margin-right:4px;"></span>Absent</span>' +
+      '<span><span style="display:inline-block;width:12px;height:12px;background:#D9EAF7;vertical-align:middle;margin-right:4px;"></span>Migrated</span>' +
+      '<span><span style="display:inline-block;width:12px;height:12px;background:#EAD1DC;vertical-align:middle;margin-right:4px;"></span>Leave</span>' +
+      '<span><span style="display:inline-block;width:12px;height:12px;background:#f8f9fa;border:1px solid #d0d5da;vertical-align:middle;margin-right:4px;"></span>Not enrolled in subject</span>' +
+      '</div>';
+    if (!subjects.length) {
+      const reason = g.subjectsDiagnostic ? escapeXml_(g.subjectsDiagnostic) : 'No subject columns you\u2019re authorised to view or enter for this School/Class/Exam.';
+      html += '<div class="empty-note">' + reason + '</div>';
+      area.innerHTML = html;
+      document.getElementById('saveBtn').disabled = true;
+      return;
+    }
+
+    html += '<div class="grid-scroll"><table class="grid"><thead><tr>';
+    html += '<th class="rownum">#</th><th class="name-cell">Student</th>';
+    subjects.forEach(s => { html += '<th>' + s.name + ' (/' + s.maxMarks + ')' + '</th>'; });
+    html += '</tr></thead><tbody>';
+
+    g.rows.forEach((row, r) => {
+      html += '<tr>';
+      html += '<td class="rownum">' + (r + 1) + '</td>';
+      html += '<td class="name-cell">' + row.name + '</td>';
+      subjects.forEach((s, c) => {
+        // A student may not take every subject shown - electives (see
+        // MARKS_CONFIG.SUBJECTS_SHEET's Compulsory column and Students'
+        // Subjects column server-side). row.enrolled[s.code] === false
+        // means this specific student doesn't take this subject at all;
+        // render that cell locked/blank rather than an empty editable box,
+        // so marks can never be entered for a subject a student isn't in.
+        const isEnrolled = !row.enrolled || row.enrolled[s.code] !== false;
+        if (!isEnrolled) {
+          html += '<td class="mark-cell readonly" data-r="' + r + '" data-c="' + c + '" title="' + row.name.replace(/"/g, '&quot;') + ' is not enrolled in ' + s.name.replace(/"/g, '&quot;') + '">'
+            + '<input type="text" value="\u2014" disabled>'
+            + '</td>';
+          return;
+        }
+        const val = row.marks[s.code];
+        const cellCls = markCellClass_(val, s.maxMarks);
+        const cls = 'mark-cell' + (cellCls ? ' ' + cellCls : ' invalid');
+        html += '<td class="' + cls + '" data-r="' + r + '" data-c="' + c + '">'
+          + '<input type="text" inputmode="decimal" value="' + (val === null || val === undefined ? '' : val) + '">'
+          + '</td>';
+      });
+      html += '</tr>';
+    });
+    html += '</tbody></table></div>';
+    area.innerHTML = html;
+
+    document.getElementById('saveBtn').onclick = saveEdits;
+    if (g.canEnterAny) {
+      document.getElementById('bulkPasteBtn').onclick = openPasteModal;
+      document.getElementById('downloadTemplateBtn').onclick = downloadExcelTemplate;
+      document.getElementById('importExcelBtn').onclick = function () {
+        document.getElementById('excelImportInput').click();
+      };
+      document.getElementById('excelImportInput').onchange = function (e) {
+        const file = e.target.files[0];
+        if (file) handleExcelFileImport(file);
+        e.target.value = ''; // allow re-selecting the same file later
+      };
+    }
+    wireGridNavigation();
+  }
+
+  function wireGridNavigation() {
+    const table = document.querySelector('table.grid');
+    if (!table) return;
+    const cells = Array.from(table.querySelectorAll('td.mark-cell'));
+    const rows = STATE.grid.rows.length;
+    const cols = STATE.visibleSubjects.length;
+
+    function cellAt(r, c) { return table.querySelector('td.mark-cell[data-r="' + r + '"][data-c="' + c + '"]'); }
+    function select(r, c) {
+      if (r < 0 || c < 0 || r >= rows || c >= cols) return;
+      document.querySelectorAll('td.selected').forEach(td => td.classList.remove('selected'));
+      const cell = cellAt(r, c);
+      if (!cell) return;
+      cell.classList.add('selected');
+      STATE.selected = { r, c };
+      const input = cell.querySelector('input');
+      if (input && !input.disabled) { input.focus(); input.select(); }
+    }
+
+    cells.forEach(cell => {
+      cell.addEventListener('click', function () { select(+cell.dataset.r, +cell.dataset.c); });
+      const input = cell.querySelector('input');
+      if (input.disabled) return; // not-enrolled cells: selectable for keyboard nav to skip over visually, but no editing wiring needed
+      input.dataset.lastValid = input.value; // baseline for revert-on-invalid-blur
+      input.addEventListener('input', function () { onCellEdit(cell, input); });
+      input.addEventListener('blur', function () { onCellBlur(cell, input); });
+      input.addEventListener('keydown', function (e) { onCellKeydown(e, cell); });
+      input.addEventListener('paste', function (e) { onCellPaste(e, cell); });
+    });
+
+    function onCellKeydown(e, cell) {
+      const r = +cell.dataset.r, c = +cell.dataset.c;
+      if (e.key === 'ArrowRight') { e.preventDefault(); select(r, c + 1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); select(r, c - 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); select(r - 1, c); }
+      else if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); select(r + 1, c); }
+      else if (e.key === 'Tab') { e.preventDefault(); select(r, c + 1); }
+    }
+
+    function onCellPaste(e, cell) {
+      const text = (e.clipboardData || window.clipboardData).getData('text');
+      if (!text.includes('\t') && !text.includes('\n')) return; // let default single-value paste happen - blur will validate it
+      e.preventDefault();
+      const startR = +cell.dataset.r, startC = +cell.dataset.c;
+      const gridRows = text.replace(/\r/g, '').split('\n').filter((_, i, arr) => !(i === arr.length - 1 && arr[i] === ''));
+      gridRows.forEach((lineText, dr) => {
+        const vals = lineText.split('\t');
+        vals.forEach((v, dc) => {
+          const target = cellAt(startR + dr, startC + dc);
+          if (!target) return;
+          const input = target.querySelector('input');
+          if (!input || input.disabled) return;
+          input.value = v.trim();
+          // Hard enforcement per cell, not just live preview - a multi-cell
+          // paste never gets an individual blur event for each cell, so
+          // this is the only enforcement point they'll get. No tooltip per
+          // cell (would flood the screen); bad values just silently revert.
+          commitOrRevertCell_(target, input, false);
+        });
+      });
+    }
+  }
+
+  function onCellEdit(cell, input) {
+    const r = +cell.dataset.r, c = +cell.dataset.c;
+    const row = STATE.grid.rows[r];
+    const subject = STATE.visibleSubjects[c];
+    let raw = input.value.trim();
+
+    // Single-letter shortcut expands live, as they type - "P" instantly
+    // becomes "Pending", etc. This is just a soft, in-progress preview;
+    // final acceptance/rejection happens on blur via commitOrRevertCell_,
+    // so mid-typing numbers (e.g. building up "1" -> "12" -> "120") aren't
+    // yanked away before the responder finishes typing.
+    if (raw.length === 1) {
+      const letter = raw.toLowerCase();
+      const matches = MARKS_STATUS_VALUES.filter(s => s[0].toLowerCase() === letter);
+      if (matches.length === 1) {
+        raw = matches[0];
+        input.value = raw;
+      }
+    }
+
+    cell.classList.remove('invalid', 'mark-valid', 'mark-blank', 'status-pending', 'status-absent', 'status-migrated', 'status-leave');
+    const cellCls = markCellClass_(raw, subject.maxMarks);
+    cell.classList.add(cellCls || 'invalid');
+    cell.classList.add('edited');
+    STATE.edits[row.studentId + '|' + subject.code] = raw;
+  }
+
+  /**
+   * Hard enforcement point (called on blur, and per-cell during a native
+   * multi-cell paste): resolves the cell's current value and either commits
+   * it (normalizing casing/shortcuts) or reverts to the last known-valid
+   * value - an invalid entry is never left sitting in the grid, only
+   * flagged in red as it used to be. showTip controls whether a rejection
+   * pops up an explanatory tooltip (on for a single deliberate edit/blur,
+   * off for bulk paste to avoid a flood of popups).
+   */
+  function commitOrRevertCell_(cell, input, showTip) {
+    const r = +cell.dataset.r, c = +cell.dataset.c;
+    const row = STATE.grid.rows[r];
+    const subject = STATE.visibleSubjects[c];
+    const raw = input.value.trim();
+    const resolved = resolveMarkInput_(raw, subject.maxMarks);
+
+    cell.classList.remove('invalid', 'mark-valid', 'mark-blank', 'status-pending', 'status-absent', 'status-migrated', 'status-leave');
+
+    if (resolved.ok) {
+      const finalValue = resolved.value === '' ? '' : String(resolved.value);
+      input.value = finalValue;
+      input.dataset.lastValid = finalValue;
+      cell.classList.add(markCellClass_(finalValue, subject.maxMarks) || 'mark-valid');
+      cell.classList.add('edited');
+      STATE.edits[row.studentId + '|' + subject.code] = finalValue;
+      hideMarkTooltip_();
+    } else {
+      const lastValid = input.dataset.lastValid !== undefined ? input.dataset.lastValid : '';
+      input.value = lastValid;
+      cell.classList.add(markCellClass_(lastValid, subject.maxMarks) || 'mark-blank');
+      STATE.edits[row.studentId + '|' + subject.code] = lastValid;
+      if (showTip) {
+        showMarkTooltip_(cell, 'Enter a number 0\u2013' + subject.maxMarks + ', or Pending/Absent/Migrated/Leave \u2014 just the first letter (P/A/M/L) works too.');
+      }
+    }
+  }
+
+  function onCellBlur(cell, input) {
+    commitOrRevertCell_(cell, input, true);
+  }
+
+  function showMarkTooltip_(anchorEl, message) {
+    const tip = document.getElementById('markTooltip');
+    if (!tip) return;
+    const rect = anchorEl.getBoundingClientRect();
+    tip.textContent = message;
+    tip.style.left = (rect.left + window.scrollX) + 'px';
+    tip.style.top = (rect.bottom + window.scrollY + 4) + 'px';
+    tip.style.display = 'block';
+    clearTimeout(showMarkTooltip_._timer);
+    showMarkTooltip_._timer = setTimeout(hideMarkTooltip_, 4000);
+  }
+
+  function hideMarkTooltip_() {
+    const tip = document.getElementById('markTooltip');
+    if (tip) tip.style.display = 'none';
+    clearTimeout(showMarkTooltip_._timer);
+  }
+
+  function saveEdits() {
+    const editList = Object.keys(STATE.edits).map(key => {
+      const [studentId, subjectCode] = key.split('|');
+      return { studentId, subjectCode, marks: STATE.edits[key] };
+    });
+    if (!editList.length) { setStatus('saveStatus', 'Nothing to save.', ''); return; }
+
+    document.getElementById('saveBtn').disabled = true;
+    setStatus('saveStatus', 'Saving…', '');
+    google.script.run.withSuccessHandler(function (res) {
+      document.getElementById('saveBtn').disabled = false;
+      if (res.status === 'success') {
+        const summary = 'Saved ' + res.applied + ' value(s).' + (res.errors && res.errors.length ? ' (' + res.errors.length + ' skipped)' : '');
+        setStatus('saveStatus', summary, 'ok');
+        showSaveToast_(summary, res.errors && res.errors.length ? res.errors : null);
+        document.querySelectorAll('td.mark-cell.edited').forEach(td => td.classList.remove('edited'));
+        STATE.edits = {};
+        // Refresh the in-memory grid from the server (no re-render, so the
+        // visible table/scroll position is undisturbed) - without this,
+        // STATE.grid still holds what was loaded at "Load" time, so
+        // Download Excel Template would keep producing a file with the
+        // marks as they were BEFORE this save, not after.
+        google.script.run
+          .withSuccessHandler(function (freshGrid) {
+            STATE.grid = freshGrid;
+            STATE.visibleSubjects = freshGrid.subjects.filter(s => s.enterable);
+          })
+          .withFailureHandler(function () {}) // non-critical - worst case, next Load click catches up
+          .getMarksGrid(STATE.email, STATE.emailToken, STATE.waToken, STATE.ctx.schoolCode, STATE.ctx.classNum, STATE.ctx.section, STATE.ctx.examId);
+      } else {
+        const failMsg = res.message || 'Save failed.';
+        setStatus('saveStatus', failMsg, 'err');
+        showSaveToast_(failMsg, null, true);
+      }
+    }).withFailureHandler(function (err) {
+      document.getElementById('saveBtn').disabled = false;
+      onScriptError(err);
+    }).saveMarksGrid(STATE.email, STATE.emailToken, STATE.waToken,
+      STATE.ctx.schoolCode, STATE.ctx.classNum, STATE.ctx.section, STATE.ctx.examId, editList);
+  }
+
+  /**
+   * Prominent, hard-to-miss save confirmation - the small text next to the
+   * Save button (#saveStatus) is easy to miss, especially on a long grid
+   * scrolled away from the toolbar, so this shows a floating banner at the
+   * top of the viewport as well. Auto-dismisses after a few seconds for a
+   * clean success, but STAYS ON SCREEN (no auto-dismiss) if any edits were
+   * skipped/rejected, since that's something the responder needs to
+   * actually read and act on, not just glance past.
+   */
+  function showSaveToast_(message, errorList, isFailure) {
+    let toast = document.getElementById('saveToast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'saveToast';
+      toast.style.cssText = 'position:fixed; top:16px; left:50%; transform:translateX(-50%); z-index:3000; max-width:520px; padding:12px 18px; border-radius:6px; font-size:14px; font-weight:500; box-shadow:0 2px 10px rgba(0,0,0,0.25); display:flex; align-items:flex-start; gap:8px;';
+      document.body.appendChild(toast);
+    }
+    clearTimeout(showSaveToast_._timer);
+
+    const hasErrors = !!(errorList && errorList.length);
+    if (isFailure) {
+      toast.style.background = '#fce8e6';
+      toast.style.color = '#c5221f';
+    } else if (hasErrors) {
+      toast.style.background = '#fef7e0';
+      toast.style.color = '#7a5900';
+    } else {
+      toast.style.background = '#e6f4ea';
+      toast.style.color = '#0f5e27';
+    }
+
+    const icon = isFailure ? '\u26A0' : (hasErrors ? '\u26A0' : '\u2713');
+    let html = '<span style="font-size:16px; line-height:1;">' + icon + '</span><span>' + escapeXml_(message);
+    if (hasErrors) {
+      html += '<br><span style="font-weight:400; font-size:12.5px;">' + errorList.map(escapeXml_).join('<br>') + '</span>';
+    }
+    html += '</span><span id="saveToastClose" style="margin-left:8px; cursor:pointer; font-weight:700; opacity:0.6;">\u2715</span>';
+    toast.innerHTML = html;
+    toast.style.display = 'flex';
+    document.getElementById('saveToastClose').onclick = function () { toast.style.display = 'none'; };
+
+    if (!hasErrors && !isFailure) {
+      showSaveToast_._timer = setTimeout(function () { toast.style.display = 'none'; }, 4000);
+    }
+  }
+
+  // ---------------- DOWNLOAD EXCEL TEMPLATE ----------------
+  // Builds the .xlsx by hand (raw OOXML, zipped via JSZip). No sheet
+  // protection - that turned out not to work reliably, so the sheet is left
+  // fully editable. Subject columns the responder is NOT authorised to
+  // enter are hidden entirely (still present in the file, just not shown by
+  // default) so the download only visibly asks them to fill in what's
+  // actually theirs.
+  //
+  // Coloring is done with native Excel CONDITIONAL FORMATTING, not static
+  // per-cell fills (see xlsxSheetXml_'s conditionalFormatting block and the
+  // dxfs in xlsxStylesXml_). A static fill is baked in once at download
+  // time and can never react to what gets typed afterward - conditional
+  // formatting re-evaluates on every change, so a cell colors correctly the
+  // moment a value is entered, not just for whatever was already saved when
+  // the file was generated. Colors are kept in exact hex sync with the web
+  // grid's CSS .mark-cell.* rules.
+  //
+  // Column layout: Roll Number (visible) | Student ID (hidden - kept for
+  // reliable import matching, not meant to be edited) | Name (wide) | one
+  // column per subject. Each authorised subject also has a native Excel
+  // data validation rule (0 to that subject's own Maximum Marks, or one of
+  // the status words / their first letter) so an invalid value is caught
+  // immediately while typing, not just on upload - saveMarksGrid() still
+  // re-checks server-side regardless, since data validation is easy to
+  // bypass (paste, fill handle, etc.).
+  //
+  // NOTE ON ELECTIVES: cells for a subject a given student isn't enrolled
+  // in (row.enrolled[s.code] === false) are written as plain text "N/A"
+  // rather than left as an editable numeric cell - they get the same
+  // "Blank"-style dxf treatment is skipped for them (no conditional
+  // formatting or data validation applied to that specific cell), since
+  // OOXML conditional formatting/validation apply per range, not per cell,
+  // and a per-cell carve-out isn't worth the added complexity here. The
+  // server rejects any marks saved against a non-enrolled subject regardless
+  // (see studentTakesSubject_ in saveMarksGrid), so this is a display
+  // nicety, not the enforcement point.
+  async function downloadExcelTemplate() {
+    const g = STATE.grid;
+    if (!g) return;
+    const ctx = STATE.ctx;
+
+    const NEUTRAL_STYLE = 0, ID_STYLE = 1;
+
+    const headerDefs = [
+      { text: 'Roll Number', style: NEUTRAL_STYLE, hidden: false },
+      { text: 'Student ID', style: NEUTRAL_STYLE, hidden: true },
+      { text: 'Name', style: NEUTRAL_STYLE, hidden: false }
+    ].concat(g.subjects.map(s => ({
+      text: s.name + (s.enterable ? ' (/' + s.maxMarks + ')' : ' (not authorised)'),
+      style: NEUTRAL_STYLE,
+      hidden: !s.enterable
+    })));
+
+    const dataRows = g.rows.map(row => {
+      const cells = [
+        { text: row.rollNumber || '', style: NEUTRAL_STYLE },
+        { text: row.studentId, style: ID_STYLE },
+        { text: row.name, style: NEUTRAL_STYLE }
+      ];
+      g.subjects.forEach(s => {
+        const isEnrolled = !row.enrolled || row.enrolled[s.code] !== false;
+        if (!isEnrolled) {
+          cells.push({ text: 'N/A', style: NEUTRAL_STYLE });
+          return;
+        }
+        const val = row.marks[s.code];
+        if (val === null || val === undefined || val === '') {
+          cells.push({ blank: true, style: NEUTRAL_STYLE });
+          return;
+        }
+        const statusMatch = MARKS_STATUS_VALUES.find(v => v.toLowerCase() === String(val).trim().toLowerCase());
+        if (statusMatch) {
+          cells.push({ text: statusMatch, style: NEUTRAL_STYLE });
+        } else {
+          cells.push({ number: val, style: NEUTRAL_STYLE });
+        }
+      });
+      return cells;
+    });
+
+    const zip = new JSZip();
+    zip.file('[Content_Types].xml', xlsxContentTypesXml_());
+    zip.folder('_rels').file('.rels', xlsxRootRelsXml_());
+    const xl = zip.folder('xl');
+    xl.file('workbook.xml', xlsxWorkbookXml_());
+    xl.folder('_rels').file('workbook.xml.rels', xlsxWorkbookRelsXml_());
+    xl.file('styles.xml', xlsxStylesXml_());
+    xl.folder('worksheets').file('sheet1.xml', xlsxSheetXml_(headerDefs, dataRows, g.subjects));
+
+    const blob = await zip.generateAsync({
+      type: 'blob',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+
+    const filename = ('Marks_' + (g.schoolName || 'School') + '_Class' + ctx.classNum + ctx.section + '_' + ctx.examId + '.xlsx')
+      .replace(/[^\w.\-]+/g, '_');
+    triggerBlobDownload_(blob, filename);
+  }
+
+  // ---- OOXML part builders ----
+
+  /**
+   * Returns the standard XML declaration. Built by concatenation rather than
+   * as a literal string containing the declaration markers directly:
+   * MarksIndex.html is served via
+   * HtmlService.createTemplateFromFile(...).evaluate(), which scans the RAW
+   * FILE TEXT for scriptlet markers (angle-bracket-question-mark, and
+   * question-mark-angle-bracket) and tries to run whatever's between them as
+   * Apps Script code - it has no awareness of JS syntax, so it doesn't
+   * matter whether that text sits inside a string, a comment, anything.
+   * Writing those two marker sequences out literally ANYWHERE in this file
+   * - including in this comment, which is why it's phrased awkwardly - gets
+   * caught by that scan and throws a SyntaxError at doGet() (where
+   * .evaluate() is actually called). Splitting each marker across a string
+   * concatenation keeps the sequence out of the raw text entirely.
+   */
+  function xmlDecl_() {
+    return '<' + '?xml version="1.0" encoding="UTF-8" standalone="yes"?' + '>\n';
+  }
+
+  function xlsxContentTypesXml_() {
+    return xmlDecl_() +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      '</Types>';
+  }
+
+  function xlsxRootRelsXml_() {
+    return xmlDecl_() +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+      '</Relationships>';
+  }
+
+  function xlsxWorkbookXml_() {
+    return xmlDecl_() +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheets><sheet name="Marks" sheetId="1" r:id="rId1"/></sheets></workbook>';
+  }
+
+  function xlsxWorkbookRelsXml_() {
+    return xmlDecl_() +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '</Relationships>';
+  }
+
+  /**
+   * cellXfs: [0] neutral/default (header, Name), [1] Text number format
+   * (Student ID - preserves leading zeros), [2] Valid Marks (white/black),
+   * [3] Blank (light gray), [4] Pending, [5] Absent, [6] Migrated,
+   * [7] Leave. Exact hex values matched to the web grid's CSS.
+   */
+  /**
+   * cellXfs are now minimal - [0] neutral/default (used for everything
+   * except Student ID), [1] Text number format (Student ID - preserves
+   * leading zeros). Status/blank coloring is no longer a static cellXf at
+   * all - it's done with conditional formatting (dxfs below + the
+   * conditionalFormatting block in xlsxSheetXml_), so it reacts live to
+   * whatever's actually typed instead of only reflecting what was true at
+   * download time.
+   */
+  function xlsxStylesXml_() {
+    return xmlDecl_() +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<fonts count="1">' +
+      '<font><sz val="11"/><name val="Calibri"/></font>' +
+      '</fonts>' +
+      '<fills count="2">' +
+      '<fill><patternFill patternType="none"/></fill>' +
+      '<fill><patternFill patternType="gray125"/></fill>' +
+      '</fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="2">' +
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+      '<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+      '</cellXfs>' +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+      '<dxfs count="5">' +
+      '<dxf><font><color rgb="FF666666"/></font><fill><patternFill><bgColor rgb="FFF3F3F3"/></patternFill></fill></dxf>' +
+      '<dxf><font><color rgb="FFB45F06"/></font><fill><patternFill><bgColor rgb="FFFFF2CC"/></patternFill></fill></dxf>' +
+      '<dxf><font><color rgb="FF9C0006"/></font><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf>' +
+      '<dxf><font><color rgb="FF0B5394"/></font><fill><patternFill><bgColor rgb="FFD9EAF7"/></patternFill></fill></dxf>' +
+      '<dxf><font><color rgb="FF274E13"/></font><fill><patternFill><bgColor rgb="FFD9EAD3"/></patternFill></fill></dxf>' +
+      '</dxfs>' +
+      '</styleSheet>';
+  }
+
+  function xlsxSheetXml_(headerDefs, dataRows, subjects) {
+    const totalCols = headerDefs.length;
+    const totalRows = dataRows.length + 1;
+    const lastColLetter = xlsxColLetter_(totalCols - 1);
+    // Layout is always Roll Number(1) | Student ID(2, hidden) | Name(3) |
+    // subjects starting at column 4 (1-based) - i.e. index i+3 (0-based).
+    const SUBJECT_COL_OFFSET = 3;
+
+    // Hide any column flagged not-authorised (or Student ID) - the data
+    // stays in the file (so unhiding later still shows it for reference),
+    // it just isn't visible by default. Also widen the Name column (3rd,
+    // 1-based) so full names aren't truncated.
+    let colsXml = '<col min="3" max="3" width="24" customWidth="1"/>';
+    headerDefs.forEach((def, c) => {
+      if (def.hidden) {
+        colsXml += '<col min="' + (c + 1) + '" max="' + (c + 1) + '" hidden="1" customWidth="0"/>';
+      }
+    });
+
+    let rowsXml = '';
+    let headerCellsXml = '';
+    headerDefs.forEach((def, c) => {
+      const ref = xlsxColLetter_(c) + '1';
+      headerCellsXml += '<c r="' + ref + '" s="' + def.style + '" t="inlineStr"><is><t>' + escapeXml_(def.text) + '</t></is></c>';
+    });
+    rowsXml += '<row r="1">' + headerCellsXml + '</row>';
+
+    dataRows.forEach((cells, i) => {
+      const r = i + 2;
+      let cellsXml = '';
+      cells.forEach((cellDef, c) => {
+        const ref = xlsxColLetter_(c) + r;
+        if (cellDef.text !== undefined) {
+          cellsXml += '<c r="' + ref + '" s="' + cellDef.style + '" t="inlineStr"><is><t>' + escapeXml_(String(cellDef.text)) + '</t></is></c>';
+        } else if (cellDef.number !== undefined) {
+          cellsXml += '<c r="' + ref + '" s="' + cellDef.style + '"><v>' + Number(cellDef.number) + '</v></c>';
+        } else {
+          cellsXml += '<c r="' + ref + '" s="' + cellDef.style + '"/>'; // blank but present - conditional formatting still colors it correctly
+        }
+      });
+      rowsXml += '<row r="' + r + '">' + cellsXml + '</row>';
+    });
+
+    // Conditional formatting, per authorised subject column: colors the
+    // cell based on its CURRENT value, live - unlike a static fill (baked
+    // in once at download time), this re-evaluates every time the cell
+    // changes, which is what actually makes coloring work while typing new
+    // data in Excel. Rules are mutually exclusive by construction (a cell
+    // can't be blank AND a status word AND a number at once), so only one
+    // ever matches; a genuinely invalid leftover value matches none of them
+    // and just shows the sheet's plain default look. Also colors the
+    // single-letter shortcuts (P/A/M/L) the same as their full word, so the
+    // visual feedback matches what typing just the letter is meant to mean,
+    // even though Excel itself won't rewrite the letter into the word (that
+    // expansion happens on import back into this app). dxfId 0-4 = Blank,
+    // Pending, Absent, Migrated, Leave (see xlsxStylesXml_).
+    let cfXml = '';
+    let priority = 1;
+    (subjects || []).forEach((s, i) => {
+      if (!s.enterable) return;
+      const c = i + SUBJECT_COL_OFFSET;
+      const colLetter = xlsxColLetter_(c);
+      const firstCell = colLetter + '2';
+      const sqref = colLetter + '2:' + colLetter + totalRows;
+      const rules = [
+        { dxf: 0, formula: firstCell + '=""' },
+        { dxf: 1, formula: 'OR(' + firstCell + '="Pending",' + firstCell + '="P")' },
+        { dxf: 2, formula: 'OR(' + firstCell + '="Absent",' + firstCell + '="A")' },
+        { dxf: 3, formula: 'OR(' + firstCell + '="Migrated",' + firstCell + '="M")' },
+        { dxf: 4, formula: 'OR(' + firstCell + '="Leave",' + firstCell + '="L")' }
+      ];
+      let rulesXml = '';
+      rules.forEach(rule => {
+        rulesXml += '<cfRule type="expression" dxfId="' + rule.dxf + '" priority="' + (priority++) + '"><formula>' + escapeXml_(rule.formula) + '</formula></cfRule>';
+      });
+      cfXml += '<conditionalFormatting sqref="' + sqref + '">' + rulesXml + '</conditionalFormatting>';
+    });
+
+    // Native Excel data validation, per authorised subject column: accepts
+    // EITHER a number in 0..that subject's own Maximum Marks, OR one of the
+    // status words / their first letter (Excel's "=" text compare is
+    // case-insensitive, so any casing works). A custom formula is needed
+    // rather than the simpler decimal/between validation, since that type
+    // can't also allow specific text values through. Independent of and in
+    // addition to the server-side check in saveMarksGrid, so a bad value
+    // gets caught immediately while typing in Excel rather than only on
+    // upload.
+    let validationsXml = '';
+    let validationCount = 0;
+    (subjects || []).forEach((s, i) => {
+      if (!s.enterable) return; // hidden columns aren't meant to be filled in at all
+      const c = i + SUBJECT_COL_OFFSET;
+      const colLetter = xlsxColLetter_(c);
+      const firstCell = colLetter + '2';
+      const sqref = colLetter + '2:' + colLetter + totalRows;
+      const max = Number(s.maxMarks) || 0;
+      const statusChecks = MARKS_STATUS_VALUES.map(v => firstCell + '="' + v + '"').join(',');
+      const letterChecks = MARKS_STATUS_VALUES.map(v => firstCell + '="' + v[0] + '"').join(',');
+      const formula = 'OR(AND(ISNUMBER(' + firstCell + '),' + firstCell + '>=0,' + firstCell + '<=' + max + '),' + statusChecks + ',' + letterChecks + ')';
+      const promptText = 'Enter 0-' + max + ', or Pending/Absent/Migrated/Leave (just P/A/M/L also works).';
+      const errorText = 'Enter a number 0-' + max + ', or Pending/Absent/Migrated/Leave (or just P/A/M/L).';
+      validationsXml += '<dataValidation type="custom" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Enter marks" prompt="' + escapeXml_(promptText) + '" errorTitle="Invalid entry" error="' + escapeXml_(errorText) + '" sqref="' + sqref + '">' +
+        '<formula1>' + escapeXml_(formula) + '</formula1>' +
+        '</dataValidation>';
+      validationCount++;
+    });
+
+    // Freeze the header row only (not any columns).
+    const sheetViewsXml = '<sheetViews><sheetView workbookViewId="0">' +
+      '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' +
+      '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/>' +
+      '</sheetView></sheetViews>';
+
+    return xmlDecl_() +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<dimension ref="A1:' + lastColLetter + totalRows + '"/>' +
+      sheetViewsXml +
+      '<sheetFormatPr defaultRowHeight="15"/>' +
+      (colsXml ? '<cols>' + colsXml + '</cols>' : '') +
+      '<sheetData>' + rowsXml + '</sheetData>' +
+      cfXml +
+      (validationCount ? '<dataValidations count="' + validationCount + '">' + validationsXml + '</dataValidations>' : '') +
+      '</worksheet>';
+  }
+
+  // ---- small helpers ----
+
+  function xlsxColLetter_(idx0) {
+    let s = '';
+    let n = idx0 + 1;
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  }
+
+  function escapeXml_(str) {
+    return String(str).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[ch];
+    });
+  }
+
+  function triggerBlobDownload_(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  // ---------------- IMPORT FROM EXCEL (.xlsx upload) ----------------
+  // Reads the uploaded workbook's first sheet into the same header+rows
+  // matrix shape the "Paste from Excel" flow already understands, then hands
+  // off to the same matching/apply logic - so a downloaded-and-refilled
+  // template, or any teacher's own prepared file, works the same way.
+  function handleExcelFileImport(file) {
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      let matrix;
+      try {
+        const data = new Uint8Array(e.target.result);
+        const wb = XLSX.read(data, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        matrix = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' })
+          .map(row => row.map(v => (v === null || v === undefined) ? '' : String(v)))
+          .filter(row => row.some(cell => cell.trim() !== ''));
+      } catch (err) {
+        setStatus('saveStatus', 'Could not read that Excel file: ' + err.message, 'err');
+        return;
+      }
+      const result = applyMatchedMatrix_(matrix);
+      setStatus('saveStatus', result.message, result.hasProblems ? 'err' : 'ok');
+    };
+    reader.onerror = function () {
+      setStatus('saveStatus', 'Could not read that file.', 'err');
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  /**
+   * Strips a spurious ".0"/".00" suffix that spreadsheet software sometimes
+   * adds to a numeric-looking ID on round-trip, without touching genuine
+   * leading zeros. Mirrors normalizeCode_ on the server for the same reason.
+   */
+  function normalizeIdentifierClient_(v) {
+    let s = String(v === null || v === undefined ? '' : v).trim();
+    if (/^\d+\.0+$/.test(s)) s = s.split('.')[0];
+    return s;
+  }
+
+
+  // Lets a teacher paste an entire prepared block (header row + one row per
+  // student) copied straight from their own Excel sheet, in whatever order
+  // they have it in - students are matched by Student ID (or Name, if IDs
+  // aren't included) rather than by row position, and subject columns are
+  // matched by header text against this grid's subject names.
+  document.getElementById('pasteCancelBtn').onclick = closePasteModal;
+  document.getElementById('pasteApplyBtn').onclick = applyBulkPaste;
+
+  function openPasteModal() {
+    document.getElementById('pasteTextarea').value = '';
+    document.getElementById('pasteResultMsg').textContent = '';
+    document.getElementById('pasteModalOverlay').style.display = 'flex';
+    document.getElementById('pasteTextarea').focus();
+  }
+  function closePasteModal() {
+    document.getElementById('pasteModalOverlay').style.display = 'none';
+  }
+
+  function getCell(r, c) {
+    return document.querySelector('table.grid td.mark-cell[data-r="' + r + '"][data-c="' + c + '"]');
+  }
+  function applyCellValue(r, c, rawValue) {
+    const cell = getCell(r, c);
+    if (!cell) return false;
+    const input = cell.querySelector('input');
+    if (!input || input.disabled) return false;
+    input.value = String(rawValue).trim();
+    input.dataset.lastValid = input.value;
+    onCellEdit(cell, input);
+    return true;
+  }
+
+  function applyBulkPaste() {
+    const text = document.getElementById('pasteTextarea').value;
+    if (!text.trim()) return;
+    const lines = text.replace(/\r/g, '').split('\n').filter(l => l.trim() !== '');
+    if (lines.length < 2) { setStatus('pasteResultMsg', 'Paste needs a header row plus at least one data row.', 'err'); return; }
+    const matrix = lines.map(line => line.split('\t'));
+    const result = applyMatchedMatrix_(matrix);
+    setStatus('pasteResultMsg', result.message, result.hasProblems ? 'err' : 'ok');
+    if (result.matchedRows > 0 && !result.hasProblems) setTimeout(closePasteModal, 900);
+  }
+
+  /**
+   * Shared by "Paste from Excel" (textarea) and "Import from Excel" (.xlsx
+   * upload): matrix[0] is the header row, matrix[1..] are data rows, each
+   * row's first cell is Student ID or Name and the rest align to header
+   * columns. Matches students/subjects against the current grid and applies
+   * matching values as pending edits (same as typing into the grid by hand -
+   * still requires Save changes afterward). Returns a summary for the UI.
+   */
+  function applyMatchedMatrix_(matrix) {
+    if (!matrix || matrix.length < 2) {
+      return { matchedRows: 0, appliedCells: 0, hasProblems: true, message: 'No data rows found.' };
+    }
+    const subjects = STATE.visibleSubjects; // only columns the responder can actually enter are ever matched
+    const headerCells = matrix[0];
+    const colToSubjectIdx = {}; // pasted/imported data-column index (0-based, excluding the identifier column) -> subject index
+    const unmatchedHeaders = [];
+    headerCells.slice(1).forEach((h, i) => {
+      const label = String(h || '').trim().toLowerCase().replace(/\s*\([^)]*\)\s*$/, '');
+      const subjIdx = subjects.findIndex(s => s.name.trim().toLowerCase() === label || s.code.trim().toLowerCase() === label);
+      if (subjIdx === -1) { if (String(h || '').trim()) unmatchedHeaders.push(String(h).trim()); return; }
+      colToSubjectIdx[i] = subjIdx;
+    });
+
+    // Lookup maps from the CURRENT roster - by Student ID and by Name (case-insensitive).
+    // A name that appears more than once is marked ambiguous (-1) rather than silently
+    // picking one of them.
+    const byId = {}, byName = {};
+    STATE.grid.rows.forEach((row, r) => {
+      byId[normalizeIdentifierClient_(row.studentId).toLowerCase()] = r;
+      const nameKey = row.name.trim().toLowerCase();
+      byName[nameKey] = (nameKey in byName) ? -1 : r;
+    });
+
+    let matchedRows = 0, appliedCells = 0, outOfRangeCells = 0, notEnrolledCells = 0;
+    const unmatchedRows = [], ambiguousRows = [];
+
+    matrix.slice(1).forEach(cells => {
+      const idOrName = normalizeIdentifierClient_(cells[0] || '');
+      if (!idOrName) return;
+      let r = byId[idOrName.toLowerCase()];
+      if (r === undefined) r = byName[idOrName.toLowerCase()];
+      if (r === undefined) { unmatchedRows.push(idOrName); return; }
+      if (r === -1) { ambiguousRows.push(idOrName); return; }
+
+      matchedRows++;
+      const rowData = STATE.grid.rows[r];
+      cells.slice(1).forEach((val, i) => {
+        if (colToSubjectIdx[i] === undefined) return;
+        const c = colToSubjectIdx[i];
+        const trimmed = String(val).trim();
+        if (trimmed === '') return; // allow blanks to pass through untouched
+
+        const subjectCode = subjects[c].code;
+        const isEnrolled = !rowData.enrolled || rowData.enrolled[subjectCode] !== false;
+        if (!isEnrolled) { notEnrolledCells++; return; }
+
+        // Same resolver used by the web grid itself: exact status words,
+        // single-letter shortcuts (P/A/M/L), or a number in range are all
+        // accepted and normalized; anything else is skipped entirely rather
+        // than written into the grid - the cell is left blank instead of
+        // showing a value that would just get rejected on Save anyway.
+        const resolved = resolveMarkInput_(trimmed, subjects[c].maxMarks);
+        if (!resolved.ok || resolved.value === '') {
+          if (!resolved.ok) outOfRangeCells++;
+          return;
+        }
+
+        if (applyCellValue(r, c, resolved.value)) appliedCells++;
+      });
+    });
+
+    let msg = 'Matched ' + matchedRows + ' student row(s), filled ' + appliedCells + ' mark(s). Review the grid, then click Save changes.';
+    const problems = [];
+    if (unmatchedHeaders.length) problems.push('unrecognized column(s): ' + unmatchedHeaders.join(', '));
+    if (unmatchedRows.length) problems.push('no student match for: ' + unmatchedRows.join(', '));
+    if (ambiguousRows.length) problems.push('ambiguous duplicate name (use Student ID instead): ' + ambiguousRows.join(', '));
+    if (outOfRangeCells) problems.push(outOfRangeCells + ' mark(s) left blank - value exceeded that subject\u2019s Maximum Marks (or wasn\u2019t a valid number/status)');
+    if (notEnrolledCells) problems.push(notEnrolledCells + ' mark(s) skipped - student not enrolled in that subject');
+    if (problems.length) msg += ' Also: ' + problems.join('; ') + '.';
+
+    return { matchedRows, appliedCells, hasProblems: problems.length > 0, message: msg };
+  }
+
+  // ---------------- HELPERS ----------------
+  function startSessionKeepalive() {
+    setInterval(function () {
+      google.script.run.withSuccessHandler(function () {}).withFailureHandler(function () {})
+        .keepMarksSessionAlive(STATE.email, STATE.emailToken, STATE.waToken);
+    }, 5 * 60 * 1000); // every 5 min - comfortably inside the 15-min WhatsApp session TTL
+  }
+  function setStatus(id, msg, cls) {
+    const el = document.getElementById(id);
+    el.textContent = msg;
+    el.className = 'status' + (cls ? ' ' + cls : '');
+  }
+  /** Compact identity line below the org header, once verified - see the matching function in Index.html for the full explanation; identical behavior here. */
+  function showIdentityStrip_(identity) {
+    if (!identity || !identity.name) return;
+    const parts = [identity.name];
+    if (identity.designation) parts.push('(' + identity.designation + ')');
+    if (identity.schoolName) parts.push(identity.schoolName + (identity.schoolCode ? ' (' + identity.schoolCode + ')' : ''));
+    if (identity.block) parts.push(identity.block);
+    parts.push('Chamba');
+    const el = document.getElementById('identityStrip');
+    el.textContent = parts.join(', ');
+    el.style.display = 'block';
+  }
+  function onScriptError(err) {
+    alert('Something went wrong: ' + (err && err.message ? err.message : err));
+  }
+</script>
+</body>
+</html>

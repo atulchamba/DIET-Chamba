@@ -1,0 +1,549 @@
+<!--
+  Builder.html - the Survey Builder admin tool. Reached via
+  <yourWebAppUrl>?app=builder. Restricted to BUILDER_CONFIG.ALLOWED_DESIGNATIONS
+  (BuilderCode.gs) - "Survey Creator" by default.
+
+  Uses the SAME "mydata"-via-WhatsApp verification as every other app in
+  this project (see Auth.gs) - no separate login mechanism, no web app
+  link ever shared with anyone; message "mydata" from your registered
+  WhatsApp number to get in.
+-->
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    :root { --green: #15803d; --green-dark: #14532d; --border: #e5e7eb; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; margin: 0; background: #f8f9fa; color: #1f2937; }
+    .topbar { background: var(--green); color: #fff; padding: 14px 20px; font-size: 18px; font-weight: 500; }
+    .org-header { max-width: 620px; margin: 0 auto; text-align: center; padding: 14px 20px 16px; border-bottom: 3px solid var(--green); background: #fff; }
+    .org-header .org-name { font-size: 20px; font-weight: 800; color: var(--green-dark); }
+    .org-header .org-location { font-size: 12px; font-weight: 700; color: #4b5563; text-transform: uppercase; letter-spacing: 2px; margin-top: 6px; }
+    .identity-strip { max-width: 620px; margin: 0 auto; text-align: center; font-size: 12.5px; color: #4b5563; padding: 8px 12px 0; }
+    .wrap { max-width: 720px; margin: 24px auto; padding: 0 16px 60px; }
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0 0 4px; color: var(--green-dark); }
+    h2 { font-size: 16px; margin: 0 0 12px; color: var(--green-dark); }
+    .hint { font-size: 13px; color: #6b7280; margin: 0 0 12px; }
+    label { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 4px; }
+    input[type=text], input[type=email], input[type=date], select, textarea {
+      width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 14px;
+      border: 1px solid var(--border); border-radius: 6px; font-family: inherit;
+    }
+    textarea { min-height: 70px; resize: vertical; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+    .row > div { flex: 1; min-width: 140px; }
+    .btn { display: inline-block; padding: 10px 16px; font-size: 14px; font-weight: 600; border: none; border-radius: 6px; cursor: pointer; text-decoration: none; }
+    .btn-primary { background: var(--green); color: #fff; }
+    .btn-secondary { background: #e5e7eb; color: #1f2937; }
+    .btn-danger { background: #fee2e2; color: #b91c1c; }
+    .btn-small { padding: 6px 10px; font-size: 12.5px; }
+    .status { font-size: 13px; margin-top: 8px; }
+    .status.ok { color: var(--green-dark); }
+    .status.err { color: #b91c1c; }
+    .survey-list-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .survey-list-item:last-child { border-bottom: none; }
+    .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; margin-left: 6px; }
+    .badge-active { background: #dcfce7; color: #166534; }
+    .badge-inactive { background: #f3f4f6; color: #6b7280; }
+    .badge-responses { background: #fffbeb; color: #92400e; }
+    .question-card { border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 12px; background: #fafafa; }
+    .question-card.locked { background: #fffbeb; border-color: #fde68a; }
+    .locked-note { font-size: 12px; color: #92400e; font-weight: 600; margin-bottom: 8px; }
+    .q-actions { display: flex; gap: 6px; margin-top: 10px; }
+    .checkbox-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+    .checkbox-row input { width: auto; }
+    .checkbox-row label { margin: 0; font-weight: 400; }
+    a.link { color: #1d4ed8; text-decoration: underline; cursor: pointer; }
+    /* Confirmation shown in #saveStatus after a successful save - same visual
+       language as the responder/verifier success cards elsewhere in this
+       project. Deliberately inline (not a full-screen replacement, unlike
+       Index.html/Verify.html) since the editor stays open for further edits. */
+    .success-card {
+      display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+      background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 18px 16px; margin-top: 8px;
+    }
+    .success-card .success-icon {
+      width: 40px; height: 40px; border-radius: 50%; background: var(--green); color: #fff;
+      display: flex; align-items: center; justify-content: center; font-size: 22px; flex-shrink: 0;
+    }
+    .success-card .success-title { font-size: 15px; font-weight: 700; color: var(--green-dark); }
+  </style>
+</head>
+<body>
+
+<div class="org-header">
+  <div class="org-name">District Institute of Education and Training</div>
+  <div class="org-location">Chamba &middot; Himachal Pradesh</div>
+</div>
+<div id="identityStrip" class="identity-strip" style="display:none;"></div>
+<div class="topbar">Survey Builder</div>
+
+<div class="wrap" id="loginWrap">
+  <div id="deviceCheckingNote" class="card">
+    <p class="hint" style="margin:0; text-align:center;">Checking for a remembered device&hellip;</p>
+  </div>
+
+  <div class="card" id="notVerifiedNotice" style="display:none;">
+    <h2>Get Started</h2>
+    <p class="hint">To use the Survey Builder, message <b>mydata</b> to our WhatsApp 78762 48058 number from your <b>own registered WhatsApp number</b>. We'll email you a link to continue.</p>
+    <a href="#" id="waStartLink" class="btn btn-primary" style="display:block; text-align:center; text-decoration:none; box-sizing:border-box; opacity:0.55; pointer-events:none;">Preparing&hellip;</a>
+    <div id="waStartMsg" class="status"></div>
+    <p class="hint" style="margin-top:8px;">Tapping the button above opens WhatsApp with the message already filled in - just hit Send. Then check your email for a link to continue.</p>
+  </div>
+  <div id="waLinkVerifiedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:var(--green-dark); font-weight:600;">
+    <span>&check; Verified via WhatsApp - your Email and WhatsApp number are both confirmed.</span>
+  </div>
+  <div id="deviceRememberedNotice" style="display:none; align-items:flex-start; gap:8px; margin-top:6px; margin-bottom:8px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:12.5px; color:#78350f;">
+    <span>This device will stay signed in until you close this browser tab - <b>don't use this on a shared or school computer</b>. <button type="button" id="forgetDeviceNowBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:12.5px; padding:0; font-weight:600;">Forget this device now</button></span>
+  </div>
+  <div id="deviceRememberedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:#6b7280;">
+    <span>&check; Recognized this device - logged in automatically.</span>
+    <button type="button" id="forgetDeviceBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:13px; padding:0;">Not you? Forget this device</button>
+  </div>
+</div>
+
+<div class="wrap" id="appWrap" style="display:none;">
+  <div class="card" id="notAllowedCard" style="display:none;">
+    <h2>Not Authorised</h2>
+    <p class="hint" id="notAllowedMsg"></p>
+  </div>
+
+  <div id="homeScreen" style="display:none;">
+    <div class="card">
+      <h1>Survey Builder</h1>
+      <p class="hint">Create a new survey, or edit an existing one.</p>
+      <button class="btn btn-primary" id="newSurveyBtn">+ Create New Survey</button>
+    </div>
+    <div class="card">
+      <h2>Existing Surveys</h2>
+      <div id="surveyList"></div>
+    </div>
+  </div>
+
+  <div id="editorScreen" style="display:none;"></div>
+</div>
+
+<script>
+  const CONTINUE_TOKEN = <?!= JSON.stringify(continueToken || '') ?>;
+  // Present when this page load came from clicking a survey in the
+  // picker's own embedded Survey Builder list (Index.html) - jumps
+  // straight to that survey's editor instead of Builder's own home/list
+  // screen. Empty string means "not specified" (normal home-screen load),
+  // NOT "create new" - see enterApp.
+  const DIRECT_SURVEY_ID = <?!= JSON.stringify(surveyId || '') ?>;
+  const DEVICE_TOKEN_STORAGE_KEY = 'dietChambaDeviceToken';
+  const BUILDER_QUESTION_TYPES = ['TEXT', 'TEXTAREA', 'NUMBER', 'DATE', 'DROPDOWN', 'RADIO', 'CHECKBOX', 'PICTURE'];
+  const STATE = { email: '', emailToken: '', waToken: '', roles: [], editing: null };
+  function isSuperUser_() {
+    return STATE.roles.map(function (r) { return r.toLowerCase(); }).indexOf('super user') !== -1;
+  }
+
+  function setStatus(id, msg, cls) {
+    const el = document.getElementById(id);
+    el.textContent = msg;
+    el.className = 'status' + (cls ? ' ' + cls : '');
+  }
+  /** Compact identity line below the org header, once verified - see the matching function in Index.html for the full explanation; identical behavior here. A District-level person (Survey Creator, Super User) typically has no School Code, so that segment is simply omitted. */
+  function showIdentityStrip_(identity) {
+    if (!identity || !identity.name) return;
+    const parts = [identity.name];
+    if (identity.designation) parts.push('(' + identity.designation + ')');
+    if (identity.schoolName) parts.push(identity.schoolName + (identity.schoolCode ? ' (' + identity.schoolCode + ')' : ''));
+    if (identity.block) parts.push(identity.block);
+    parts.push('Chamba');
+    const el = document.getElementById('identityStrip');
+    el.textContent = parts.join(', ');
+    el.style.display = 'block';
+  }
+  function escapeXml_(str) {
+    return String(str == null ? '' : str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+  function onScriptError(err) { console.error(err); }
+
+  // ---------------- LOGIN (same pattern as MarksIndex.html) ----------------
+  function tryDeviceLogin_() {
+    let token;
+    try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) { token = null; }
+    if (!token) { showNormalLogin_(); return; }
+
+    google.script.run.withSuccessHandler(function (res) {
+      if (!res.valid) {
+        try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+        showNormalLogin_();
+        return;
+      }
+      STATE.email = res.email;
+      STATE.emailToken = res.emailToken;
+      STATE.waToken = res.waToken;
+      STATE.roles = res.roles || [];
+      showIdentityStrip_(res.identity);
+      document.getElementById('deviceRememberedRow').style.display = 'flex';
+      enterApp();
+    }).withFailureHandler(function () { showNormalLogin_(); })
+      .verifyDeviceToken(token);
+  }
+
+  function showNormalLogin_() {
+    document.getElementById('deviceCheckingNote').style.display = 'none';
+    document.getElementById('notVerifiedNotice').style.display = 'block';
+    prepareWhatsAppLink_();
+  }
+
+  tryDeviceLogin_();
+
+  function prepareWhatsAppLink_() {
+    const waStartLink = document.getElementById('waStartLink');
+    google.script.run.withSuccessHandler(function (businessNumber) {
+      if (!businessNumber) {
+        setStatus('waStartMsg', 'Server not configured: missing WhatsApp business number.', 'err');
+        return;
+      }
+      waStartLink.href = 'https://wa.me/' + businessNumber + '?text=' + encodeURIComponent('mydata');
+      waStartLink.target = '_blank';
+      waStartLink.textContent = 'Open WhatsApp';
+      waStartLink.style.opacity = '1';
+      waStartLink.style.pointerEvents = 'auto';
+    }).withFailureHandler(function (err) { setStatus('waStartMsg', 'Error: ' + err.message, 'err'); }).getBusinessNumber();
+  }
+
+  function tryContinueTokenLogin_() {
+    if (!CONTINUE_TOKEN) return;
+    google.script.run.withSuccessHandler(function (res) {
+      if (STATE.emailToken) return;
+      if (!res.valid) return;
+
+      STATE.email = res.email;
+      STATE.emailToken = res.emailToken;
+      STATE.waToken = res.waToken;
+      STATE.roles = res.roles || [];
+      showIdentityStrip_(res.identity);
+
+      document.getElementById('notVerifiedNotice').style.display = 'none';
+      document.getElementById('waLinkVerifiedRow').style.display = 'flex';
+
+      google.script.run
+        .withSuccessHandler(function (deviceRes) {
+          if (deviceRes.status === 'success' && deviceRes.token) {
+            try {
+              sessionStorage.setItem(DEVICE_TOKEN_STORAGE_KEY, deviceRes.token);
+              document.getElementById('deviceRememberedNotice').style.display = 'flex';
+            } catch (e) {}
+          }
+        })
+        .withFailureHandler(function () {})
+        .issueDeviceToken(STATE.email, STATE.emailToken, STATE.waToken);
+
+      enterApp();
+    }).withFailureHandler(function () {}).verifyContinueToken(CONTINUE_TOKEN);
+  }
+  tryContinueTokenLogin_();
+
+  function forgetThisDevice_() {
+    let token;
+    try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+    try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+    if (token) google.script.run.withFailureHandler(function () {}).forgetDeviceToken(token);
+    location.reload();
+  }
+  document.getElementById('forgetDeviceBtn').addEventListener('click', forgetThisDevice_);
+  document.getElementById('forgetDeviceNowBtn').addEventListener('click', forgetThisDevice_);
+
+  // ---------------- ENTER APP ----------------
+  function enterApp() {
+    document.getElementById('loginWrap').style.display = 'none';
+    document.getElementById('appWrap').style.display = 'block';
+    startSessionKeepalive_();
+    if (DIRECT_SURVEY_ID === 'new') {
+      loadEditor(''); // blank surveyId is what getSurveyForEdit treats as "new survey" - see BuilderCode.gs
+    } else if (DIRECT_SURVEY_ID) {
+      loadEditor(DIRECT_SURVEY_ID);
+    } else {
+      loadHome();
+    }
+  }
+
+  /**
+   * Refreshes the underlying Email/WhatsApp verification tokens every 5
+   * minutes while the Builder stays open - without this, a long editing
+   * session (building a survey with many questions genuinely can take
+   * over an hour) would hit "Please verify your Email ID first" even
+   * though the tab never closed and "remember this device" never lapsed.
+   * The device-remembering (sessionStorage) and the underlying
+   * verification tokens it's built on have DIFFERENT lifespans (tab-
+   * lifetime vs 1 hour / 15 minutes respectively) - this keeps the
+   * shorter-lived ones topped up for as long as the tab is genuinely open.
+   * Reuses keepMarksSessionAlive (MarksCode.gs) as-is - it's fully
+   * generic, nothing Marks-specific about it.
+   */
+  function startSessionKeepalive_() {
+    setInterval(function () {
+      google.script.run.withFailureHandler(function () {}).keepMarksSessionAlive(STATE.email, STATE.emailToken, STATE.waToken);
+    }, 5 * 60 * 1000);
+  }
+
+  // ---------------- HOME: SURVEY LIST ----------------
+  function loadHome() {
+    document.getElementById('notAllowedCard').style.display = 'none';
+    document.getElementById('editorScreen').style.display = 'none';
+    document.getElementById('editorScreen').innerHTML = '';
+    document.getElementById('homeScreen').style.display = 'none';
+
+    google.script.run
+      .withSuccessHandler(function (surveys) {
+        document.getElementById('homeScreen').style.display = 'block';
+        const list = document.getElementById('surveyList');
+        if (!surveys.length) {
+          list.innerHTML = '<p class="hint">No surveys yet - create your first one above.</p>';
+          return;
+        }
+        list.innerHTML = surveys.map(function (s) {
+          return '<div class="survey-list-item">' +
+            '<div><b>' + escapeXml_(s.name) + '</b> <span style="color:#9ca3af; font-size:12px;">(' + escapeXml_(s.surveyId) + ')</span>' +
+            (s.active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-inactive">Inactive</span>') +
+            (s.hasResponses ? '<span class="badge badge-responses">Has responses</span>' : '') +
+            (s.createdBy ? '<div class="hint" style="margin-top:2px;">Built by ' + escapeXml_(s.createdBy) + '</div>' : '') +
+            '</div>' +
+            (s.canEdit
+              ? '<button class="btn btn-secondary btn-small" data-survey-id="' + escapeXml_(s.surveyId) + '">Edit</button>'
+              : '<span class="hint" style="white-space:nowrap;">View only</span>') +
+            '</div>';
+        }).join('');
+        list.querySelectorAll('button[data-survey-id]').forEach(function (btn) {
+          btn.addEventListener('click', function () { loadEditor(btn.dataset.surveyId); });
+        });
+      })
+      .withFailureHandler(handleAccessError_)
+      .getAllSurveysForBuilder(STATE.email, STATE.emailToken, STATE.waToken);
+  }
+
+  function handleAccessError_(err) {
+    document.getElementById('homeScreen').style.display = 'none';
+    document.getElementById('editorScreen').style.display = 'none';
+    document.getElementById('notAllowedCard').style.display = 'block';
+    document.getElementById('notAllowedMsg').textContent = err.message;
+  }
+
+  document.getElementById('newSurveyBtn').addEventListener('click', function () { loadEditor(''); });
+
+  // ---------------- EDITOR ----------------
+  function loadEditor(surveyId, confirmMsg) {
+    google.script.run
+      .withSuccessHandler(function (survey) {
+        STATE.editing = survey;
+        renderEditor(survey, confirmMsg);
+      })
+      .withFailureHandler(handleAccessError_)
+      .getSurveyForEdit(STATE.email, STATE.emailToken, STATE.waToken, surveyId);
+  }
+
+  /**
+   * confirmMsg (optional): shown as a success card in #saveStatus once this
+   * reload finishes - saveSurvey_ passes this through rather than calling
+   * setStatus itself, since setStatus('saveStatus', ...) right before
+   * loadEditor() would just get wiped out the moment this function replaces
+   * editorScreen's innerHTML a moment later. Reloading after every save
+   * (rather than updating the form in place) is deliberate: it's what picks
+   * up server-assigned QuestionIDs for brand-new questions and any
+   * Active-downgrade the server applied.
+   */
+  function renderEditor(survey, confirmMsg) {
+    document.getElementById('homeScreen').style.display = 'none';
+    const screen = document.getElementById('editorScreen');
+    screen.style.display = 'block';
+
+    let html = '<div class="card">';
+    html += '<h1>' + (survey.surveyId ? 'Edit Survey' : 'New Survey') + '</h1>';
+    if (survey.hasResponses) {
+      html += '<p class="locked-note">&#128274; This survey already has responses - existing questions\' text/type are locked to protect that data. You can still add new questions, and edit Required/Designation/Options freely.</p>';
+    }
+    html += '<label for="f-surveyId">Survey ID <span class="hint" style="display:inline;">(letters/numbers/hyphens only, no spaces - cannot be changed later)</span></label>';
+    html += '<input type="text" id="f-surveyId" value="' + escapeXml_(survey.surveyId) + '"' + (survey.surveyId ? ' disabled' : '') + '>';
+    html += '<label for="f-surveyName">Survey Name <span class="hint" style="display:inline;">(your own internal label)</span></label>';
+    html += '<input type="text" id="f-surveyName" value="' + escapeXml_(survey.surveyName) + '">';
+    html += '<label for="f-title">Title <span class="hint" style="display:inline;">(shown to responders - falls back to Survey Name if blank)</span></label>';
+    html += '<input type="text" id="f-title" value="' + escapeXml_(survey.title) + '">';
+    html += '<label for="f-instructions">Instructions</label>';
+    html += '<textarea id="f-instructions">' + escapeXml_(survey.instructions) + '</textarea>';
+    html += '<label>Who can access this survey <span class="hint" style="display:inline;">(Designation/Role - blank = everyone)</span></label>';
+    html += '<div id="f-designation" style="display:flex; flex-wrap:wrap; gap:4px 18px;">';
+    const checkedDesignations = survey.designation.split(';').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+    (survey.designationOptions || []).forEach(function (d) {
+      const checked = checkedDesignations.includes(d.toLowerCase()) ? ' checked' : '';
+      html += '<label class="checkbox-row" style="margin-top:6px;"><input type="checkbox" value="' + escapeXml_(d) + '"' + checked + '> ' + escapeXml_(d) + '</label>';
+    });
+    html += '</div>';
+    html += '<div class="row">';
+    html += '<div><label for="f-lastDate">Last Date <span class="hint" style="display:inline;">(blank = no expiry)</span></label><input type="date" id="f-lastDate" value="' + escapeXml_(survey.lastDate) + '"></div>';
+    html += '</div>';
+    const canActivate = isSuperUser_();
+    html += '<div class="checkbox-row"><input type="checkbox" id="f-active"' + (survey.active ? ' checked' : '') + (canActivate ? '' : ' disabled') + '><label for="f-active">Active' + (canActivate ? '' : ' <span class="hint" style="display:inline;">(only a Super User can activate a survey)</span>') + '</label></div>';
+    if (!canActivate && !survey.active) {
+      html += '<p class="hint" style="margin:2px 0 0 26px;">New surveys stay Inactive until a Super User reviews and approves them.</p>';
+    }
+    html += '<div class="checkbox-row"><input type="checkbox" id="f-showLocation"' + (survey.showLocation ? ' checked' : '') + '><label for="f-showLocation">Collect Block/Cluster/School location</label></div>';
+    html += '<div class="checkbox-row"><input type="checkbox" id="f-requireVerification"' + (survey.requireVerification ? ' checked' : '') + '><label for="f-requireVerification">Require senior verification</label></div>';
+    html += '<p class="hint" style="margin:2px 0 0 26px;">Each response must be reviewed and approved by the responder\'s designated approver (per the StaffTypeApprover sheet) before it counts as final.</p>';
+    html += '<p class="hint" style="margin:2px 0 0 26px;">Pre-filled and locked for a responder with one school on file, a narrowed picker for one with several, full district picker as a fallback - same behaviour as Marks Collection.</p>';
+    html += '</div>';
+
+    html += '<div class="card"><h2>Questions</h2><div id="questionList"></div>';
+    html += '<button class="btn btn-secondary" id="addQuestionBtn" type="button">+ Add Question</button></div>';
+
+    html += '<div class="card">';
+    html += '<button class="btn btn-primary" id="saveSurveyBtn" type="button">Save Survey</button> ';
+    html += '<button class="btn btn-secondary" id="backToListBtn" type="button">Back to List</button>';
+    html += '<div id="saveStatus" class="status"></div>';
+    html += '</div>';
+
+    screen.innerHTML = html;
+
+    const questions = survey.questions.slice();
+    questions.forEach(function (q) { renderQuestionCard(q, survey.hasResponses); });
+
+    document.getElementById('addQuestionBtn').addEventListener('click', function () {
+      renderQuestionCard({ questionId: '', question: '', type: 'TEXT', required: false, options: '', designation: '' }, false);
+    });
+    document.getElementById('backToListBtn').addEventListener('click', loadHome);
+    document.getElementById('saveSurveyBtn').addEventListener('click', saveSurvey_);
+
+    if (confirmMsg) {
+      document.getElementById('saveStatus').innerHTML =
+        '<div class="success-card"><div class="success-icon">&check;</div><div class="success-title">' + escapeXml_(confirmMsg) + '</div></div>';
+    }
+  }
+
+  function renderQuestionCard(q, lockedSurvey) {
+    const locked = lockedSurvey && q.questionId; // existing question in a survey that already has responses
+    const list = document.getElementById('questionList');
+    const card = document.createElement('div');
+    card.className = 'question-card' + (locked ? ' locked' : '');
+    card.dataset.questionId = q.questionId || '';
+
+    let html = '';
+    if (locked) html += '<div class="locked-note">&#128274; Locked (this survey has responses) - text/type can\'t change, but Required/Designation/Options still can.</div>';
+    html += '<label>Question text</label><input type="text" class="q-text" value="' + escapeXml_(q.question) + '"' + (locked ? ' disabled' : '') + '>';
+    html += '<div class="row">';
+    html += '<div><label>Type</label><select class="q-type"' + (locked ? ' disabled' : '') + '>' +
+      BUILDER_QUESTION_TYPES.map(function (t) { return '<option value="' + t + '"' + (t === q.type ? ' selected' : '') + '>' + t + '</option>'; }).join('') +
+      '</select></div>';
+    html += '<div><label>Designation <span class="hint" style="display:inline;">(blank = all)</span></label><input type="text" class="q-designation" value="' + escapeXml_(q.designation) + '"></div>';
+    html += '</div>';
+    html += '<div class="checkbox-row"><input type="checkbox" class="q-required"' + (q.required ? ' checked' : '') + '><label>Required</label></div>';
+    html += '<div class="q-options-wrap" style="display:' + (['DROPDOWN', 'RADIO', 'CHECKBOX'].includes(q.type) ? 'block' : 'none') + ';">';
+    html += '<label>Options <span class="hint" style="display:inline;">(one per line)</span></label><textarea class="q-options">' + escapeXml_(q.options) + '</textarea>';
+    html += '</div>';
+
+    // ---- Validation (type-dependent) ----
+    html += '<div class="q-validation-number" style="display:' + (q.type === 'NUMBER' ? 'block' : 'none') + ';">';
+    html += '<label>Validation</label>';
+    html += '<div class="checkbox-row" style="margin-top:0;"><input type="radio" name="q-num-val-' + (q.questionId || Math.random()) + '" class="q-num-mode" value="none"' + (!q.validationMobile && !q.validationMin && !q.validationMax ? ' checked' : '') + '><label>None</label></div>';
+    html += '<div class="checkbox-row"><input type="radio" name="q-num-val-' + (q.questionId || Math.random()) + '" class="q-num-mode" value="range"' + ((q.validationMin !== '' || q.validationMax !== '') ? ' checked' : '') + '><label>Number range</label></div>';
+    html += '<div class="row q-num-range-inputs" style="display:' + ((q.validationMin !== '' || q.validationMax !== '') ? 'flex' : 'none') + ';">';
+    html += '<div><label>Min</label><input type="text" class="q-val-min-number" value="' + escapeXml_(q.validationMin) + '"></div>';
+    html += '<div><label>Max</label><input type="text" class="q-val-max-number" value="' + escapeXml_(q.validationMax) + '"></div>';
+    html += '</div>';
+    html += '<div class="checkbox-row"><input type="radio" name="q-num-val-' + (q.questionId || Math.random()) + '" class="q-num-mode" value="mobile"' + (q.validationMobile ? ' checked' : '') + '><label>Mobile number (10 digits)</label></div>';
+    html += '</div>';
+
+    html += '<div class="q-validation-date" style="display:' + (q.type === 'DATE' ? 'block' : 'none') + ';">';
+    html += '<div class="row">';
+    html += '<div><label>From <span class="hint" style="display:inline;">(optional)</span></label><input type="date" class="q-val-min-date" value="' + escapeXml_(q.validationMin) + '"></div>';
+    html += '<div><label>To <span class="hint" style="display:inline;">(optional)</span></label><input type="date" class="q-val-max-date" value="' + escapeXml_(q.validationMax) + '"></div>';
+    html += '</div></div>';
+
+    html += '<div class="q-validation-email checkbox-row" style="display:' + (q.type === 'TEXT' ? 'flex' : 'none') + ';">';
+    html += '<input type="checkbox" class="q-val-email"' + (q.validationEmail ? ' checked' : '') + '><label>Must be a valid email address</label>';
+    html += '</div>';
+
+    html += '<div class="q-actions">';
+    html += '<button type="button" class="btn btn-secondary btn-small q-up">&uarr; Up</button>';
+    html += '<button type="button" class="btn btn-secondary btn-small q-down">&darr; Down</button>';
+    if (!locked) html += '<button type="button" class="btn btn-danger btn-small q-delete">Delete</button>';
+    html += '</div>';
+    card.innerHTML = html;
+    list.appendChild(card);
+
+    card.querySelector('.q-type').addEventListener('change', function () {
+      card.querySelector('.q-options-wrap').style.display = ['DROPDOWN', 'RADIO', 'CHECKBOX'].includes(this.value) ? 'block' : 'none';
+      card.querySelector('.q-validation-number').style.display = this.value === 'NUMBER' ? 'block' : 'none';
+      card.querySelector('.q-validation-date').style.display = this.value === 'DATE' ? 'block' : 'none';
+      card.querySelector('.q-validation-email').style.display = this.value === 'TEXT' ? 'flex' : 'none';
+    });
+    card.querySelectorAll('.q-num-mode').forEach(function (radio) {
+      radio.addEventListener('change', function () {
+        card.querySelector('.q-num-range-inputs').style.display = card.querySelector('.q-num-mode[value="range"]').checked ? 'flex' : 'none';
+      });
+    });
+    card.querySelector('.q-up').addEventListener('click', function () {
+      const prev = card.previousElementSibling;
+      if (prev) list.insertBefore(card, prev);
+    });
+    card.querySelector('.q-down').addEventListener('click', function () {
+      const next = card.nextElementSibling;
+      if (next) list.insertBefore(next, card);
+    });
+    const delBtn = card.querySelector('.q-delete');
+    if (delBtn) delBtn.addEventListener('click', function () { card.remove(); });
+  }
+
+  function saveSurvey_() {
+    const cards = Array.from(document.querySelectorAll('#questionList .question-card'));
+    if (!cards.length) {
+      setStatus('saveStatus', 'Add at least one question.', 'err');
+      return;
+    }
+    const payload = {
+      surveyId: document.getElementById('f-surveyId').value.trim(),
+      surveyName: document.getElementById('f-surveyName').value.trim(),
+      title: document.getElementById('f-title').value.trim(),
+      instructions: document.getElementById('f-instructions').value.trim(),
+      designation: Array.from(document.querySelectorAll('#f-designation input:checked')).map(function (c) { return c.value; }).join('; '),
+      lastDate: document.getElementById('f-lastDate').value,
+      active: document.getElementById('f-active').checked,
+      showLocation: document.getElementById('f-showLocation').checked,
+      requireVerification: document.getElementById('f-requireVerification').checked,
+      questions: cards.map(function (card) {
+        const type = card.querySelector('.q-type').value;
+        const numMode = card.querySelector('.q-num-mode:checked');
+        const numModeVal = numMode ? numMode.value : 'none';
+        let validationMin = '', validationMax = '';
+        if (type === 'NUMBER' && numModeVal === 'range') {
+          validationMin = card.querySelector('.q-val-min-number').value.trim();
+          validationMax = card.querySelector('.q-val-max-number').value.trim();
+        } else if (type === 'DATE') {
+          validationMin = card.querySelector('.q-val-min-date').value;
+          validationMax = card.querySelector('.q-val-max-date').value;
+        }
+        return {
+          questionId: card.dataset.questionId || '',
+          question: card.querySelector('.q-text').value.trim(),
+          type: type,
+          required: card.querySelector('.q-required').checked,
+          designation: card.querySelector('.q-designation').value.trim(),
+          options: card.querySelector('.q-options').value,
+          validationMobile: type === 'NUMBER' && numModeVal === 'mobile',
+          validationEmail: type === 'TEXT' && card.querySelector('.q-val-email').checked,
+          validationMin: validationMin,
+          validationMax: validationMax
+        };
+      })
+    };
+
+    setStatus('saveStatus', 'Saving&hellip;', '');
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (res.status === 'success') {
+          loadEditor(res.surveyId, res.downgraded ? 'Saved successfully - still Inactive, pending Super User approval.' : 'Saved successfully!');
+        } else {
+          setStatus('saveStatus', res.message, 'err');
+        }
+      })
+      .withFailureHandler(function (err) { setStatus('saveStatus', 'Error: ' + err.message, 'err'); })
+      .saveSurveyFromBuilder(STATE.email, STATE.emailToken, STATE.waToken, payload);
+  }
+</script>
+
+</body>
+</html>

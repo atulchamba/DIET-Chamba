@@ -1,0 +1,164 @@
+<!--
+  TestLogin.html - dialog for "Survey Engine > Log In As... (Test Any
+  Role)" (showTestLoginDialog_, Auth.gs). Lets an admin pick a
+  Designation/Role and a Block/Cluster/School from dropdowns instead of
+  typing them, then mints a one-time login link (mintTestLogin, Auth.gs) -
+  the exact same continueToken mechanism a real "register"/"mydata" email
+  already uses, just generated here instead of sent anywhere. Only
+  reachable via the Sheets menu (edit access to this project already
+  required to see that menu at all).
+-->
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 13px; color: #1f2937; padding: 4px 2px; }
+    label { display: block; font-weight: 600; margin: 12px 0 4px; }
+    select { width: 100%; box-sizing: border-box; padding: 7px 8px; font-size: 13px; border: 1px solid #d1d5db; border-radius: 5px; background: #fff; }
+    .row { display: flex; gap: 8px; }
+    .row > div { flex: 1; min-width: 0; }
+    .hint { color: #6b7280; font-size: 11.5px; margin-top: 4px; }
+    button { margin-top: 16px; padding: 9px 16px; font-size: 13px; font-weight: 600; border: none; border-radius: 5px; background: #15803d; color: #fff; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    #status { margin-top: 8px; font-size: 12.5px; color: #b91c1c; }
+    #result { display: none; margin-top: 14px; padding: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; word-break: break-all; font-size: 12.5px; }
+    #result a { display: inline-block; margin-bottom: 6px; font-weight: 600; }
+  </style>
+</head>
+<body>
+
+  <label for="designation">Designation</label>
+  <select id="designation"><option value="">-- None --</option></select>
+
+  <label for="role">Additional Role</label>
+  <select id="role"><option value="">-- None --</option></select>
+  <div class="hint">Pick at least a Designation or a Role. "Survey Creator" (as Role or Designation) grants Survey Builder access.</div>
+
+  <label for="app">App</label>
+  <select id="app">
+    <option value="">Survey Picker</option>
+    <option value="marks">Marks Collection</option>
+    <option value="verify">Verify Responses</option>
+    <option value="builder">Survey Builder</option>
+  </select>
+
+  <div id="surveyRow" style="display:none;">
+    <label for="survey">Jump straight into a Survey <span class="hint" style="display:inline; margin:0;">(optional - leave at "-- None --" to land on the picker instead)</span></label>
+    <select id="survey"><option value="">-- None --</option></select>
+  </div>
+
+  <label>Location <span class="hint" style="display:inline; margin:0;">(only needed for a School Level role - Principal/HT/CHT/Teacher/etc; leave at "-- Block --" for District/Block/Cluster-level roles like Super User, DDE, BPO, Cluster Head)</span></label>
+  <div class="row">
+    <div><select id="block"><option value="">-- Block --</option></select></div>
+    <div><select id="cluster"><option value="">-- Cluster --</option></select></div>
+    <div><select id="school"><option value="">-- School --</option></select></div>
+  </div>
+
+  <button id="loginBtn" type="button">Log In</button>
+  <div id="status"></div>
+  <div id="result"></div>
+
+  <script>
+    let tree = {};
+
+    function populateSelect_(el, options, placeholder) {
+      el.innerHTML = '<option value="">' + placeholder + '</option>' +
+        options.map(o => '<option value="' + o.replace(/"/g, '&quot;') + '">' + o + '</option>').join('');
+    }
+
+    google.script.run
+      .withSuccessHandler(opts => {
+        populateSelect_(document.getElementById('designation'), opts.designations || [], '-- None --');
+        populateSelect_(document.getElementById('role'), opts.roles || [], '-- None --');
+      })
+      .withFailureHandler(err => { document.getElementById('status').textContent = 'Could not load Designation/Role options: ' + err.message; })
+      .getDesignationRoleOptionsForDialog();
+
+    google.script.run
+      .withSuccessHandler(h => {
+        tree = h || {};
+        populateBlocks_();
+      })
+      .withFailureHandler(err => { document.getElementById('status').textContent = 'Could not load Location options: ' + err.message; })
+      .getLocationHierarchyForDialog();
+
+    google.script.run
+      .withSuccessHandler(surveys => {
+        const surveySelect = document.getElementById('survey');
+        surveySelect.innerHTML = '<option value="">-- None --</option>' +
+          (surveys || []).map(s => '<option value="' + s.surveyId.replace(/"/g, '&quot;') + '">' + s.name.replace(/</g, '&lt;') + '</option>').join('');
+      })
+      .withFailureHandler(() => {}) // non-fatal - just leaves the survey picker at "-- None --"
+      .listActiveSurveys();
+
+    document.getElementById('app').addEventListener('change', updateSurveyRowVisibility_);
+    function updateSurveyRowVisibility_() {
+      // Deep-linking straight into a survey (survey= param) only applies
+      // to the plain picker path - app=marks/verify/builder each route to
+      // their own separate page in doGet, so a survey= alongside one of
+      // those would just be ignored server-side. Hide the option rather
+      // than let it look like a valid combination.
+      document.getElementById('surveyRow').style.display = document.getElementById('app').value === '' ? 'block' : 'none';
+    }
+
+    function populateBlocks_() {
+      const blockSelect = document.getElementById('block');
+      const blocks = Object.keys(tree).sort();
+      blockSelect.innerHTML = '<option value="">-- Block --</option>' + blocks.map(b => '<option value="' + b + '">' + b + '</option>').join('');
+      populateClusters_();
+    }
+    function populateClusters_() {
+      const blockSelect = document.getElementById('block');
+      const clusterSelect = document.getElementById('cluster');
+      const clusters = Object.keys(tree[blockSelect.value] || {}).sort();
+      clusterSelect.innerHTML = '<option value="">-- Cluster --</option>' + clusters.map(c => '<option value="' + c + '">' + c + '</option>').join('');
+      populateSchools_();
+    }
+    function populateSchools_() {
+      const blockSelect = document.getElementById('block');
+      const clusterSelect = document.getElementById('cluster');
+      const schoolSelect = document.getElementById('school');
+      const schools = ((tree[blockSelect.value] || {})[clusterSelect.value] || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+      schoolSelect.innerHTML = '<option value="">-- School --</option>' + schools.map(s => '<option value="' + s.code + '">' + s.name + ' (' + s.code + ')</option>').join('');
+    }
+    document.getElementById('block').addEventListener('change', populateClusters_);
+    document.getElementById('cluster').addEventListener('change', populateSchools_);
+
+    document.getElementById('loginBtn').addEventListener('click', () => {
+      const designation = document.getElementById('designation').value;
+      const role = document.getElementById('role').value;
+      const schoolCode = document.getElementById('school').value;
+      const app = document.getElementById('app').value;
+      const surveyId = app === '' ? document.getElementById('survey').value : '';
+      const statusEl = document.getElementById('status');
+      const resultEl = document.getElementById('result');
+      resultEl.style.display = 'none';
+
+      if (!designation && !role) {
+        statusEl.textContent = 'Pick at least a Designation or a Role.';
+        return;
+      }
+      statusEl.textContent = 'Working...';
+      document.getElementById('loginBtn').disabled = true;
+
+      google.script.run
+        .withSuccessHandler(res => {
+          document.getElementById('loginBtn').disabled = false;
+          statusEl.textContent = '';
+          resultEl.style.display = 'block';
+          resultEl.innerHTML =
+            '<a href="' + res.link + '" target="_blank">Open in a new tab &rarr;</a><br>' +
+            'Valid ~2 hours, reusable as many times as you want. Pick a different Designation/Role and click Log In again any time to switch identities.<br><br>' +
+            '<span style="user-select:all;">' + res.link + '</span>';
+        })
+        .withFailureHandler(err => {
+          document.getElementById('loginBtn').disabled = false;
+          statusEl.textContent = 'Error: ' + err.message;
+        })
+        .mintTestLogin(designation, role, schoolCode, app, surveyId);
+    });
+  </script>
+</body>
+</html>

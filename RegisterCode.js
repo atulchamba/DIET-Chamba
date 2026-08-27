@@ -1,0 +1,1349 @@
+/**
+ * ============================================================
+ * SELF-REGISTRATION ONBOARDING (RegisterCode.gs)
+ * ============================================================
+ * For a teacher/school staff member whose data ISN'T available with us yet
+ * (see CLAUDE.md's "Open Items"). Entry point is the "register <email>"
+ * WhatsApp keyword (handleRegisterKeyword_, Auth.gs) - it emails an
+ * instant-verify link straight at "Finish Registering" - an ORDINARY
+ * Survey Engine survey (SurveyID REGISTER_SURVEY_CONFIG.SURVEY_ID), not a
+ * bespoke page. It's listed in Surveys, its questions live in Questions,
+ * and it's fully editable via Builder like any other survey - see
+ * setupRegisterSurvey_ below for the one-time (idempotent) setup that
+ * creates it.
+ *
+ * NOTHING is written to the Responders roster until an immediate senior
+ * actually approves this person - not at "register email" time, not at
+ * "Finish Registering" submission time. From the moment someone messages
+ * "register email" until their senior clicks Approve, every trace of them
+ * (email, WhatsApp number, self-claimed Designation/Role, School, Name,
+ * Subjects, Classes) lives ONLY in this survey's own response row
+ * (Responses_Register - see getOrCreateSurveyResponseSheet_, SurveysCode.gs).
+ * That's deliberate: an unapproved claim about who someone is has no
+ * business sitting in the same roster that drives real system access, even
+ * as a blank/Pending row. A Responders row for them is created exactly
+ * once, by approveRegistration_ below.
+ *
+ * Two small pieces of glue are what make an ordinary survey work for this
+ * unusual purpose - everything else (rendering, OTP verification, the
+ * Location picker, answer validation, the response sheet, Verify's
+ * pending-list UI) is the SAME generic machinery every other survey uses,
+ * completely untouched:
+ *
+ *   1. submitSurveyResponse (SurveysCode.gs) special-cases this SurveyID to
+ *      populate the response row's "Responder's Designation"/"Responder's
+ *      Role" columns from THIS SUBMISSION'S OWN ANSWERS instead of a
+ *      roster lookup (there's no roster row for this person at all yet) -
+ *      see there for why. Nothing else about submission is special-cased;
+ *      it does NOT touch Responders.
+ *   2. saveVerification (VerifyCode.gs) special-cases this SurveyID to call
+ *      approveRegistration_ below right after marking the response
+ *      Verified - this is the ONLY place that creates the Responders row,
+ *      built entirely from this response (Designation specifically from
+ *      whatever the approver is leaving in "Your Designation" at that
+ *      moment, which saveVerification has already confirmed is a Staff_Type
+ *      recognized under the approver's own School_Category_Code - see
+ *      VerifyCode.gs's saveVerification) - and emails them that they're
+ *      approved, routed through their own
+ *      Block's mail relay same as any other OTP/notification email.
+ *
+ * Who reviews it: because the response row's Designation/Role/Block/School
+ * Code start out populated from what THIS person just claimed about
+ * themselves, VerifyCode.gs's existing immediate-senior logic
+ * (Hierarchy-rank based) works completely unmodified to find a reviewer -
+ * whoever is the immediate senior for that claimed Designation, within
+ * that Block/School's coverage, sees it in their own Pending Verifications
+ * list, exactly like any other response. That self-claim is only ever
+ * used for THIS routing step, though - the roster's actual Designation,
+ * which is what the rest of the system (Marks scoping, future verifier
+ * eligibility, etc.) relies on, is set from the approver's final answer
+ * once they approve (and is never allowed to be more senior than the
+ * approver themselves), not the self-claim. If no senior can be determined
+ * for the self-claim (an unfilled post, or a misconfigured Hierarchy),
+ * nobody's Verify list will ever surface it - see
+ * notifyAdminOfPendingRegistration_'s comment for the optional safety net
+ * for that case.
+ */
+
+const REGISTER_SURVEY_CONFIG = {
+  SURVEY_ID: 'Register',
+  // Fixed QuestionIDs setupRegisterSurvey_ creates this survey with -
+  // submitSurveyResponse/approveRegistration_ look answers up by these
+  // specific IDs. Renaming/deleting one of these particular questions in
+  // Builder doesn't break the survey itself, just this one piece of glue
+  // for that field - see setupRegisterSurvey_'s comment.
+  //
+  // NOTE: the Teachers-sheet National_Code is deliberately NOT a QuestionID
+  // here, even though it conceptually belongs alongside these - adding a
+  // new entry to `defs` below shifts every LATER question's column
+  // position in submitSurveyResponse's positional row.push() for a survey
+  // that already has a response sheet (its header row is fixed at
+  // first-response time and never grows to match). It's carried instead as
+  // its own fixed "Responder's Staff Code" column, written by header-name
+  // lookup exactly like Designation/Role already are - see
+  // RESPONDER_STAFF_CODE_COLUMN_ below and submitSurveyResponse's
+  // isRegisterSurvey branch (SurveysCode.gs).
+  Q_NAME: 'Q_NAME',
+  Q_DESIGNATION: 'Q_DESIGNATION',
+  Q_ROLE: 'Q_ROLE',
+  Q_SUBJECTS: 'Q_SUBJECTS',
+  Q_CLASSES: 'Q_CLASSES'
+};
+
+const REGISTER_CHOICE_TYPES = ['DROPDOWN', 'RADIO', 'CHECKBOX'];
+
+/**
+ * One-time setup for the "Finish Registering" survey - idempotent (safe to
+ * re-run any time, e.g. from the "Survey Engine > Set Up 'Finish
+ * Registering' Survey" menu item) - re-running it is also how you pick up
+ * a change to Hierarchy or the Subjects sheet, or repair a hand-editing
+ * slip. Designation is deliberately left blank on the Surveys row itself -
+ * this survey must stay open to everyone, since a brand-new self-
+ * registered person has no role on file yet to gate on.
+ *
+ * Question TEXT is never touched once a question exists - reword freely
+ * via Builder. But Type/Required/Options on these five specific
+ * QuestionIDs ARE re-enforced to match `defs` below every time this runs,
+ * even for a row that already existed - they're infrastructure this
+ * feature depends on (submitSurveyResponse/approveRegistration_ look
+ * answers up by these exact IDs), and Designation/Role/Subjects/
+ * Classes specifically need to actually BE choice-type questions wired to
+ * the right synced Options group for the whole point of this (an
+ * unmistakable match against Hierarchy/Subjects, so nobody's registration
+ * silently mismatches) to hold. This is also what fixes a hand-editing
+ * slip like an Options cell accidentally left pointing at the WRONG
+ * question's group (e.g. copy-pasting a row and forgetting to update it).
+ */
+function setupRegisterSurvey_() {
+  const ui = SpreadsheetApp.getUi();
+  const surveysSheet = mustGetSheet_(CONFIG.SURVEYS_SHEET_NAME);
+  const sValues = surveysSheet.getDataRange().getValues();
+  const sHeaders = sValues[CONFIG.HEADER_ROW - 1];
+  const idxSurveyId = sHeaders.indexOf('SurveyID');
+  const surveyExists = sValues.slice(CONFIG.HEADER_ROW).some(r => String(r[idxSurveyId]).trim() === REGISTER_SURVEY_CONFIG.SURVEY_ID);
+
+  if (!surveyExists) {
+    const idx = colIndexes_(sHeaders, ['SurveyID', 'Survey Name', 'Active', 'Last Date']);
+    const idxTitle = sHeaders.indexOf('Title');
+    const idxInstructions = sHeaders.indexOf('Instructions');
+    const idxShowLocation = sHeaders.indexOf('Show Location');
+    const idxRequireVerification = sHeaders.indexOf('Require Verification');
+    const row = new Array(sHeaders.length).fill('');
+    row[idx['SurveyID']] = REGISTER_SURVEY_CONFIG.SURVEY_ID;
+    row[idx['Survey Name']] = 'Finish Registering';
+    row[idx['Active']] = 'TRUE';
+    if (idxTitle !== -1) row[idxTitle] = 'Finish Registering';
+    if (idxInstructions !== -1) row[idxInstructions] = 'A few details to finish setting up your account. Your concerned senior will review and approve it.';
+    if (idxShowLocation !== -1) row[idxShowLocation] = 'Yes';
+    if (idxRequireVerification !== -1) row[idxRequireVerification] = 'Yes';
+    surveysSheet.appendRow(row);
+  }
+
+  const qSheet = mustGetSheet_(CONFIG.QUESTIONS_SHEET_NAME);
+  const qValues = qSheet.getDataRange().getValues();
+  const qHeaders = qValues[CONFIG.HEADER_ROW - 1];
+  const qIdx = colIndexes_(qHeaders, ['SurveyID', 'Order', 'QuestionID', 'Question', 'Type', 'Required', 'Options']);
+  const existingQids = new Set(
+    qValues.slice(CONFIG.HEADER_ROW)
+      .filter(r => String(r[qIdx['SurveyID']]).trim() === REGISTER_SURVEY_CONFIG.SURVEY_ID)
+      .map(r => String(r[qIdx['QuestionID']]).trim())
+  );
+
+  const defs = [
+    { id: REGISTER_SURVEY_CONFIG.Q_NAME, order: 1, text: 'Your Name', type: 'TEXT', required: true },
+    { id: REGISTER_SURVEY_CONFIG.Q_DESIGNATION, order: 2, text: 'Your Designation', type: 'DROPDOWN', required: true },
+    { id: REGISTER_SURVEY_CONFIG.Q_ROLE, order: 3, text: 'Additional Role, if any', type: 'CHECKBOX', required: false },
+    { id: REGISTER_SURVEY_CONFIG.Q_SUBJECTS, order: 4, text: 'Subjects You Teach', type: 'CHECKBOX', required: false },
+    { id: REGISTER_SURVEY_CONFIG.Q_CLASSES, order: 5, text: 'Classes You Teach', type: 'CHECKBOX', required: false }
+  ];
+
+  defs.forEach(d => {
+    if (existingQids.has(d.id)) return;
+    const row = new Array(qHeaders.length).fill('');
+    row[qIdx['SurveyID']] = REGISTER_SURVEY_CONFIG.SURVEY_ID;
+    row[qIdx['Order']] = d.order;
+    row[qIdx['QuestionID']] = d.id;
+    row[qIdx['Question']] = d.text;
+    row[qIdx['Type']] = d.type;
+    row[qIdx['Required']] = d.required ? 'TRUE' : 'FALSE';
+    if (REGISTER_CHOICE_TYPES.includes(d.type)) row[qIdx['Options']] = d.id; // groupKey convention - see Buildercode.js's queueOptionsForQuestion_
+    qSheet.appendRow(row);
+  });
+
+  // Re-enforce Type/Required/Options for all five - see this function's
+  // header comment for why. Only these three columns are touched; Question
+  // text is left exactly as whoever last edited it wrote it.
+  const freshQValues = qSheet.getDataRange().getValues();
+  defs.forEach(d => {
+    const rowIdx = freshQValues.findIndex((r, i) =>
+      i >= CONFIG.HEADER_ROW &&
+      String(r[qIdx['SurveyID']]).trim() === REGISTER_SURVEY_CONFIG.SURVEY_ID &&
+      String(r[qIdx['QuestionID']]).trim() === d.id
+    );
+    if (rowIdx === -1) return; // just-created above
+    const rowNum = rowIdx + 1;
+    const row = freshQValues[rowIdx];
+    const wantOptions = REGISTER_CHOICE_TYPES.includes(d.type) ? d.id : '';
+    if (String(row[qIdx['Type']] || '').trim().toUpperCase() !== d.type) {
+      qSheet.getRange(rowNum, qIdx['Type'] + 1).setValue(d.type);
+    }
+    if (parseBool_(row[qIdx['Required']]) !== d.required) { // Utilities.gs - Required is a TRUE/FALSE checkbox cell, not Yes/No text
+      qSheet.getRange(rowNum, qIdx['Required'] + 1).setValue(d.required ? 'TRUE' : 'FALSE');
+    }
+    if (String(row[qIdx['Options']] || '').trim() !== wantOptions) {
+      qSheet.getRange(rowNum, qIdx['Options'] + 1).setValue(wantOptions);
+    }
+  });
+
+  syncRegisterCheckboxOptions_();
+  clearAllCaches(); // Utilities.gs
+
+  ui.alert('Done', '"Finish Registering" survey is set up (or already was), and its Designation/Role/Subjects/Classes choices are synced from StaffTypeApprover and Subjects - check the Surveys/Questions sheets, or open it in Builder to review/edit it like any other survey.', ui.ButtonSet.OK);
+}
+
+/** Distinct Subject Name values from the Subjects sheet, alphabetically - Marks Collection's own canonical subject list (see MARKS_CONFIG.SUBJECTS_SHEET, Markscode.gs), reused here rather than a second list to keep in sync. subjectMatchesAssigned_ (Markscode.gs) already accepts either Subject Code or Subject Name, so using the more readable Name for this checkbox is safe. */
+function getSubjectNameOptions_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MARKS_CONFIG.SUBJECTS_SHEET); // Markscode.gs
+  if (!sheet) return [];
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0] || [];
+  const idxName = headers.indexOf('Subject Name');
+  if (idxName === -1) return [];
+
+  const seen = new Set();
+  return values.slice(1)
+    .map(r => String(r[idxName] || '').trim())
+    .filter(v => {
+      if (!v) return false;
+      const key = v.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * PUBLIC (google.script.run) endpoint - Index.html calls this every time
+ * "Finish Registering"'s "Classes You Teach" checkboxes change, to narrow
+ * "Subjects You Teach" to only what's actually taught at ANY of the
+ * currently-checked classes. Reuses the Subjects sheet's own Classes
+ * column (MARKS_CONFIG.SUBJECTS_SHEET, Markscode.gs - same
+ * semicolon-separated convention Marks Collection/Exams already match
+ * against, see getSubjectsForClassExam_) rather than a second list to keep
+ * in sync - deliberately simpler than that function, though: no exam
+ * column or Compulsory logic here, just "does this subject's Classes list
+ * include any of the given classes at all". Returns { subjects: [] }
+ * (client interprets this as "don't filter, show every subject") if no
+ * classes are given yet, or the sheet/its Classes column is missing -
+ * fails OPEN, same convention as getDesignationOptionsForSchool/
+ * getClassOptionsForSchool above.
+ */
+function getSubjectOptionsForClasses(classes) {
+  const wanted = new Set((classes || []).map(c => String(c).trim()).filter(Boolean));
+  if (wanted.size === 0) return { subjects: [] };
+
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MARKS_CONFIG.SUBJECTS_SHEET); // Markscode.gs
+  if (!sheet) return { subjects: [] };
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0] || [];
+  const idxName = headers.indexOf('Subject Name');
+  const idxClasses = headers.indexOf('Classes');
+  if (idxName === -1 || idxClasses === -1) return { subjects: [] };
+
+  const seen = new Set();
+  const subjects = [];
+  values.slice(1).forEach(r => {
+    const name = String(r[idxName] || '').trim();
+    if (!name) return;
+    const rowClasses = String(r[idxClasses] || '').split(';').map(s => s.trim()).filter(Boolean);
+    if (!rowClasses.some(c => wanted.has(c))) return;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    subjects.push(name);
+  });
+  return { subjects: subjects.sort((a, b) => a.localeCompare(b)) };
+}
+
+/**
+ * Rewrites the Options sheet groups for all four choice-type "Finish
+ * Registering" questions (Designation, Role, Subjects, Classes) in one
+ * read + one batched write - called from setupRegisterSurvey_ every time
+ * it runs, so re-running that menu item is how you pick up a change to
+ * Hierarchy or Subjects. Each is sourced from an existing canonical list
+ * elsewhere in the project rather than free text, so a self-reported
+ * answer can never mismatch what the rest of the system expects:
+ *   - Designation/Role: Hierarchy's own Designation/Role columns.
+ *   - Subjects: the Subjects sheet's distinct Subject Name values.
+ *   - Classes: a fixed 1-12, matching the plain numeric-string convention
+ *     Marks Collection's own Assigned Classes checks already use (see
+ *     canEnter_, Markscode.gs) - not "Class 1" or Roman numerals.
+ * Same "one read + one batched rewrite" principle saveSurveyFromBuilder's
+ * own Options handling already uses (Buildercode.js), just covering all
+ * four groups together instead of one sheet round-trip each.
+ */
+function syncRegisterCheckboxOptions_() {
+  const groups = {};
+  const staffTypeDesignations = getStaffTypeDesignationOptions_(); // both Designation and Role now draw from the same Staff_Type vocabulary
+  groups[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] = staffTypeDesignations;
+  groups[REGISTER_SURVEY_CONFIG.Q_ROLE] = staffTypeDesignations;
+  groups[REGISTER_SURVEY_CONFIG.Q_SUBJECTS] = getSubjectNameOptions_();
+  // -3/-2/-1 are the pre-primary levels (Nursery/LKG/UKG) some Primary
+  // schools (School_Category_Code 1, "GPS") run below Class 1 - see
+  // SCHOOL_CATEGORY_CLASS_RANGE_ below, which is what actually offers them
+  // for a given school's Category once selected.
+  groups[REGISTER_SURVEY_CONFIG.Q_CLASSES] = ['-3', '-2', '-1'].concat(Array.from({ length: 12 }, (_, i) => String(i + 1)));
+
+  const optionsSheet = mustGetSheet_(CONFIG.OPTIONS_SHEET_NAME);
+  const values = optionsSheet.getDataRange().getValues();
+  const headers = values[0] || [];
+  const idxGroup = headers.indexOf('Group');
+  const idxOption = headers.indexOf('Option');
+  if (idxGroup === -1 || idxOption === -1) return; // Options sheet missing its expected columns - nothing safe to do here
+
+  const optWidth = headers.length;
+  const groupKeys = new Set(Object.keys(groups));
+  const keptRows = values.slice(1).filter(r => !groupKeys.has(String(r[idxGroup] || '').trim()));
+  const newRows = [];
+  Object.keys(groups).forEach(g => {
+    groups[g].forEach(opt => {
+      const row = new Array(optWidth).fill('');
+      row[idxGroup] = g;
+      row[idxOption] = opt;
+      newRows.push(row);
+    });
+  });
+  const finalRows = keptRows.concat(newRows);
+
+  const lastRow = optionsSheet.getLastRow();
+  if (lastRow > 1) optionsSheet.getRange(2, 1, lastRow - 1, optWidth).clearContent();
+  if (finalRows.length > 0) optionsSheet.getRange(2, 1, finalRows.length, optWidth).setValues(finalRows);
+}
+
+/**
+ * True if there's already a "Finish Registering" response (Responses_Register
+ * sheet) for this email or WhatsApp number that hasn't been actioned yet
+ * (Verification Status still blank) - used by handleRegisterKeyword_
+ * (Auth.gs) to stop someone from starting a second registration while their
+ * first is still awaiting their senior's approval. Needed because nothing
+ * about a self-registration is written to Responders any more until
+ * approval (see this file's header comment), so there's no bare roster row
+ * left to catch this the way there used to be - this response row is now
+ * the only place that state exists.
+ */
+function hasPendingRegistration_(email, phone) {
+  const sheet = getOrCreateSurveyResponseSheet_(REGISTER_SURVEY_CONFIG.SURVEY_ID, null); // SurveysCode.gs
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return false;
+
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const idxEmail = headers.indexOf("Responder's Email");
+  const idxWhatsApp = headers.indexOf("Responder's WhatsApp");
+  const idxStatus = headers.indexOf('Verification Status');
+  if (idxStatus === -1) return false;
+
+  const normEmail = String(email || '').trim().toLowerCase();
+  const normPhone = normalizePhone_(phone); // Auth.gs
+
+  const data = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  return data.some(r => {
+    if (String(r[idxStatus] || '').trim()) return false; // already actioned (Verified/Rejected)
+    const rowEmail = idxEmail !== -1 ? String(r[idxEmail] || '').trim().toLowerCase() : '';
+    const rowPhone = idxWhatsApp !== -1 ? normalizePhone_(r[idxWhatsApp]) : '';
+    return (normEmail && rowEmail === normEmail) || (normPhone && rowPhone === normPhone);
+  });
+}
+
+// ============================================================
+// TEACHERS SHEET INTEGRATION - "register <code> <name> <email>"
+// ============================================================
+// Lets someone self-register against DIET Chamba's own "Teachers" sheet
+// (UDISE_CODE | ... | Teaching_Staff_Name | ... | Staff_Type | ... |
+// National_Code | ...) instead of a blind self-claim - handleRegisterKeyword_
+// (Auth.gs) looks up the National_Code, checks the typed Name matches, and
+// builds a `prefill` object carried through the SAME continueToken cache
+// payload already used for the plain "register email" path (see
+// verifyContinueToken, Auth.gs) so it survives the click-through with no new
+// storage mechanism. The legacy "register email" (no code) format is
+// completely unaffected - this is purely additive.
+
+// Script Property key holding the external "Teachers Data" spreadsheet's ID
+// once migrateTeachersSheetPrompt_ has actually moved it there - see
+// getTeachersSheet_ below. Unset = not migrated yet.
+const TEACHERS_SPREADSHEET_ID_PROPERTY_ = 'TEACHERS_SPREADSHEET_ID';
+
+/**
+ * Single point of access for the Teachers sheet - every other function in
+ * this project that needs it calls this instead of looking it up directly,
+ * so migrateTeachersSheetPrompt_ (below) only has to flip one Script
+ * Property to redirect every one of them at once.
+ *
+ * Falls back to the CENTRAL spreadsheet's own "Teachers" tab whenever
+ * TEACHERS_SPREADSHEET_ID_PROPERTY_ isn't set - i.e. today's exact
+ * behavior, unchanged. This is deliberate: it's what makes deploying this
+ * helper (and switching every call site to use it) a genuine no-op on its
+ * own, completely independent of whether the data has actually been
+ * migrated yet - two separate, independently-verifiable steps rather than
+ * one risky all-at-once change. See this file's header comment area / the
+ * migration tool's own comment for the full story.
+ */
+function getTeachersSheet_() {
+  const id = PropertiesService.getScriptProperties().getProperty(TEACHERS_SPREADSHEET_ID_PROPERTY_);
+  if (!id) return SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Teachers');
+  return SpreadsheetApp.openById(id).getSheetByName('Teachers');
+}
+
+// The 6 Teachers columns lookupTeacherByNationalCode_ actually needs, out
+// of its ~26 total - see buildTeacherLookupSheetPrompt_ below.
+const TEACHER_LOOKUP_COLUMNS_ = ['National_Code', 'UDISE_CODE', 'Teaching_Staff_Name', 'Staff_Type', 'Mobile_No', 'School_Category_Code'];
+
+/**
+ * Returns the "TeacherLookup" sheet (built by buildTeacherLookupSheetPrompt_
+ * below) if it's been built, or null if not - callers fall back to scanning
+ * the full "Teachers" sheet via getTeachersSheet_ in that case, so this is
+ * a pure speed optimization, never a hard requirement. Lives in whichever
+ * spreadsheet getTeachersSheet_ currently resolves Teachers to (central,
+ * or "Teachers Data" once migrated) - deliberately not tied to its own
+ * separate Script Property, so it always sits alongside its source data
+ * without needing a second migration step.
+ */
+function getTeacherLookupSheet_() {
+  const teachersSheet = getTeachersSheet_();
+  if (!teachersSheet) return null;
+  return teachersSheet.getParent().getSheetByName('TeacherLookup');
+}
+
+/**
+ * One-time/repeatable (Survey Engine > Build "TeacherLookup" Sheet (fast
+ * register lookup)) tool - derives a slim 6-column "TeacherLookup" sheet
+ * (~7,700 rows, same as Teachers, but only TEACHER_LOOKUP_COLUMNS_ instead
+ * of all ~26) from the full Teachers sheet, alongside it in whichever
+ * spreadsheet that currently is. lookupTeacherByNationalCode_ below reads
+ * this instead when it exists, cutting what every single "register <code>
+ * <name> <email>" WhatsApp attempt has to read by roughly 4x.
+ *
+ * Unlike the Teachers/Schools spreadsheet migrations, this ISN'T
+ * Script-Property-gated - lookupTeacherByNationalCode_ just checks whether
+ * the sheet exists and falls back to the full scan if not, so re-running
+ * this any time Teachers data changes (new hires, corrected National
+ * Codes, etc.) is exactly how you're meant to keep it in sync - there's no
+ * automatic refresh, same as Schools's Category/Classes/Designations
+ * columns (buildSchoolsCategoryData_)/StaffTypesBySchoolType.
+ */
+function buildTeacherLookupSheetPrompt_() {
+  const ui = SpreadsheetApp.getUi();
+  const teachersSheet = getTeachersSheet_();
+  if (!teachersSheet) { ui.alert('No "Teachers" sheet found - nothing to build from.'); return; }
+
+  const values = teachersSheet.getDataRange().getValues();
+  const headers = values[0];
+  let idx;
+  try {
+    idx = colIndexes_(headers, TEACHER_LOOKUP_COLUMNS_); // Utilities.gs - throws if any column is missing
+  } catch (e) {
+    ui.alert('Cannot Proceed', 'Teachers sheet is missing an expected column: ' + e.message, ui.ButtonSet.OK);
+    return;
+  }
+
+  const rows = values.slice(1)
+    .filter(r => r[idx['National_Code']])
+    .map(r => TEACHER_LOOKUP_COLUMNS_.map(c => r[idx[c]]));
+
+  const parent = teachersSheet.getParent();
+  let sheet = parent.getSheetByName('TeacherLookup');
+  if (!sheet) {
+    sheet = parent.insertSheet('TeacherLookup');
+  } else {
+    sheet.clearContents();
+  }
+  sheet.getRange(1, 1, 1, TEACHER_LOOKUP_COLUMNS_.length).setValues([TEACHER_LOOKUP_COLUMNS_]);
+  if (rows.length > 0) sheet.getRange(2, 1, rows.length, TEACHER_LOOKUP_COLUMNS_.length).setValues(rows);
+  sheet.setFrozenRows(1);
+
+  ui.alert('Build Complete',
+    'Wrote ' + rows.length + ' teacher row(s) (National_Code/UDISE_CODE/Teaching_Staff_Name/Staff_Type/Mobile_No/School_Category_Code only) to "TeacherLookup" in:\n' +
+    parent.getUrl() + '\n\nThe "register <code> <name> <email>" WhatsApp command now reads this instead of the full Teachers sheet. ' +
+    'Re-run this any time Teachers data changes (new hires, corrected codes, etc.) - it does not auto-refresh.',
+    ui.ButtonSet.OK);
+}
+
+/**
+ * Navigates to the "All Purpose Google Form" Drive folder (assumed to
+ * already exist, same convention as getResponseStorageFolder_,
+ * SurveysCode.gs, which shares this exact folder as the first segment of
+ * its own DRIVE_FOLDER_PATH) - throws a clear error rather than silently
+ * creating a duplicate folder elsewhere if it's missing.
+ */
+function getReferenceDataFolder_() {
+  const name = 'All Purpose Google Form';
+  const iter = DriveApp.getRootFolder().getFoldersByName(name);
+  if (!iter.hasNext()) {
+    throw new Error('Expected Drive folder "' + name + '" not found in My Drive - check it exists with this exact name before running this again.');
+  }
+  return iter.next();
+}
+
+/**
+ * One-time (Survey Engine > Move "Teachers" Sheet to Separate Spreadsheet)
+ * migration - moves the ~7,700-row Teachers sheet's data out of the
+ * central spreadsheet into its own file ("Teachers Data", filed into the
+ * "All Purpose Google Form" Drive folder - see getReferenceDataFolder_
+ * above), so the central spreadsheet stops carrying its ~200,000 cells.
+ * Every reader of Teachers data already goes through getTeachersSheet_
+ * above, so flipping TEACHERS_SPREADSHEET_ID_PROPERTY_ here is the ONLY
+ * thing that redirects all of them at once.
+ *
+ * Idempotent: if that Script Property is already set, this just verifies
+ * the external sheet is still reachable and reports its row count rather
+ * than migrating a second time. Never touches the central spreadsheet's
+ * own "Teachers" tab - deliberately does NOT delete it once the copy
+ * succeeds, even though at that point it's no longer read by anything.
+ * Verify the new setup actually works first (re-run the dry-run register
+ * test, the other Teachers-sheet admin tools) and delete it yourself once
+ * you're satisfied - a deletion this consequential shouldn't happen
+ * automatically.
+ */
+function migrateTeachersSheetPrompt_() {
+  const ui = SpreadsheetApp.getUi();
+  const props = PropertiesService.getScriptProperties();
+  const existingId = props.getProperty(TEACHERS_SPREADSHEET_ID_PROPERTY_);
+
+  if (existingId) {
+    try {
+      const existingSheet = SpreadsheetApp.openById(existingId).getSheetByName('Teachers');
+      if (!existingSheet) throw new Error('spreadsheet opened but has no "Teachers" sheet');
+      ui.alert('Already Migrated', 'Teachers data is already at:\nhttps://docs.google.com/spreadsheets/d/' + existingId + '/edit\n\n' +
+        'Currently ' + (existingSheet.getLastRow() - 1) + ' data row(s). Nothing more to do - delete the central spreadsheet\'s own "Teachers" tab yourself once you\'ve verified everything still works, if you haven\'t already.',
+        ui.ButtonSet.OK);
+    } catch (e) {
+      ui.alert('Problem With Existing Migration', 'TEACHERS_SPREADSHEET_ID is set to "' + existingId + '" but that spreadsheet/sheet could not be opened: ' + e.message, ui.ButtonSet.OK);
+    }
+    return;
+  }
+
+  const centralSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Teachers');
+  if (!centralSheet) { ui.alert('No "Teachers" sheet found in the central spreadsheet - nothing to migrate.'); return; }
+  const originalRows = centralSheet.getLastRow();
+  const originalCols = centralSheet.getLastColumn();
+
+  let folder;
+  try {
+    folder = getReferenceDataFolder_();
+  } catch (e) {
+    ui.alert('Cannot Proceed', e.message, ui.ButtonSet.OK);
+    return;
+  }
+
+  // Find-or-create "Teachers Data", same recipe createExternalResponseSpreadsheet_
+  // (SurveysCode.gs) already uses for response spreadsheets.
+  const fileIter = folder.getFilesByName('Teachers Data');
+  let newSpreadsheet;
+  if (fileIter.hasNext()) {
+    newSpreadsheet = SpreadsheetApp.open(fileIter.next());
+  } else {
+    newSpreadsheet = SpreadsheetApp.create('Teachers Data');
+    const file = DriveApp.getFileById(newSpreadsheet.getId());
+    folder.addFile(file);
+    try { DriveApp.getRootFolder().removeFile(file); } catch (e) {} // SpreadsheetApp.create() drops it in My Drive root by default
+  }
+
+  // If a "Teachers" tab is already sitting in there (e.g. a retry after an
+  // earlier partial run), don't copy a second one on top of it.
+  let copiedSheet = newSpreadsheet.getSheetByName('Teachers');
+  if (!copiedSheet) {
+    copiedSheet = centralSheet.copyTo(newSpreadsheet);
+    copiedSheet.setName('Teachers'); // copyTo names it "Copy of Teachers" by default
+    // A brand-new spreadsheet always starts with one blank default
+    // "Sheet1" - only safe to remove now that "Teachers" exists alongside
+    // it (a spreadsheet can never have zero sheets). Harmless no-op if
+    // this ran against an already-existing "Teachers Data" file that
+    // never had a "Sheet1" to begin with.
+    const blankDefault = newSpreadsheet.getSheetByName('Sheet1');
+    if (blankDefault) newSpreadsheet.deleteSheet(blankDefault);
+  }
+
+  // Sanity check BEFORE recording anything - abort rather than silently
+  // trust a copy that doesn't actually match.
+  if (copiedSheet.getLastRow() !== originalRows || copiedSheet.getLastColumn() !== originalCols) {
+    ui.alert('Migration Aborted', 'The copy in "Teachers Data" (' + copiedSheet.getLastRow() + ' rows x ' + copiedSheet.getLastColumn() + ' cols) ' +
+      'doesn\'t match the original (' + originalRows + ' rows x ' + originalCols + ' cols). Nothing was recorded - the central spreadsheet\'s "Teachers" tab is untouched. ' +
+      'Check "Teachers Data" by hand: ' + newSpreadsheet.getUrl(), ui.ButtonSet.OK);
+    return;
+  }
+
+  props.setProperty(TEACHERS_SPREADSHEET_ID_PROPERTY_, newSpreadsheet.getId());
+  clearAllCaches(); // Utilities.gs
+
+  ui.alert('Migration Complete',
+    'Copied ' + (originalRows - 1) + ' data row(s) to "Teachers Data":\n' + newSpreadsheet.getUrl() +
+    '\n\nEvery Teachers-sheet reader now reads from there instead. Verify it (re-run "Test \'register\' Command", "List Distinct Staff_Type Values", etc.), ' +
+    'then delete the central spreadsheet\'s own "Teachers" tab yourself once you\'re satisfied - this tool deliberately leaves it in place.',
+    ui.ButtonSet.OK);
+}
+
+/**
+ * Staff_Type (Teachers sheet) -> human-readable Designation string.
+ * Deliberately maps onto the same Designation vocabulary Marks Collection's
+ * ROLE_ALIASES (Markscode.gs) and Survey Designation gating already expect,
+ * rather than storing the raw coded strings directly in Responders -
+ * nothing about existing approved people's Designation/routing needs to
+ * change to support this. "6-Principal" is handled separately (see
+ * translateStaffTypeToDesignation_) since it depends on the school's
+ * category, not a fixed 1:1 mapping.
+ *
+ * The subject-specialist entries (Language Teacher, Shastri, Drawing
+ * Master, PET, DPE, IT Teacher, Art & Craft, Yoga Teacher, Home Science,
+ * Music, Urdu/Punjabi Teacher, Special Educator, Other Teacher) have no
+ * clean existing Hierarchy match - defaulted to the generic TGT tier so
+ * routing at least lands on the right SENIORITY. Correct/refine freely;
+ * nothing else in this file assumes this exact mapping.
+ */
+const STAFF_TYPE_DESIGNATION_MAP_ = {
+  // '6-Principal' at a category-5 school is special-cased to 'Principal
+  // (Cluster School)' in translateStaffTypeToDesignation_ below instead of
+  // this entry - this is the fallback for every OTHER category. Was
+  // missing entirely until found via a live Marks Collection test (a
+  // Principal at a non-category-5 school got a blank Designation from the
+  // register-code flow with no entry to fall back to).
+  '6-Principal': 'Principal (School Cadre)',
+  '1-Head Teacher': 'Head Teacher (HT)',
+  '7-Vice-Principal': 'Vice-Principal',
+  '9-Centre Head Teacher': 'Centre Head Teacher (CHT)',
+  '10-Head Master': 'Headmaster',
+  '8-Lecturer': 'Lecturers (School Cadre)',
+  '25-Lecturer (School New)': 'Lecturers (School Cadre)',
+  '16-TGT (ART)': 'Trained Graduate Teacher (TGT)',
+  '19-TGT (M)': 'Trained Graduate Teacher (TGT)',
+  '20-TGT (NM)': 'Trained Graduate Teacher (TGT)',
+  '21-Language Teacher': 'Trained Graduate Teacher (TGT)',
+  '22-Shastri': 'Trained Graduate Teacher (TGT)',
+  '23-Drawing Master': 'Trained Graduate Teacher (TGT)',
+  '24-PET': 'Trained Graduate Teacher (TGT)',
+  '26-DPE': 'Trained Graduate Teacher (TGT)',
+  '27-IT Teacher': 'Trained Graduate Teacher (TGT)',
+  '28-Art & Craft': 'Trained Graduate Teacher (TGT)',
+  '29-Yoga Teacher': 'Trained Graduate Teacher (TGT)',
+  '30-Home Science': 'Trained Graduate Teacher (TGT)',
+  '31-Music': 'Trained Graduate Teacher (TGT)',
+  '32-Urdu Teacher': 'Trained Graduate Teacher (TGT)',
+  '33-Punjabi Teacher': 'Trained Graduate Teacher (TGT)',
+  '34-Special Educator': 'Trained Graduate Teacher (TGT)',
+  '35-Other Teacher': 'Trained Graduate Teacher (TGT)',
+  '17-JBT': 'JBT (Junior Basic Teacher)',
+  '36-NTT': 'JBT (Junior Basic Teacher)'
+};
+
+// Community/governance codes on the Teachers sheet - NOT employed teaching
+// staff. A National_Code belonging to one of these is rejected outright by
+// lookupTeacherByNationalCode_ rather than treated as a Teacher-tier post.
+const EXCLUDED_STAFF_TYPES_ = new Set(['12-PTA', '13-GVU(EGS)', '15-SMC']);
+
+// Designations whose post covers the WHOLE district - not tied to any
+// single Block/Cluster/School. A "Finish Registering" self-registrant
+// claiming one of these (as Designation OR Additional Role) isn't required
+// to pick a Location at all - see isDistrictWideDesignation_ below and its
+// use in submitSurveyResponse's Location-required check (SurveysCode.gs).
+const DISTRICT_WIDE_DESIGNATIONS_ = [
+  'Deputy Director of Education (Elementary)',
+  'Deputy Director of Education (Higher)',
+  'Deputy Director of Education (Quality)',
+  'DIET Lecturer',
+  'DIET Principal'
+];
+
+/**
+ * True if the "Finish Registering" self-claimed Designation or any
+ * Additional Role matches DISTRICT_WIDE_DESIGNATIONS_ (case-insensitive) -
+ * such a registrant serves the whole district, so the Location picker's
+ * Block/Cluster/School requirement doesn't apply to them.
+ */
+function isDistrictWideDesignation_(designationAnswer, roleAnswer) {
+  const values = parseResponderRoleList_(designationAnswer).concat(parseResponderRoleList_(roleAnswer)); // Markscode.gs
+  return values.some(v => DISTRICT_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === v.trim().toLowerCase()));
+}
+
+/**
+ * "6-Principal" maps to the existing "Principal (School Cadre)" Designation
+ * normally, but to "Principal (Cluster School)" (Role=Cluster Head - one
+ * Hierarchy tier more senior, SSS seniority 3 instead of 4) when the
+ * school's own School_Category_Code is 5 ("Government Senior Secondary
+ * School" - GSSS/GGSSS) - every Principal at a category-5 school is also a
+ * Cluster Head, per DIET Chamba's own confirmation. Everything else uses
+ * the flat STAFF_TYPE_DESIGNATION_MAP_ lookup. Returns '' for an unmapped
+ * Staff_Type (shouldn't happen for anything lookupTeacherByNationalCode_
+ * already accepted, but leaves the Designation question blank rather than
+ * guessing if it ever does).
+ */
+function translateStaffTypeToDesignation_(staffType, schoolCategoryCode) {
+  if (String(staffType || '').trim() === '6-Principal' && String(schoolCategoryCode || '').trim() === '5') {
+    return 'Principal (Cluster School)';
+  }
+  return STAFF_TYPE_DESIGNATION_MAP_[String(staffType || '').trim()] || '';
+}
+
+// ============================================================
+// DESIGNATION FILTERING BY SCHOOL TYPE
+// ============================================================
+// Restricts "Finish Registering"'s Designation dropdown to only the
+// Staff_Types that actually turn up at a school of the SELECTED school's
+// exact Category - e.g. a Primary school shouldn't offer "Principal
+// (School Cadre)" as a choice at all. Driven directly by StaffTypeApprover
+// (School_Category_Code | Staff Type | Approver) - the same hand-maintained
+// sheet that answers "who approves whom", since it already lists every
+// Staff_Type that's a real, configured post per category. There used to be
+// a separate GENERATED reference sheet ("StaffTypesBySchoolType",
+// re-derived from live Teachers data) driving this instead, but
+// StaffTypeApprover's row set was already a superset of it by the time it
+// became the hand-edited source of truth - per DIET Chamba's own call
+// 2026-08-24, keeping two structurally identical sheets in sync wasn't
+// worth it. Trade-off worth remembering: this is now fully hand-maintained,
+// so a brand-new Staff_Type appearing in the Teachers roster later won't
+// show up as a registration option (or be recognized by
+// normalizeToStaffType_'s reverse lookup below) until someone adds a row
+// for it here - arguably the safer failure mode anyway, since an
+// unconfigured post would have no approver either way.
+
+// UDISE code legend for the School_Category_Code column (present natively
+// on both Teachers and Schools, straight from the UDISE+ export), per DIET
+// Chamba's own data dictionary - used to make "Schools"'s own
+// School_Category_Label column (buildSchoolsCategoryData_ below) human-
+// readable; every
+// internal comparison (the category-5 Cluster Head rule in
+// translateStaffTypeToDesignation_) keeps using the raw numeric code
+// unchanged, so relabeling here can't affect routing/seniority logic.
+const SCHOOL_CATEGORY_LABELS_ = {
+  '1': 'Primary School (Classes 1-5)',
+  '2': 'Middle (1 to 8)',
+  '4': 'Government Middle School (Classes 6 to 8)',
+  '5': 'Government Senior Secondary School (Classes 6 to 12)',
+  '7': 'Government High School (Classes 6 to 10)'
+};
+
+/** Falls back to the raw code itself if it's not in the legend, rather than blanking/dropping the row - an unrecognized code is still worth keeping visible for review. */
+function schoolCodeLabel_(map, code) {
+  const key = normalizeCode_(code); // Markscode.gs
+  return map[key] || key;
+}
+
+const STAFF_TYPE_APPROVER_SHEET_ = 'StaffTypeApprover';
+
+/**
+ * Looks up who approves a given (School_Category_Code, Staff_Type) pair,
+ * from the hand-maintained "StaffTypeApprover" sheet (School_Category_Code |
+ * Staff Type | Approver) - the final human-editable authority now that the
+ * "Hierarchy" sheet's rank/seniority routing has been retired entirely.
+ * Returns the raw Approver Staff_Type string (e.g. "1-Head Teacher"), or
+ * '' if no row matches (nothing configured for this combination yet).
+ */
+function getApproverForStaffType_(schoolCategoryCode, staffType) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
+  if (!sheet) return '';
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0] || [];
+  const idxCat = findColumnIndexCI_(headers, 'School_Category_Code');
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type');
+  const idxApprover = findColumnIndexCI_(headers, 'Approver');
+  if (idxCat === -1 || idxStaffType === -1 || idxApprover === -1) return '';
+
+  const targetCat = normalizeCode_(schoolCategoryCode); // Markscode.gs
+  const targetStaffType = String(staffType || '').trim().toLowerCase();
+  const row = values.slice(1).find(r =>
+    normalizeCode_(r[idxCat]) === targetCat &&
+    String(r[idxStaffType] || '').trim().toLowerCase() === targetStaffType
+  );
+  return row ? String(row[idxApprover] || '').trim() : '';
+}
+
+/**
+ * Like getApproverForStaffType_, but ignores School_Category_Code entirely -
+ * matches a StaffTypeApprover row purely by its Staff Type value. For
+ * administrative-tier posts (BEEO, BPO, ...) that aren't tied to any one
+ * school, so there's no School_Category_Code to key a lookup off when THEY
+ * are the one submitting something (see resolveApproverDesignations_,
+ * VerifyCode.gs, which tries the normal school-based lookup first and only
+ * falls back to this when that finds nothing). Returns the raw Approver
+ * Staff_Type from the first matching row, or '' if none.
+ */
+function getApproverForStaffTypeAnyCategory_(staffType) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
+  if (!sheet) return '';
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0] || [];
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type');
+  const idxApprover = findColumnIndexCI_(headers, 'Approver');
+  if (idxStaffType === -1 || idxApprover === -1) return '';
+
+  const target = String(staffType || '').trim().toLowerCase();
+  if (!target) return '';
+  const row = values.slice(1).find(r => String(r[idxStaffType] || '').trim().toLowerCase() === target);
+  return row ? String(row[idxApprover] || '').trim() : '';
+}
+
+/** Distinct Staff_Type values recorded for a School_Category_Code in StaffTypeApprover - used to validate an approver's edit-on-approve choice (see saveVerification, VerifyCode.gs) and by normalizeToStaffType_'s reverse lookup below. */
+function getStaffTypesForCategory_(schoolCategoryCode) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
+  if (!sheet) return [];
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0] || [];
+  const idxCat = headers.indexOf('School_Category_Code');
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type'); // Markscode.gs - StaffTypeApprover's own header has a space, not an underscore
+  if (idxCat === -1 || idxStaffType === -1) return [];
+
+  const target = normalizeCode_(schoolCategoryCode); // Markscode.gs
+  const seen = new Set();
+  const result = [];
+  values.slice(1).forEach(r => {
+    if (normalizeCode_(r[idxCat]) !== target) return;
+    const st = String(r[idxStaffType] || '').trim();
+    if (!st || seen.has(st)) return;
+    seen.add(st);
+    result.push(st);
+  });
+  return result;
+}
+
+/**
+ * The display label for one Staff_Type - a Teachers-sheet-coded one (e.g.
+ * "6-Principal") via translateStaffTypeToDesignation_ (category-dependent -
+ * see its "6-Principal" special case); a non-coded administrative/
+ * community-governance one (BEEO/BPO/Deputy Director of Education/Super
+ * User, or the Teachers-sheet community codes EXCLUDED_STAFF_TYPES_ treats
+ * as non-teaching - "13-GVU(EGS)"/"15-SMC"/"12-PTA") has no translation, so
+ * it's used as-is minus any leading "N-" numeric code prefix. Single shared
+ * source for this "coded -> translated, else prefix-stripped" convention -
+ * used both to BUILD the Designation/Role vocabulary
+ * (getStaffTypeDesignationOptions_) and to REVERSE it back to a Staff_Type
+ * (normalizeToStaffType_) - keeping both directions in sync automatically.
+ */
+function getStaffTypeLabel_(staffType, schoolCategoryCode) {
+  return translateStaffTypeToDesignation_(staffType, schoolCategoryCode) || String(staffType || '').replace(/^\d+-/, '');
+}
+
+/**
+ * Normalizes a Designation/Role value that might be a raw Staff_Type code
+ * (e.g. "19-TGT (M)" - a still-pending "Finish Registering" self-claim,
+ * whose Designation/Role dropdowns are now Staff_Type-sourced, see
+ * getStaffTypeDesignationOptions_ below) or an already-translated/labeled
+ * value (e.g. "Trained Graduate Teacher (TGT)", or a prefix-stripped
+ * non-coded one like "GVU(EGS)" - an existing approved Responders row,
+ * unchanged format) down to a Staff_Type code, so callers can use it as a
+ * StaffTypeApprover lookup key either way.
+ *
+ * A raw Staff_Type is recognized directly (it's a key of
+ * STAFF_TYPE_DESIGNATION_MAP_, or the special-cased "6-Principal") and
+ * returned as-is. Otherwise, reverse-searches getStaffTypeLabel_'s output -
+ * using this SAME schoolCategoryCode, since that's category-dependent - for
+ * a match against every Staff_Type actually recorded for this category
+ * (getStaffTypesForCategory_ below - NOT just STAFF_TYPE_DESIGNATION_MAP_'s
+ * keys, so non-coded ones like "13-GVU(EGS)" are reachable too, not only
+ * Teachers-sheet-coded posts). Returns '' if nothing matches at all (the
+ * value isn't in the Staff_Type vocabulary for this category - e.g. an
+ * administrative-tier Designation like "Super User", which is never
+ * recorded against a real School_Category_Code).
+ *
+ * Several Staff_Types can share one label (e.g. every TGT-tier post
+ * translates to "Trained Graduate Teacher (TGT)") - picks whichever
+ * matching Staff_Type getStaffTypesForCategory_ returns first. Harmless as
+ * long as StaffTypeApprover gives every raw code sharing a label the same
+ * Approver (true for every category set up so far); if a future edit ever
+ * needs two same-label codes to route differently, this function can't
+ * disambiguate between them and would need a different key than the label.
+ */
+function normalizeToStaffType_(value, schoolCategoryCode) {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  if (v === '6-Principal' || STAFF_TYPE_DESIGNATION_MAP_.hasOwnProperty(v)) return v;
+
+  const target = v.toLowerCase();
+  const candidates = getStaffTypesForCategory_(schoolCategoryCode); // this file, below
+  return candidates.find(st => getStaffTypeLabel_(st, schoolCategoryCode).toLowerCase() === target) || '';
+}
+
+/**
+ * Distinct human-readable Designation strings, derived from every distinct
+ * (School_Category_Code, Staff_Type) row in "StaffTypeApprover". Teachers-
+ * sheet-coded Staff_Types (e.g. "6-Principal") are translated via
+ * translateStaffTypeToDesignation_ using EACH ROW's OWN category (the
+ * translation is category-dependent - see its "6-Principal" special case);
+ * an administrative Staff Type that isn't a recognized code at all (e.g.
+ * "BEEO", "BPO", "Deputy Director of Education (Higher)", "Super User" -
+ * StaffTypeApprover's reserved rows for posts above the school level) has
+ * no translation, so it's used as-is, minus any leading "N-" numeric code
+ * prefix (e.g. Teachers-sheet community/governance codes like
+ * "13-GVU(EGS)"/"15-SMC"/"12-PTA", which EXCLUDED_STAFF_TYPES_ elsewhere
+ * already treats as non-teaching - shown here as plain "GVU(EGS)"/"SMC"/
+ * "PTA" rather than exposing that raw code to whoever's picking a
+ * Designation). Replaces the retired getHierarchyFieldOptions_ as the source
+ * of "Finish Registering"'s Designation AND Role choices (both now draw
+ * from this same Staff_Type vocabulary, per DIET Chamba's own call), and
+ * the "Log In As..." test dialog's (Auth.gs).
+ */
+function getStaffTypeDesignationOptions_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
+  if (!sheet) return [];
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0] || [];
+  const idxCat = findColumnIndexCI_(headers, 'School_Category_Code');
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type');
+  if (idxCat === -1 || idxStaffType === -1) return [];
+
+  const seen = new Set();
+  const options = [];
+  values.slice(1).forEach(r => {
+    const cat = String(r[idxCat] || '').trim();
+    const staffType = String(r[idxStaffType] || '').trim();
+    if (!cat || !staffType) return;
+    const label = getStaffTypeLabel_(staffType, cat); // this file, above
+    const key = label.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    options.push(label);
+  });
+  return options.sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * One-time/idempotent (Survey Engine > Add Category/Classes/Designations to
+ * "Schools" Sheet) - enriches the "Schools" sheet (the raw UDISE+ export -
+ * see getSchoolsData_, Utilities.gs) with three extra columns computed from
+ * ITS OWN native School_Category_Code (already present straight from the
+ * UDISE+ export - no Teachers join needed here at all):
+ *   - School_Category_Label: schoolCodeLabel_(SCHOOL_CATEGORY_LABELS_, ...)
+ *     - human-readable, for a person skimming the sheet.
+ *   - Classes: SCHOOL_CATEGORY_CLASS_RANGE_ below, expanded and
+ *     semicolon-joined - what getClassOptionsForSchool serves as-is.
+ *   - Designations: getStaffTypesForCategory_(category), semicolon-joined -
+ *     raw Staff_Type codes (still needs translateStaffTypeToDesignation_ +
+ *     EXCLUDED_STAFF_TYPES_ filtering at read time - see
+ *     getDesignationOptionsForSchool below), not display labels.
+ * Writes IN PLACE onto whichever school rows already exist (adding the
+ * three columns at the end of the sheet the first time this runs, if
+ * they're not already there) - every other column on "Schools" is left
+ * completely untouched. This is what replaced the old separate
+ * "SchoolInfoByCode" sheet: rather than a second per-school table derived
+ * from Teachers, Category/Classes/Designations now live directly on the
+ * same "Schools" rows the Location picker already reads, and
+ * getSchoolsData_ (Utilities.gs) caches all of it together in one read.
+ * Re-run whenever StaffTypeApprover changes, or after "Schools" itself is
+ * refreshed with newer UDISE+ data.
+ */
+function buildSchoolsCategoryData_() {
+  const ui = SpreadsheetApp.getUi();
+  const sheet = getSchoolsSheet_(); // Utilities.gs
+  if (!sheet) { ui.alert('No "Schools" sheet found.'); return; }
+
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  const idxCategory = headers.indexOf('School_Category_Code');
+  if (idxCategory === -1) { ui.alert('Cannot Proceed', '"Schools" has no "School_Category_Code" column - expected straight from the UDISE+ export.', ui.ButtonSet.OK); return; }
+
+  // Add any of the three columns that don't already exist yet, at the end -
+  // idempotent, so re-running this after the first time reuses whichever
+  // columns are already there instead of duplicating them.
+  const wantedCols = ['School_Category_Label', 'Classes', 'Designations'];
+  const colIdx = {};
+  wantedCols.forEach(name => {
+    let i = headers.indexOf(name);
+    if (i === -1) {
+      i = sheet.getLastColumn(); // 0-based index of the new rightmost column
+      sheet.getRange(1, i + 1).setValue(name);
+      headers.push(name);
+    }
+    colIdx[name] = i + 1; // 1-based, for getRange
+  });
+
+  if (lastRow < 2) { ui.alert('No school rows found on "Schools".'); return; }
+  const categoryValues = sheet.getRange(2, idxCategory + 1, lastRow - 1, 1).getValues();
+
+  // getStaffTypesForCategory_ re-reads/scans the whole StaffTypeApprover
+  // sheet on every call - fine for a single School Code lookup (what it's
+  // normally used for), but "Schools" can be thousands of rows, so calling
+  // it once PER ROW here turned this into thousands of redundant full
+  // StaffTypeApprover scans. There are only a handful of distinct Category
+  // Codes though, so compute each one's Designations list exactly once,
+  // keyed by category, and look it up per row instead.
+  const designationsByCategory_ = {};
+  const designationsFor_ = category => {
+    if (!Object.prototype.hasOwnProperty.call(designationsByCategory_, category)) {
+      designationsByCategory_[category] = getStaffTypesForCategory_(category).join(';');
+    }
+    return designationsByCategory_[category];
+  };
+
+  const labelOut = [], classesOut = [], designationsOut = [];
+  categoryValues.forEach(r => {
+    const category = normalizeCode_(r[0]); // Markscode.gs
+    labelOut.push([schoolCodeLabel_(SCHOOL_CATEGORY_LABELS_, category)]);
+    classesOut.push([classListForCategory_(category).join(';')]);
+    designationsOut.push([designationsFor_(category)]);
+  });
+
+  sheet.getRange(2, colIdx['School_Category_Label'], labelOut.length, 1).setValues(labelOut);
+  sheet.getRange(2, colIdx['Classes'], classesOut.length, 1).setValues(classesOut);
+  sheet.getRange(2, colIdx['Designations'], designationsOut.length, 1).setValues(designationsOut);
+
+  clearAllCaches(); // Utilities.gs
+  ui.alert('Done', 'Updated Category Label/Classes/Designations for ' + labelOut.length + ' school row(s) on "Schools".', ui.ButtonSet.OK);
+}
+
+/**
+ * This School Code's raw School_Category_Code, straight off "Schools" (via
+ * getSchoolInfo_, Utilities.gs - same cached read the Location picker
+ * uses) - null if the school isn't found there at all. Used well beyond
+ * just Register (Markscode.gs, Utilities.gs, VerifyCode.gs), so its
+ * signature/behavior here stays exactly as before even though the
+ * underlying source moved from a separate "SchoolInfoByCode" sheet to
+ * "Schools" itself.
+ */
+function getSchoolCategoryCode_(schoolCode) {
+  const info = getSchoolInfo_(schoolCode); // Utilities.gs
+  return info && info.categoryCode ? info.categoryCode : null;
+}
+
+/**
+ * PUBLIC (google.script.run) endpoint - Index.html calls this every time
+ * the Location picker's School selection changes on "Finish Registering",
+ * to restrict the Designation dropdown to only what's plausible there.
+ * Reads this school's own Designations list straight off "Schools" (via
+ * getSchoolInfo_, Utilities.gs - populated by buildSchoolsCategoryData_
+ * above) instead of scanning StaffTypeApprover live on every request - raw
+ * Staff_Type codes, so still translated to display labels
+ * (translateStaffTypeToDesignation_) and still excludes the non-teaching
+ * governance codes (EXCLUDED_STAFF_TYPES_) here, same as before. Returns
+ * { designations: [] } (client interprets this as "don't filter, show
+ * every Designation as usual") if the school isn't found, or
+ * buildSchoolsCategoryData_ hasn't been run yet - fails OPEN rather than
+ * blocking registration over incomplete reference data (same
+ * "blank/missing = no restriction" convention used throughout this
+ * project).
+ */
+function getDesignationOptionsForSchool(schoolCode) {
+  const info = getSchoolInfo_(schoolCode); // Utilities.gs
+  if (!info || !info.designations.length) return { designations: [] };
+
+  const designations = [];
+  info.designations.forEach(staffType => {
+    if (EXCLUDED_STAFF_TYPES_.has(staffType)) return;
+    const designation = translateStaffTypeToDesignation_(staffType, info.categoryCode);
+    if (designation && !designations.includes(designation)) designations.push(designation);
+  });
+
+  return { designations: designations };
+}
+
+// Class range each School_Category_Code offers by default, straight out of
+// the readable labels already in SCHOOL_CATEGORY_LABELS_ above (e.g. "5" =
+// "Government Senior Secondary School (Classes 6 to 12)" -> [6, 12]) - used
+// only by buildSchoolsCategoryData_ above, to derive each school's own
+// Classes column value. getClassOptionsForSchool below no longer consults
+// this directly - it reads whatever ended up on that school's own row,
+// which is what lets one atypical school someday carry a Classes list that
+// differs from its Category's usual range, by hand-editing just that cell.
+const SCHOOL_CATEGORY_CLASS_RANGE_ = {
+  '1': [-3, 5],  // Primary School (GPS) - includes pre-primary Nursery/LKG/UKG (-3/-2/-1)
+  '2': [1, 8],   // Middle
+  '4': [6, 8],   // Government Middle School
+  '5': [6, 12],  // Government Senior Secondary School
+  '7': [6, 10]   // Government High School
+};
+
+/** Expands a School_Category_Code's [min,max] range (SCHOOL_CATEGORY_CLASS_RANGE_ above) into actual class value strings, skipping 0 - no "Class 0" exists, so pre-primary (-3/-2/-1) jumps straight to 1. Returns [] for an unrecognized/missing category. Used only by buildSchoolsCategoryData_ above. */
+function classListForCategory_(categoryCode) {
+  const range = categoryCode ? SCHOOL_CATEGORY_CLASS_RANGE_[categoryCode] : null;
+  if (!range) return [];
+  const classes = [];
+  for (let c = range[0]; c <= range[1]; c++) {
+    if (c === 0) continue; // no "Class 0" - pre-primary jumps straight from -1 to 1
+    classes.push(String(c));
+  }
+  return classes;
+}
+
+/**
+ * PUBLIC (google.script.run) endpoint - Index.html calls this every time
+ * the Location picker's School selection changes on "Finish Registering",
+ * to restrict the "Classes You Teach" checkboxes to only the classes that
+ * actually exist at the selected school (e.g. a Primary school shouldn't
+ * offer Class 9). Reads this school's own Classes list straight off
+ * "Schools" (via getSchoolInfo_, Utilities.gs - populated by
+ * buildSchoolsCategoryData_ above) instead of a live Category lookup.
+ * Returns { classes: [] } (client interprets this as "don't filter, show
+ * every class 1-12 as usual") if the school isn't found, or that column is
+ * blank - fails OPEN, same convention as getDesignationOptionsForSchool.
+ */
+function getClassOptionsForSchool(schoolCode) {
+  const info = getSchoolInfo_(schoolCode); // Utilities.gs
+  return { classes: info ? info.classes : [] };
+}
+
+/**
+ * Finds a Teachers-sheet row by National_Code (trim/uppercase compare,
+ * tolerant of how it's typed over WhatsApp) and confirms the typed Name
+ * matches (trim + collapse whitespace + uppercase - exact after
+ * normalizing, not fuzzy, per DIET Chamba's own call). Returns
+ * { ok:true, name, udiseCode, staffType, mobile, schoolCategoryCode } on a
+ * clean match, or { ok:false, message } with a WhatsApp-ready explanation
+ * otherwise (code not found at all, code belongs to a non-teaching post -
+ * see EXCLUDED_STAFF_TYPES_ - or the name doesn't match what's on file for
+ * that code). Deliberately NOT cached the way getRoleScope_ (Markscode.gs)
+ * and every other reference-sheet reader in this project are - at ~7,700+
+ * rows across the whole district, the Teachers sheet's data is well past
+ * CacheService's 100KB-per-key limit, so a cache.put() here would just
+ * silently fail every time (caught, but never actually caching anything).
+ * Reads the sheet fresh on every call instead - getDataRange().getValues()
+ * on a sheet this size is still well within Apps Script's execution limits,
+ * just not free; this only runs once per "register <code> ..." message, not
+ * on any hot path.
+ */
+function lookupTeacherByNationalCode_(nationalCode, name) {
+  const normCode = String(nationalCode || '').trim().toUpperCase();
+  const normName = String(name || '').trim().replace(/\s+/g, ' ').toUpperCase();
+
+  // Prefer the slim TeacherLookup sheet (buildTeacherLookupSheetPrompt_
+  // above) when it's been built - same data, ~4x fewer cells to read on
+  // every single register attempt. Falls back to the full Teachers sheet
+  // if it hasn't been built yet, so this is a pure speed optimization,
+  // never a hard dependency.
+  const sheet = getTeacherLookupSheet_() || getTeachersSheet_();
+  if (!sheet) return { ok: false, message: 'Registration by teacher code is not set up yet - message "register youremail@example.com" instead.' };
+
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0];
+  const idx = colIndexes_(headers, ['UDISE_CODE', 'Teaching_Staff_Name', 'Staff_Type', 'Mobile_No', 'National_Code', 'School_Category_Code']);
+  const teacherRows = values.slice(1)
+    .filter(r => r[idx['National_Code']])
+    .map(r => ({
+      nationalCode: String(r[idx['National_Code']] || '').trim().toUpperCase(),
+      name: String(r[idx['Teaching_Staff_Name']] || '').trim(),
+      udiseCode: normalizeCode_(r[idx['UDISE_CODE']]), // Markscode.gs - tolerates UDISE_CODE being stored as Number vs Text differently than Sheet1's own School Code column
+      staffType: String(r[idx['Staff_Type']] || '').trim(),
+      mobile: String(r[idx['Mobile_No']] || '').trim(),
+      schoolCategoryCode: String(r[idx['School_Category_Code']] || '').trim()
+    }));
+
+  const match = teacherRows.find(r => r.nationalCode === normCode);
+  if (!match) {
+    return { ok: false, message: 'That teacher code wasn\'t found in our records. Double-check it, or message "register youremail@example.com" instead.' };
+  }
+  if (EXCLUDED_STAFF_TYPES_.has(match.staffType)) {
+    return { ok: false, message: 'That code belongs to a non-teaching post (' + match.staffType + '), not a recognized teaching post for self-registration. Contact Atul Mahajan, DIET Chamba @ 78762 48058.' };
+  }
+  const matchName = match.name.replace(/\s+/g, ' ').toUpperCase();
+  if (matchName !== normName) {
+    return { ok: false, message: 'That teacher code and name don\'t match our records. Double-check the spelling, or message "register youremail@example.com" instead.' };
+  }
+
+  return { ok: true, name: match.name, udiseCode: match.udiseCode, staffType: match.staffType, mobile: match.mobile, schoolCategoryCode: match.schoolCategoryCode };
+}
+
+// Header text for the one new fixed metadata column this feature adds to
+// the Responses_Register sheet - deliberately NOT a survey QuestionID (see
+// REGISTER_SURVEY_CONFIG's comment for why: a new question shifts every
+// LATER question's column position for a survey whose response sheet
+// already exists, which would silently corrupt alignment with the
+// Verification Status/Verified By/Verified At columns that already sit at
+// fixed positions there). Written/read entirely by this exact header
+// string instead, same convention "Responder's Designation"/"Responder's
+// Role" already use.
+const RESPONDER_STAFF_CODE_COLUMN_ = "Responder's Staff Code";
+
+/**
+ * Appends RESPONDER_STAFF_CODE_COLUMN_ as a brand new LAST column on the
+ * given response sheet if it doesn't already have one - safe to call on
+ * every submission (idempotent, and appending past the last column can
+ * never shift or overwrite anything that already exists). Returns its
+ * 0-based column index either way. This is what lets the Teachers-sheet
+ * integration ship without any manual "add this column yourself" step.
+ */
+function ensureResponderStaffCodeColumn_(sheet) {
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const existing = headers.indexOf(RESPONDER_STAFF_CODE_COLUMN_);
+  if (existing !== -1) return existing;
+
+  const newCol = sheet.getLastColumn() + 1;
+  sheet.getRange(1, newCol).setValue(RESPONDER_STAFF_CODE_COLUMN_);
+  return newCol - 1;
+}
+
+/**
+ * True if this National_Code has already been used for a registration -
+ * either a still-pending "Finish Registering" response (Responses_Register,
+ * via RESPONDER_STAFF_CODE_COLUMN_) or an already-approved Responders row
+ * (only checkable if you've added an optional "National Code" column to
+ * Responders yourself - see approveRegistration_'s comment; silently
+ * skipped if that column doesn't exist, same "optional column" convention
+ * as every other add-on feature in this project).
+ */
+function isNationalCodeAlreadyUsed_(nationalCode) {
+  const normCode = String(nationalCode || '').trim().toUpperCase();
+  if (!normCode) return false;
+
+  const respondersSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.RESPONDERS_SHEET_NAME);
+  if (respondersSheet) {
+    const values = respondersSheet.getDataRange().getValues();
+    const headers = values[CONFIG.HEADER_ROW - 1];
+    const idxCode = headers.indexOf('National Code');
+    if (idxCode !== -1) {
+      const used = values.slice(CONFIG.HEADER_ROW).some(r => String(r[idxCode] || '').trim().toUpperCase() === normCode);
+      if (used) return true;
+    }
+  }
+
+  const sheet = getOrCreateSurveyResponseSheet_(REGISTER_SURVEY_CONFIG.SURVEY_ID, null); // SurveysCode.gs
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return false;
+
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const idxStatus = headers.indexOf('Verification Status');
+  const idxCode = headers.indexOf(RESPONDER_STAFF_CODE_COLUMN_);
+  if (idxCode === -1) return false; // nobody's registered with a code yet - column doesn't exist
+
+  const data = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  return data.some(r => {
+    if (idxStatus !== -1 && String(r[idxStatus] || '').trim()) return false; // already actioned - not "pending" any more
+    return String(r[idxCode] || '').trim().toUpperCase() === normCode;
+  });
+}
+
+/**
+ * Called from saveVerification (VerifyCode.gs) right after a "Finish
+ * Registering" response is marked Verified - this is the ONLY point in the
+ * whole self-registration flow that ever writes to the Responders roster.
+ * Nothing before this (not "register email", not the survey submission
+ * itself) creates or touches a Responders row at all - everything about
+ * this person lives solely in their Responses_Register response row until
+ * their immediate senior approves it right here. That's deliberate: an
+ * unapproved claim about who someone is shouldn't be sitting in the same
+ * roster that drives real system access, even in a blank/Pending form.
+ *
+ * Builds a brand-new Responders row entirely from the RESPONSE row/headers
+ * passed in (email/mobile/whatsapp/block/cluster/school + each question's
+ * own answer, looked up by position via getSurveyDefinition - the same
+ * "column position by question order" convention getResponseForVerification/
+ * saveVerification already use, robust to a question's TEXT being reworded
+ * later since it doesn't key off the header string). Designation/Role use
+ * finalDesignation/finalRole - what the approver is leaving in the "Your
+ * Designation"/"Additional Role, if any" answers at the moment they click
+ * Approve, which may differ from what the responder originally typed (see
+ * saveVerification's call site) - finalDesignation is additionally
+ * guaranteed by saveVerification to be a Staff_Type recognized under the
+ * approver's own School_Category_Code before this function is ever reached
+ * (see VerifyCode.gs's saveVerification).
+ *
+ * A no-op if a Responders row for this email already exists - shouldn't
+ * normally happen (nothing creates one before this), but guards against a
+ * stale response being approved twice (e.g. two people racing to approve
+ * the same pending item) from creating a duplicate roster row.
+ */
+function approveRegistration_(row, headers, verifierEmail, verifiedAt, finalDesignation, finalRole) {
+  const respVal_ = name => {
+    const idx = headers.indexOf(name);
+    return idx !== -1 ? row[idx] : '';
+  };
+
+  const email = String(respVal_("Responder's Email") || '').trim().toLowerCase();
+  if (!email) return;
+
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.RESPONDERS_SHEET_NAME);
+  if (!sheet) return;
+
+  const values = sheet.getDataRange().getValues();
+  const rHeaders = values[CONFIG.HEADER_ROW - 1];
+  const idxRosterEmail = rHeaders.indexOf(CONFIG.COL_EMAIL);
+  if (idxRosterEmail === -1) return;
+
+  const alreadyExists = values.slice(CONFIG.HEADER_ROW).some(r => String(r[idxRosterEmail] || '').trim().toLowerCase() === email);
+  if (alreadyExists) return;
+
+  const def = getSurveyDefinition(REGISTER_SURVEY_CONFIG.SURVEY_ID); // SurveysCode.gs - cached
+  const fixedColumnCount = headers.indexOf("Responder's School Code") + 1; // everything up to and including this is fixed metadata, not a question
+  const answerFor_ = questionId => {
+    const qIdx = def.questions.findIndex(q => q.questionId === questionId);
+    return qIdx === -1 ? '' : (row[fixedColumnCount + qIdx] || '');
+  };
+
+  const newRow = new Array(rHeaders.length).fill('');
+  function setIfPresent_(colName, value) {
+    const idx = rHeaders.indexOf(colName);
+    if (idx !== -1 && value) newRow[idx] = value;
+  }
+  const idxBlockCI = findColumnIndexCI_(rHeaders, 'Block'); // whitespace-tolerant, matches getRoleScope_'s own convention for this column
+  const whatsapp = respVal_("Responder's WhatsApp");
+  const block = String(respVal_("Responder's Block") || '').trim();
+
+  newRow[idxRosterEmail] = email;
+  setIfPresent_('Name', answerFor_(REGISTER_SURVEY_CONFIG.Q_NAME));
+  setIfPresent_(CONFIG.COL_DESIGNATION, finalDesignation);
+  setIfPresent_(CONFIG.COL_ROLE, finalRole);
+  setIfPresent_('School Code', respVal_("Responder's School Code"));
+  setIfPresent_('Cluster Name', respVal_("Responder's Cluster"));
+  setIfPresent_('SchoolName', respVal_("Responder's School Name"));
+  setIfPresent_('WhatsAppNumber', whatsapp);
+  setIfPresent_('Mobile Number', whatsapp); // this project only ever collects one phone number - the one verified over WhatsApp
+  setIfPresent_('Assigned Subjects', answerFor_(REGISTER_SURVEY_CONFIG.Q_SUBJECTS));
+  setIfPresent_('Assigned Classes', answerFor_(REGISTER_SURVEY_CONFIG.Q_CLASSES));
+  // Optional column - add "National Code" to Responders yourself to enable
+  // permanent single-use enforcement (isNationalCodeAlreadyUsed_ above) for
+  // a code that's already been used in a PAST, already-approved
+  // registration, not just a currently-pending one. Silently skipped if the
+  // column doesn't exist, same convention as every other optional column
+  // here (Assigned Subjects/Classes, Pending Approval, ...).
+  setIfPresent_('National Code', respVal_(RESPONDER_STAFF_CODE_COLUMN_));
+  if (idxBlockCI !== -1 && block) newRow[idxBlockCI] = block;
+  setIfPresent_('Verification Status', 'Verified');
+  setIfPresent_('Verified By', verifierEmail);
+  setIfPresent_('Verified At', verifiedAt || new Date());
+
+  sheet.appendRow(newRow);
+  clearAllCaches(); // Utilities.gs - Survey Engine caches (email_role_map_v1, etc.)
+  clearMarksCaches(); // Markscode.gs - bumps the epoch getRoleScope_ is keyed on. Needed
+  // specifically because this person's email almost certainly already has a
+  // CACHED "no role" getRoleScope_ result sitting there from before approval -
+  // just reaching "Finish Registering" requires verifying email+WhatsApp,
+  // which calls getResponderIdentitySummary_ -> getRoleScope_ for this same
+  // email while they still had no Responders row at all. Without this, the
+  // identity strip (and Marks Collection access) can silently stay blank for
+  // up to MARKS_CONFIG.CACHE_SECONDS after approval, even though the roster
+  // row is already correct - clearAllCaches() alone does not cover this,
+  // since Marks Collection caches are a separate namespace (see
+  // clearMarksCaches's own comment for why).
+
+  sendRoutedEmail_(block, email, 'Your ' + CONFIG.APP_TITLE + ' account is approved', // Auth.gs
+    'Good news! Your registration has been reviewed and approved. You now have full access - message "mydata" to our WhatsApp number to get started.'
+  );
+}
+
+/**
+ * Optional safety net - only sends if a "SELF_REGISTER_NOTIFY_EMAIL"
+ * Script Property is set (Project Settings > Script Properties, same place
+ * MSG91_AUTHKEY lives). Silently does nothing if it isn't configured, same
+ * "optional, safe no-op" convention as every other add-on feature in this
+ * project. Approval itself no longer routes through a single fixed admin -
+ * it's the responder's own immediate senior, discovered dynamically via
+ * Verify's existing pending-list logic - so this is just an FYI copy, and
+ * genuinely useful as a fallback for the one case that logic can't cover
+ * on its own: if no immediate senior can be determined for what this
+ * person claimed (an unfilled post, or a misconfigured Hierarchy), nobody's
+ * Verify list will ever surface it, and this notification is the only
+ * signal anyone gets that it needs manual attention.
+ */
+function notifyAdminOfPendingRegistration_(email, name, designation, schoolCode) {
+  const notifyEmail = PropertiesService.getScriptProperties().getProperty('SELF_REGISTER_NOTIFY_EMAIL');
+  if (!notifyEmail) return;
+  try {
+    MailApp.sendEmail({
+      to: notifyEmail,
+      subject: 'New self-registration - ' + CONFIG.APP_TITLE,
+      body: 'A new self-registration was just submitted:\n\n' +
+        'Email: ' + email + '\nName: ' + name + '\nDesignation: ' + designation + '\nSchool Code: ' + (schoolCode || '(none given)') + '\n\n' +
+        'This is an FYI copy - it\'ll be reviewed by their immediate senior via the Verify app automatically. ' +
+        'If nobody ever reviews it (e.g. no immediate senior exists yet for this Designation/School), open the "' +
+        REGISTER_SURVEY_CONFIG.SURVEY_ID + '" response in the Responses_Register spreadsheet and add this person to Responders by hand - ' +
+        'nothing is added there automatically until an approval goes through Verify.'
+    });
+  } catch (e) {
+    Logger.log('notifyAdminOfPendingRegistration_ failed: ' + e);
+  }
+}

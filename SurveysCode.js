@@ -1,0 +1,988 @@
+/**
+ * ============================================================
+ * GENERIC SURVEY ENGINE (Code.gs)
+ * ============================================================
+ * Define surveys entirely in three sheets - no code changes needed to
+ * launch a new survey. Email + WhatsApp verification are built into
+ * every survey automatically. Access control is role-based: a person's
+ * Role is set once in Responders, and each survey (and optionally each
+ * question) declares which roles it's open to.
+ *
+ * SHEET 1: "Surveys"
+ *   SurveyID | Survey Name | Active | Last Date | Instructions | Designation | Title | Spreadsheet ID | Spreadsheet Link
+ *   - Active: TRUE/FALSE
+ *   - Last Date: a real date (form closes the day after this date)
+ *   - Instructions: optional free text shown on the intro screen (optional column)
+ *   - Designation: optional column (was named "Audience") - semicolon-
+ *     separated list of Designations/Roles allowed to respond (e.g.
+ *     "Principal; HM").
+ *     Blank/missing means the survey is open to anyone who verifies their
+ *     email + WhatsApp, regardless of whether they have anything on file
+ *     in Responders at all. Matched against the UNION of a responder's
+ *     Responders.Designation (their formal job title) and Responders.Role
+ *     (an additional duty assigned to them, e.g. covering surveys for
+ *     their Principal) - either one is enough to pass this check.
+ *   - Title: optional column - the public-facing heading shown at the top
+ *     of the form and in the survey picker list. If blank, falls back to
+ *     Survey Name. Keep Survey Name as your own short internal/admin label
+ *     (used nowhere else in the app) and use Title for what responders
+ *     actually see.
+ *   - Spreadsheet ID / Spreadsheet Link: optional columns, both filled in
+ *     AUTOMATICALLY the first time this survey receives a response (see
+ *     RESPONSE_STORAGE_CONFIG / getOrCreateSurveyResponseSheet_) - don't
+ *     fill these in yourself, and don't rely on them being present until
+ *     that survey has at least one response. Points at that survey's own
+ *     dedicated spreadsheet (filed into RESPONSE_STORAGE_CONFIG's Drive
+ *     folder) rather than a tab inside this central spreadsheet - keeps
+ *     this spreadsheet from accumulating unbounded rows as responses pile
+ *     up over time. A survey that already had responses inside this
+ *     central spreadsheet before this feature existed keeps using that
+ *     tab instead - only a genuinely new survey gets its own spreadsheet.
+ *
+ * SHEET 2: "Questions"
+ *   SurveyID | Order | QuestionID | Question | Type | Required | Options | Designation
+ *   - Order: number, controls display order
+ *   - QuestionID: short unique code within that survey (e.g. Q1, Q2) - also
+ *     becomes the column header in that survey's Responses sheet
+ *   - Type: TEXT | TEXTAREA | NUMBER | DATE | DROPDOWN | RADIO | CHECKBOX | PICTURE
+ *     PICTURE lets the responder upload a photo (from camera or gallery on
+ *     mobile). The uploaded image is saved to a Google Drive folder (owned
+ *     by whoever the script runs as - see setup note below), and the
+ *     response sheet stores a link to it, not the image itself.
+ *   - Required: TRUE/FALSE
+ *   - Options: for DROPDOWN/RADIO/CHECKBOX only - a group key looked up in
+ *     the Options sheet (e.g. "YESNO", "GENDER"). Ignored for other types.
+ *   - Designation: optional column (was named "Audience") - semicolon-
+ *     separated list of Designations/Roles who should see/answer this
+ *     specific question. Blank means every responder sees it (including one with
+ *     nothing on file in Responders, on an open survey). Only matters within
+ *     a survey the responder can already access; it narrows which
+ *     questions they see, it does not grant extra access. Matched against
+ *     the same Designation+Role union described above.
+ *
+ * SHEET 3: "Options"
+ *   Group | Option
+ *   e.g. YESNO | Yes
+ *        YESNO | No
+ *        GENDER | Male
+ *        GENDER | Female
+ *        GENDER | Other
+ *   Recommended: also add a DESIGNATION group (Principal, HM, In-charge,
+ *   BPO, Teacher, ...) as your canonical designation list, so
+ *   Responders.Designation/Role and every Designation column draw from the
+ *   same vocabulary. Not read by code - purely so you always copy-paste
+ *   the same spelling.
+ *
+ * SHEET 4 (required - every survey uses Block/Cluster/School selection):
+ *   Same Block / Cluster / School Name / School Code sheet used elsewhere.
+ *
+ * SHEET 5: "Responders" (your role roster - one row per person, used across
+ * ALL surveys, not per-survey)
+ *   Email | Designation | Role
+ *   e.g. principal.chamba@example.com | Principal            |
+ *        bpo.chamba@example.com       | BPO                  |
+ *        multi.role@example.com       | Principal; HM        |
+ *        covering.teacher@example.com | Teacher              | Principal
+ *   - Designation: the person's formal job title(s) - semicolon-separated
+ *     if they hold more than one (e.g. "Principal; HM").
+ *   - Role: an ADDITIONAL duty assigned to them, on top of their
+ *     Designation - e.g. a Teacher who's been asked to fill in surveys
+ *     and enter marks on behalf of their Principal gets
+ *     Designation=Teacher, Role=Principal. Also semicolon-separated if more
+ *     than one. Either their Designation OR their Role is sufficient to
+ *     pass any Designation-column check (Surveys, Questions, Exams) or
+ *     Marks Collection role-tier check - a covering Teacher above is
+ *     treated as a School Head for BOTH surveys and marks entry, without
+ *     changing their actual Designation on file.
+ *   A person's Designation+Role union is looked up by email whenever they
+ *   verify, and checked for any overlap with each survey's (and each
+ *   question's, and each exam's) Designation list.
+ *   Extra columns you keep here for your own reference (School, UDISE
+ *   Code, etc.) are ignored by the code - only "Email" and "Role" are read.
+ *
+ * USAGE:
+ * - Web app URL with no parameters (.../exec) shows a list of active surveys.
+ * - Web app URL with ?survey=SURVEYID (.../exec?survey=DD20261) opens that
+ *   survey directly - this is the link you'd actually share with responders.
+ *
+ * SETUP:
+ * 1. Extensions -> Apps Script. Paste this into Code.gs.
+ * 2. File > New > HTML file named exactly "Index", paste in Index.html.
+ * 3. Update CONFIG below to match your sheet/column names if different.
+ * 4. Project Settings > Script Properties, add:
+ *      MSG91_AUTHKEY            = your MSG91 auth key
+ *      MSG91_INTEGRATED_NUMBER  = your WhatsApp Business number (country code, no +)
+ * 5. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
+ * 6. Set this deployment's /exec URL as the "Inbound Messages" webhook in
+ *    MSG91 dashboard > WhatsApp > Manage Number > Webhook settings.
+ * 7. Add rows to Surveys/Questions/Options, share the ?survey=ID link.
+ * 8. If any survey uses a PICTURE question, run uploadQuestionImage manually
+ *    once from the editor's function dropdown (it will fail since it needs
+ *    arguments, but that's fine) - this triggers the one-time consent screen
+ *    for Drive access. Click Review permissions > Allow. Without this,
+ *    picture uploads will silently fail until Drive access is authorized.
+ * 9. OPTIONAL - Block-level email quota relief: add a sheet named
+ *    "BlockMailRelays" with columns Block | Relay URL | Shared Secret. Each
+ *    row routes that Block's OTP emails through a separate, tiny Apps
+ *    Script project deployed under that Block's OWN Google account (see
+ *    MailRelay.gs) instead of this central account - so each Block gets
+ *    its own 100/day Gmail quota instead of all traffic sharing one. Only
+ *    applies to responders resolvable via Responders (authorization-required
+ *    surveys, and all of Marks Collection) - genuinely open surveys keep
+ *    sending from this central account, since there's no roster to
+ *    resolve a Block from before verification. No row for a Block, or a
+ *    relay that's down, simply falls back to central sending - nothing
+ *    breaks, you just don't get the quota benefit for that Block yet.
+ *    Onboard Blocks one at a time by adding rows as each relay goes live.
+ *
+ * LIMITATIONS (by design, to stay generic):
+ * - No repeating groups (e.g. "same set of questions for 5 schools") - each
+ *   survey is a flat list of questions, one answer per question.
+ * - Every survey shows every school in the chosen cluster - no "exclude the
+ *   cluster's own head school" logic like the bespoke form had.
+ * - A survey's Responses sheet header is fixed the first time it's created;
+ *   if you edit that survey's questions afterward, rename/archive its old
+ *   Responses sheet so a fresh one gets created with the updated columns.
+ * - Uploaded pictures are saved to a Drive folder owned by whoever the
+ *   script runs as ("Execute as: Me"), so only that account can see them by
+ *   default. Share the "Survey Photos" folder in Drive manually if others
+ *   need to view the images via the links stored in the Responses sheet.
+ * - Role access is all-or-nothing per role: there's no per-person exception
+ *   list (e.g. "every Principal except this one"). If you need that later,
+ *   it would be a small additive extension - not built now to stay simple.
+ */
+
+// CONFIG (sheet/column names, OTP/cache settings) moved to Utilities.gs -
+// it's shared by every app in this project, not survey-specific.
+
+/** Serves either the survey picker (no ?survey=) or a specific survey form. */
+function doGet(e) {
+  const app = (e && e.parameter && e.parameter.app) ? String(e.parameter.app).trim() : '';
+
+  if (app === 'builder') {
+    const builderTemplate = HtmlService.createTemplateFromFile('Builder');
+    builderTemplate.baseUrl = ScriptApp.getService().getUrl();
+    builderTemplate.continueToken = (e && e.parameter && e.parameter.continue) ? String(e.parameter.continue).trim() : '';
+    // Optional - carried through from the picker's own embedded Survey
+    // Builder list (Index.html), so clicking a survey there goes straight
+    // to its editor instead of landing on Builder's own home/list screen
+    // first. Blank means "new survey" if surveyId itself is also blank -
+    // see Builder.html.
+    builderTemplate.surveyId = (e && e.parameter && e.parameter.survey) ? String(e.parameter.survey).trim() : '';
+    return builderTemplate.evaluate()
+      .setTitle('Survey Builder')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
+
+  if (app === 'verify') {
+    const verifyTemplate = HtmlService.createTemplateFromFile('Verify');
+    verifyTemplate.baseUrl = ScriptApp.getService().getUrl();
+    verifyTemplate.continueToken = (e && e.parameter && e.parameter.continue) ? String(e.parameter.continue).trim() : '';
+    return verifyTemplate.evaluate()
+      .setTitle('Verify Responses')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
+
+  if (app === 'marks') {
+    const marksTemplate = HtmlService.createTemplateFromFile('MarksIndex');
+    marksTemplate.baseUrl = ScriptApp.getService().getUrl();
+    // Optional - carried through from the Index.html picker's Exam links
+    // (?app=marks&exam=<examId>) so the responder doesn't have to pick the
+    // same exam again after logging in; MarksIndex.html auto-selects it
+    // once the exam list loads post-verification, see PRESELECTED_EXAM_ID.
+    marksTemplate.examId = (e && e.parameter && e.parameter.exam) ? String(e.parameter.exam).trim() : '';
+    // Optional - present when this page load came from tapping the link
+    // in a WhatsApp instant-verify email (see doPost/verifyContinueToken
+    // in Auth.gs). MarksIndex.html checks for this on load, same as
+    // Index.html does.
+    marksTemplate.continueToken = (e && e.parameter && e.parameter.continue) ? String(e.parameter.continue).trim() : '';
+    return marksTemplate.evaluate()
+      .setTitle('Marks Collection')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
+
+  const surveyId = (e && e.parameter && e.parameter.survey) ? String(e.parameter.survey).trim() : '';
+  const template = HtmlService.createTemplateFromFile('Index');
+  template.surveyId = surveyId;
+  // Optional - present when this page load came from tapping the link in
+  // a WhatsApp instant-verify email (see doPost/verifyContinueToken in
+  // Auth.gs). Index.html checks for this on load and, if present, calls
+  // verifyContinueToken() to skip straight past both OTP steps.
+  template.continueToken = (e && e.parameter && e.parameter.continue) ? String(e.parameter.continue).trim() : '';
+  // Relative hrefs resolve incorrectly inside Apps Script's rendering iframe,
+  // so survey picker links are built client-side from this real /exec URL instead.
+  template.baseUrl = ScriptApp.getService().getUrl();
+  return template.evaluate()
+    .setTitle(CONFIG.APP_TITLE)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// ============================================================
+// SURVEY DEFINITIONS
+// ============================================================
+
+/**
+ * Returns [{ surveyId, name, lastDate }] for every Active survey not yet
+ * past its Last Date - EXCEPT "Finish Registering" (REGISTER_SURVEY_CONFIG,
+ * RegisterCode.gs), which is deliberately excluded from this list even
+ * though it's Active and open to everyone (it has to be, for a brand-new
+ * self-registered person with no role yet to reach it at all). It's meant
+ * to be reached ONLY via the specific link "register <email>" emails out
+ * (?survey=Register&continue=<token>), never by browsing the picker -
+ * showing up here would let an already-registered person stumble into it,
+ * or a new person open it without the verified continue-token that link
+ * carries, hitting the normal "message mydata" prompt instead and getting
+ * a confusing "verify your Email ID" error on submit.
+ */
+function listActiveSurveys() {
+  const sheet = mustGetSheet_(CONFIG.SURVEYS_SHEET_NAME);
+  const values = sheet.getDataRange().getValues();
+  const headers = values[CONFIG.HEADER_ROW - 1];
+  const idx = colIndexes_(headers, ['SurveyID', 'Survey Name', 'Active', 'Last Date']);
+  const idxTitle = headers.indexOf('Title');
+
+  const today = stripTime_(new Date());
+  return values.slice(CONFIG.HEADER_ROW)
+    .filter(r => r[idx['SurveyID']] && String(r[idx['SurveyID']]).trim() !== REGISTER_SURVEY_CONFIG.SURVEY_ID)
+    .map(r => {
+      const surveyName = String(r[idx['Survey Name']] || '').trim();
+      const title = idxTitle !== -1 ? String(r[idxTitle] || '').trim() : '';
+      return {
+        surveyId: String(r[idx['SurveyID']]).trim(),
+        name: title || surveyName, // Title shown to responders; falls back to Survey Name if blank
+        active: parseYesNo_(r[idx['Active']], false), // accepts TRUE/Yes (case-insensitive); blank/FALSE/No = not active
+        lastDate: r[idx['Last Date']] ? new Date(r[idx['Last Date']]) : null
+      };
+    })
+    .filter(s => s.active && (!s.lastDate || stripTime_(s.lastDate) >= today))
+    .map(s => ({ surveyId: s.surveyId, name: s.name, lastDate: s.lastDate ? formatDate_(s.lastDate) : '' }));
+}
+
+/**
+ * Returns the full definition needed to render a survey:
+ * { found, active, name, instructions, lastDateText, closed, questions,
+ *   locationHierarchy, audienceRoles }
+ * questions: [{ questionId, order, question, type, required, options: [...], audience: [...] }]
+ * Every survey always includes Block/Cluster/School selection.
+ * audienceRoles / question.audience: [] means open to everyone.
+ */
+function getSurveyDefinition(surveyId) {
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'survey_def_' + surveyId;
+  const cached = cache.get(cacheKey);
+  if (cached) return JSON.parse(cached);
+
+  const result = buildSurveyDefinition_(surveyId);
+  try { cache.put(cacheKey, JSON.stringify(result), CONFIG.CACHE_SECONDS); } catch (e) {}
+  return result;
+}
+
+function buildSurveyDefinition_(surveyId) {
+  const surveySheet = mustGetSheet_(CONFIG.SURVEYS_SHEET_NAME);
+  const values = surveySheet.getDataRange().getValues();
+  const headers = values[CONFIG.HEADER_ROW - 1];
+  const idx = colIndexes_(headers, ['SurveyID', 'Survey Name', 'Active', 'Last Date']);
+  const idxInstructions = headers.indexOf('Instructions');
+  const idxAudience = headers.indexOf('Designation'); // was "Audience" - column renamed to match Responders.Designation/Role terminology
+  const idxTitle = headers.indexOf('Title');
+  const idxShowLocation = headers.indexOf('Show Location'); // optional column - Yes/No, blank/missing = No. Set via the Survey Builder's "Collect Block/Cluster/School Location" checkbox.
+  const idxRequireVerification = headers.indexOf('Require Verification'); // optional column - Yes/No, blank/missing = No. Set via the Survey Builder's "Require senior verification" checkbox.
+
+  const row = values.slice(CONFIG.HEADER_ROW).find(r => String(r[idx['SurveyID']]).trim() === surveyId);
+  if (!row) return { found: false };
+
+  const surveyName = String(row[idx['Survey Name']] || '').trim();
+  const title = idxTitle !== -1 ? String(row[idxTitle] || '').trim() : '';
+  const active = parseYesNo_(row[idx['Active']], false);
+  const lastDate = row[idx['Last Date']] ? new Date(row[idx['Last Date']]) : null;
+  const closed = !active || (lastDate && stripTime_(lastDate) < stripTime_(new Date()));
+  const instructions = idxInstructions !== -1 ? String(row[idxInstructions] || '').trim() : '';
+  const audienceRoles = idxAudience !== -1 ? parseRoleList_(row[idxAudience]) : [];
+  const showLocation = idxShowLocation !== -1 ? parseYesNo_(row[idxShowLocation], false) : false;
+  const requireVerification = idxRequireVerification !== -1 ? parseYesNo_(row[idxRequireVerification], false) : false;
+
+  return {
+    found: true,
+    active: active,
+    closed: closed,
+    name: title || surveyName, // Title shown at the top of the form; falls back to Survey Name if blank
+    instructions: instructions,
+    lastDateText: lastDate ? formatDate_(lastDate) : '',
+    audienceRoles: audienceRoles,
+    showLocation: showLocation,
+    requireVerification: requireVerification,
+    locationHierarchy: getLocationHierarchy_(),
+    questions: readQuestions_(surveyId)
+  };
+}
+
+function readQuestions_(surveyId) {
+  const sheet = mustGetSheet_(CONFIG.QUESTIONS_SHEET_NAME);
+  const values = sheet.getDataRange().getValues();
+  const headers = values[CONFIG.HEADER_ROW - 1];
+  const idx = colIndexes_(headers, ['SurveyID', 'Order', 'QuestionID', 'Question', 'Type', 'Required', 'Options']);
+  const idxAudience = headers.indexOf('Designation'); // was "Audience"
+  const idxValidation = headers.indexOf('Validation'); // optional - blank/missing column = no extra validation on any question
+
+  const optionsMap = readOptionsMap_();
+
+  return values.slice(CONFIG.HEADER_ROW)
+    .filter(r => String(r[idx['SurveyID']]).trim() === surveyId && r[idx['QuestionID']])
+    .map(r => {
+      const type = String(r[idx['Type']] || 'TEXT').trim().toUpperCase();
+      const groupKey = String(r[idx['Options']] || '').trim();
+      return {
+        questionId: String(r[idx['QuestionID']]).trim(),
+        order: Number(r[idx['Order']]) || 0,
+        question: String(r[idx['Question']] || '').trim(),
+        type: type,
+        required: parseBool_(r[idx['Required']]),
+        options: ['DROPDOWN', 'RADIO', 'CHECKBOX'].includes(type) ? (optionsMap[groupKey] || []) : [],
+        audience: idxAudience !== -1 ? parseRoleList_(r[idxAudience]) : [],
+        validation: idxValidation !== -1 ? parseValidationRule_(r[idxValidation]) : null
+      };
+    })
+    .sort((a, b) => a.order - b.order);
+}
+
+function readOptionsMap_() {
+  const sheet = mustGetSheet_(CONFIG.OPTIONS_SHEET_NAME);
+  const values = sheet.getDataRange().getValues();
+  const headers = values[CONFIG.HEADER_ROW - 1];
+  const idx = colIndexes_(headers, ['Group', 'Option']);
+
+  const map = {};
+  values.slice(CONFIG.HEADER_ROW).forEach(r => {
+    const group = String(r[idx['Group']] || '').trim();
+    const option = String(r[idx['Option']] || '').trim();
+    if (!group || !option) return;
+    if (!map[group]) map[group] = [];
+    map[group].push(option);
+  });
+  return map;
+}
+
+// getLocationHierarchy_() (Block/Cluster/School tree) moved to
+// Utilities.gs - shared with Marks Collection, not survey-specific.
+
+/**
+ * Once a responder's Email is verified, resolves their home School(s)
+ * directly from the SAME Responders row(s) Marks Collection already uses
+ * (getRoleScope_/getSchoolMeta_, both in MarksCode.gs - reused here
+ * as-is, not duplicated), instead of making them manually pick their
+ * Block/Cluster/School from the full district tree every time they fill
+ * in a survey. Three outcomes:
+ *   - Exactly one School Code on file -> 'auto': that location is used
+ *     silently, nothing shown to pick.
+ *   - More than one (a multi-school Teacher/Principal) -> 'pick': a
+ *     single dropdown narrowed to ONLY their own schools, not the whole
+ *     district.
+ *   - None on file (or no Responders row for this email at all) ->
+ *     'manual': falls back to the full district-wide Block/Cluster/
+ *     School cascade, since there's no identity to auto-derive from.
+ */
+function getResponderHomeLocation(email, emailToken) {
+  if (!isEmailVerified_(email, emailToken)) {
+    throw new Error('Please verify your Email ID first.');
+  }
+  const scope = getRoleScope_(email); // from MarksCode.gs - same Responders row lookup Marks Collection already relies on
+  const assignments = scope ? scope.schoolAssignments : [];
+  if (assignments.length === 0) return { mode: 'manual' };
+
+  const options = assignments
+    .map(a => {
+      const meta = getSchoolMeta_(a.schoolCode); // from MarksCode.gs - shared Block/Cluster/School Name lookup
+      return meta.name ? { code: a.schoolCode, name: meta.name, block: meta.block, cluster: meta.cluster } : null;
+    })
+    .filter(Boolean);
+
+  if (options.length === 0) return { mode: 'manual' };
+  if (options.length === 1) return { mode: 'auto', location: options[0] };
+  return { mode: 'pick', options: options };
+}
+
+// ============================================================
+// PICTURE QUESTION UPLOADS (Google Drive)
+// ============================================================
+
+/**
+ * Called from the client for each PICTURE-type answer. Saves the image to
+ * Drive under CONFIG.PHOTO_UPLOAD.DRIVE_FOLDER_NAME / <surveyId> / and
+ * returns its URL, which is what actually gets stored in the response row
+ * (not the image data itself).
+ */
+function uploadQuestionImage(base64Data, mimeType, filename, surveyId) {
+  try {
+    if (!base64Data) return { status: 'error', message: 'No image data received.' };
+
+    const sizeBytes = Math.ceil(base64Data.length * 3 / 4); // rough base64 -> bytes estimate
+    if (sizeBytes > CONFIG.PHOTO_UPLOAD.MAX_FILE_SIZE_BYTES) {
+      return { status: 'error', message: 'Image is too large (max ' + Math.round(CONFIG.PHOTO_UPLOAD.MAX_FILE_SIZE_BYTES / (1024 * 1024)) + ' MB).' };
+    }
+
+    const folder = getOrCreateSurveyPhotoFolder_(surveyId);
+    const decoded = Utilities.base64Decode(base64Data);
+    const blob = Utilities.newBlob(decoded, mimeType || 'image/jpeg', filename || ('photo_' + Date.now()));
+    const file = folder.createFile(blob);
+
+    return { status: 'success', url: file.getUrl() };
+  } catch (e) {
+    Logger.log('uploadQuestionImage error: ' + e.message);
+    return { status: 'error', message: 'Could not upload image: ' + e.message };
+  }
+}
+
+function getOrCreateSurveyPhotoFolder_(surveyId) {
+  const rootIter = DriveApp.getFoldersByName(CONFIG.PHOTO_UPLOAD.DRIVE_FOLDER_NAME);
+  const rootFolder = rootIter.hasNext() ? rootIter.next() : DriveApp.createFolder(CONFIG.PHOTO_UPLOAD.DRIVE_FOLDER_NAME);
+  const subIter = rootFolder.getFoldersByName(surveyId);
+  return subIter.hasNext() ? subIter.next() : rootFolder.createFolder(surveyId);
+}
+
+// ============================================================
+// AUTHENTICATION (Email OTP, WhatsApp OTP, remember-device, rate
+// limiting, mail relay routing) - moved to Auth.gs so it can be swapped
+// out later without touching survey/response logic in this file. See
+// Auth.gs's header comment for the full list of what moved and why.
+// ============================================================
+
+// getEmailRoleMap_/getRolesForEmail_/matchesRole_/parseRoleList_ (role
+// ROSTER + AUTHORIZATION) moved to Utilities.gs - shared with Marks
+// Collection, not survey-specific.
+
+// ============================================================
+// SUBMISSION
+// ============================================================
+
+/**
+ * payload = {
+ *   surveyId,
+ *   responder: { email, emailVerifyToken, mobile, whatsappSessionToken, actingAsRole },
+ *   location: { block, cluster, school, schoolCode } (only if the survey uses a location question),
+ *   answers: { questionId: value, ... }  // CHECKBOX values are semicolon-joined strings
+ * }
+ *
+ * actingAsRole (optional): which SINGLE Designation/Role (from
+ * verification's returned `roles` array) this submission is being made
+ * as. Required from the client whenever a responder holds more than one
+ * role AND the survey has role-specific content (differing
+ * Surveys.Designation/Questions.Designation per role) - otherwise there's
+ * no single answer for "which questions should they see", since their
+ * roles could gate different question sets. Letting them submit once per
+ * role (rather than one merged submission answering everything at once)
+ * is what makes hasAlreadyResponded_'s per-role duplicate check
+ * meaningful - see there for how a second role's submission is NOT
+ * treated as a duplicate of the first. Omit when the responder only has
+ * one role on file, or the survey has no role-specific Designation
+ * columns to disambiguate between.
+ */
+function submitSurveyResponse(payload) {
+  if (!payload || !payload.surveyId || !payload.responder) {
+    return { status: 'error', message: 'Missing survey or responder details.' };
+  }
+
+  // Cached (getSurveyDefinition, not the raw buildSurveyDefinition_) - this
+  // was reading Surveys/Questions/Options fresh on every single submission
+  // before, which is most of why submitting felt slow. Safe to cache here:
+  // saveSurveyFromBuilder already calls clearAllCaches() on every edit, so
+  // this can never serve a definition older than the survey's last edit.
+  const def = getSurveyDefinition(payload.surveyId);
+  if (!def.found) return { status: 'error', message: 'Survey not found.' };
+  if (def.closed) return { status: 'error', message: 'This survey is no longer accepting responses.' };
+
+  if (!isEmailVerified_(payload.responder.email, payload.responder.emailVerifyToken)) {
+    return { status: 'error', message: 'Please verify your Email ID before submitting.' };
+  }
+  const whatsappSession = getVerifiedWhatsAppSession_(payload.responder.whatsappSessionToken);
+  if (!whatsappSession) {
+    return { status: 'error', message: 'Please verify your WhatsApp number before submitting.' };
+  }
+
+  const email = payload.responder.email;
+  const whatsapp = '+' + whatsappSession.phone;
+  const allRoles = getRolesForEmail_(email);
+
+  // actingAsRole: which SINGLE Designation/Role this submission is being
+  // made as, when the responder holds more than one (e.g. a Teacher
+  // covering surveys for their Principal). The client is expected to ask
+  // the responder to pick one whenever allRoles.length > 1 - see the
+  // "ACTING-AS ROLE" note on buildSurveyDefinition_/getSurveyDefinition
+  // for what the client needs to do this. Falls back to the full role
+  // union when omitted (single-role responder, or a survey with no
+  // role-specific content - nothing to choose between).
+  const requestedActingAs = payload.responder.actingAsRole ? String(payload.responder.actingAsRole).trim() : null;
+  if (requestedActingAs && !allRoles.some(r => r.toLowerCase() === requestedActingAs.toLowerCase())) {
+    return { status: 'error', message: 'Invalid role selection - "' + requestedActingAs + '" is not one of your roles on file.' };
+  }
+  const responderRoles = requestedActingAs ? [requestedActingAs] : allRoles;
+
+  if (def.audienceRoles.length > 0 && !matchesRole_(def.audienceRoles, responderRoles)) {
+    return {
+      status: 'error',
+      message: 'This survey is open only to: ' + def.audienceRoles.join(', ') + '.' +
+        (requestedActingAs ? ' (checked against your selected role "' + requestedActingAs + '")' : '') +
+        ' If you believe you should have access, please contact Atul Mahajan, DIET Chamba @ 78762 48058.'
+    };
+  }
+
+  // Required-question validation (defense in depth - client already checks this).
+  // Only enforced for questions that apply to this responder's role(s).
+  const answers = payload.answers || {};
+  for (const q of def.questions) {
+    if (!matchesRole_(q.audience, responderRoles)) continue;
+    if (q.required && !String(answers[q.questionId] || '').trim()) {
+      return { status: 'error', message: 'Please answer: ' + q.question };
+    }
+  }
+
+  // Answer-format validation (defense in depth - client already checks this
+  // too, see validateAnswerFormats_ in Index.html) - min/max, mobile
+  // number, or email format per question, if that question has a
+  // Validation rule on file (see parseValidationRule_, Utilities.gs).
+  for (const q of def.questions) {
+    if (!matchesRole_(q.audience, responderRoles)) continue;
+    const problem = validateAnswerAgainstRule_(q.type, q.validation, answers[q.questionId]);
+    if (problem) {
+      return { status: 'error', message: q.question + ' ' + problem + '.' };
+    }
+  }
+
+  const loc = payload.location || {};
+  // A "Finish Registering" self-claim into a district-wide post (Deputy
+  // Director of Education, DIET Lecturer/Principal, etc. -
+  // DISTRICT_WIDE_DESIGNATIONS_, RegisterCode.gs) isn't tied to any single
+  // Block/Cluster/School, so the usual Location requirement doesn't apply.
+  const isDistrictWideRegistrant = payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID && // RegisterCode.gs
+    isDistrictWideDesignation_(answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION], answers[REGISTER_SURVEY_CONFIG.Q_ROLE]); // RegisterCode.gs
+  // def.showLocation gates this the same way the client already does
+  // (Index.html's own submit handler) - a survey with Show Location = No
+  // never asks for a location in the first place, so nothing to require
+  // here.
+  if (def.showLocation && !isDistrictWideRegistrant && (!loc.block || !loc.cluster || !loc.school)) {
+    return { status: 'error', message: 'Please select Block, Cluster, and School.' };
+  }
+
+  // Resolved ONCE and reused below - getOrCreateSurveyResponseSheet_ opens
+  // this survey's external response spreadsheet by ID (SpreadsheetApp.openById,
+  // one of the slowest calls available here), and calling it twice per
+  // submission - once for the duplicate check, once to actually write - was
+  // the other big chunk of "saving a response feels slow". Now it's opened once.
+  const sheet = getOrCreateSurveyResponseSheet_(payload.surveyId, def);
+
+  if (sheetHasResponseFrom_(sheet, email, whatsapp, requestedActingAs)) {
+    return { status: 'error', message: requestedActingAs
+      ? 'A response has already been submitted as "' + requestedActingAs + '" using this Email ID or WhatsApp Number.'
+      : 'A response to this survey has already been submitted using this Email ID or WhatsApp Number.' };
+  }
+
+  const mobile = payload.responder.mobile || '';
+
+  // The Designation/Role portion is matched to whichever layout THIS
+  // SPECIFIC sheet actually has - a response sheet created before
+  // Designation and Role were split into two columns still only has the
+  // single legacy "Responder Role" column, and must keep receiving data
+  // there; writing two values into what's really one column (or vice
+  // versa) would silently shift every column after it for every row,
+  // old and new alike. Checks for EITHER the current "Responder's
+  // Designation"/"Responder's Role" headers OR the older, unprefixed
+  // "Designation"/"Role" headers (from before this column-label rename) -
+  // a sheet created under either naming still gets recognized correctly.
+  // A brand-new response sheet always gets the current prefixed layout
+  // (see getOrCreateResponseTabInSpreadsheet_).
+  const sheetHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const row = [new Date(), email, mobile, whatsapp];
+  const hasTwoColumnLayout =
+    (sheetHeaders.includes("Responder's Designation") && sheetHeaders.includes("Responder's Role")) ||
+    (sheetHeaders.includes('Designation') && sheetHeaders.includes('Role'));
+  // The "Finish Registering" survey (RegisterCode.gs) is answered by
+  // someone with NO Designation/Role on file yet - getDesignationAndRoleForEmail_
+  // would just return blank for them (that's the whole point of "Pending
+  // Approval" - see CONFIG.COL_PENDING_APPROVAL, Utilities.gs). For THIS
+  // one survey, the responder's claimed Designation/Role are answers to its
+  // own questions, not roster metadata - using those instead is what lets
+  // VerifyCode.gs's existing "immediate senior" logic (which reads these
+  // exact columns) work unmodified for a person who isn't in the roster
+  // with a real role yet.
+  const isRegisterSurvey = payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID; // RegisterCode.gs
+  // Captured as arrays alongside the row's own string cells, so
+  // findApproversFor_ (VerifyCode.gs) below can reuse the EXACT same
+  // Designation/Role this response is actually being routed by, rather
+  // than recomputing it a second time (and risking the two falling out of
+  // sync with each other).
+  let finalDesignations = [];
+  let finalRoles = [];
+  if (hasTwoColumnLayout) {
+    if (isRegisterSurvey) {
+      finalDesignations = parseResponderRoleList_(answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || ''); // Utilities.gs
+      finalRoles = parseResponderRoleList_(answers[REGISTER_SURVEY_CONFIG.Q_ROLE] || '');
+      row.push(finalDesignations.join('; '), finalRoles.join('; '));
+    } else {
+      const dr = getDesignationAndRoleForEmail_(email); // Utilities.gs
+      finalDesignations = dr.designations;
+      finalRoles = dr.roles;
+      row.push(finalDesignations.join('; '), finalRoles.join('; '));
+    }
+  } else if (isRegisterSurvey) {
+    finalDesignations = parseResponderRoleList_(answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || '');
+    row.push(finalDesignations.join('; ')); // legacy single-column sheets
+  } else {
+    finalRoles = responderRoles;
+    row.push(responderRoles.join('; ')); // legacy single-column sheets
+  }
+  row.push(loc.block || '', loc.cluster || '', loc.school || '', loc.schoolCode || '');
+  def.questions.forEach(q => row.push(matchesRole_(q.audience, responderRoles) ? (answers[q.questionId] || '') : ''));
+  // Blank on submission - starts "Pending" until a senior verifier reviews
+  // it (see VerifyCode.gs). Matches the header's conditional trailing
+  // columns added in getOrCreateResponseTabInSpreadsheet_.
+  if (def.requireVerification) row.push('', '', '', '');
+
+  sheet.appendRow(row);
+
+  // Deliberately does NOT touch Responders here, even for "Finish
+  // Registering" - everything about this person (Name, Designation, Role,
+  // School, Subjects, Classes, just written above) lives ONLY in this
+  // response row until their immediate senior actually approves it. A
+  // Responders row is only ever created at that point, by
+  // approveRegistration_ (RegisterCode.gs, called from saveVerification in
+  // VerifyCode.gs) - not before, and not here. The optional admin FYI
+  // email is still sent from right here, though - it doesn't touch the
+  // roster, just a notification copy (see its own comment, RegisterCode.gs).
+  if (isRegisterSurvey) {
+    notifyAdminOfPendingRegistration_(email, answers[REGISTER_SURVEY_CONFIG.Q_NAME] || '', answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || '', loc.schoolCode || ''); // RegisterCode.gs
+
+    // Carries the National_Code from a "register <code> <name> <email>"
+    // match (see handleRegisterKeyword_/lookupTeacherByNationalCode_,
+    // Auth.gs/RegisterCode.gs) through to this response row - written into
+    // its OWN fixed column (RESPONDER_STAFF_CODE_COLUMN_, RegisterCode.gs)
+    // by header-name lookup, deliberately NOT as a survey question, since
+    // this survey's response sheet already exists and a new QUESTION would
+    // shift every later column's position - see REGISTER_SURVEY_CONFIG's
+    // comment. Blank/no-op for the plain "register email" path (no code).
+    if (payload.staffCode) {
+      const staffCodeCol = ensureResponderStaffCodeColumn_(sheet); // RegisterCode.gs
+      sheet.getRange(sheet.getLastRow(), staffCodeCol + 1).setValue(payload.staffCode);
+    }
+  }
+
+  CacheService.getScriptCache().remove('session_' + payload.responder.whatsappSessionToken);
+
+  // Tells the responder who's actually going to review this, right on the
+  // success screen - the exact same "immediate senior, within location
+  // coverage" rule Verify's own pending-list logic uses, just run in
+  // reverse (findApproversFor_, VerifyCode.gs). Only meaningful for a
+  // Require-Verification survey; [] (nobody currently qualifies - an
+  // unfilled post, or a misconfigured Hierarchy) is a normal, silently
+  // tolerated outcome, same as it already is for Verify's own routing.
+  const approvers = def.requireVerification
+    ? findApproversFor_(finalDesignations, finalRoles, loc.block, loc.schoolCode, email) // VerifyCode.gs
+    : [];
+
+  return { status: 'success', approvers: approvers };
+}
+
+/**
+ * actingAsRole (optional): when a responder holds more than one
+ * Designation/Role and is submitting AS ONE SPECIFIC one of them (see
+ * submitSurveyResponse), only a prior submission under that SAME
+ * actingAsRole counts as a duplicate - a different role is a legitimate
+ * second submission from the same person, not a resubmission. Omitted
+ * (single-role responder, or a survey with no role-specific content) ->
+ * same behavior as before, any prior row from this email/WhatsApp blocks
+ * a second submission outright.
+ */
+/**
+ * Checked right after verification succeeds (before the responder fills
+ * out anything), so a repeat responder is stopped immediately rather than
+ * discovering this only at submission time after filling out the whole
+ * form (Location, every question). Mirrors the SAME duplicate check
+ * submitSurveyResponse enforces at actual submission (hasAlreadyResponded_)
+ * - this is purely a UX improvement, not a new/different rule; the server
+ * still re-checks at real submission regardless, so tampering with the
+ * client-side JS to skip this couldn't actually let anyone submit twice.
+ */
+function checkAlreadyResponded(surveyId, email, emailToken, whatsappSessionToken) {
+  if (!isEmailVerified_(email, emailToken)) return { alreadyResponded: false }; // not actually verified - let the normal flow handle it
+  const whatsappSession = getVerifiedWhatsAppSession_(whatsappSessionToken);
+  const whatsapp = whatsappSession ? '+' + whatsappSession.phone : '';
+  return { alreadyResponded: hasAlreadyResponded_(surveyId, email, whatsapp, null) };
+}
+
+function hasAlreadyResponded_(surveyId, email, whatsapp, actingAsRole) {
+  const sheet = getOrCreateSurveyResponseSheet_(surveyId, null);
+  return sheetHasResponseFrom_(sheet, email, whatsapp, actingAsRole);
+}
+
+/** Same check as hasAlreadyResponded_, but against an already-resolved sheet - lets submitSurveyResponse reuse the sheet it already opened for writing instead of re-opening the (possibly external) response spreadsheet a second time just for this check. */
+function sheetHasResponseFrom_(sheet, email, whatsapp, actingAsRole) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return false;
+
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  // Checks EITHER the current "Responder's <X>" header or the older,
+  // unprefixed "<X>" header (from before the column-label rename) - a
+  // sheet created under either naming still gets recognized correctly.
+  const findCol_ = name => {
+    const withPrefix = headers.indexOf("Responder's " + name);
+    return withPrefix !== -1 ? withPrefix : headers.indexOf(name);
+  };
+  const idxEmail = findCol_('Email');
+  const idxWhatsapp = findCol_('WhatsApp');
+  const idxDesignation = findCol_('Designation');
+  const idxRoleCol = findCol_('Role');
+  const idxLegacyRole = headers.indexOf('Responder Role'); // sheets created before Designation/Role were split into two columns at all
+  const data = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+
+  const normEmail = String(email || '').trim().toLowerCase();
+  const normWhatsapp = String(whatsapp || '').trim();
+  const normActingAs = actingAsRole ? String(actingAsRole).trim().toLowerCase() : null;
+
+  return data.some(r => {
+    const rowEmail = idxEmail !== -1 ? String(r[idxEmail] || '').trim().toLowerCase() : '';
+    const rowWhatsapp = idxWhatsapp !== -1 ? String(r[idxWhatsapp] || '').trim() : '';
+    const isSamePerson = (normEmail && rowEmail === normEmail) || (normWhatsapp && rowWhatsapp === normWhatsapp);
+    if (!isSamePerson) return false;
+    if (!normActingAs) return true; // no specific role given - block any prior submission, same as before
+    if (idxDesignation !== -1 || idxRoleCol !== -1) {
+      const rowDesignation = idxDesignation !== -1 ? String(r[idxDesignation] || '').trim().toLowerCase() : '';
+      const rowRoleValue = idxRoleCol !== -1 ? String(r[idxRoleCol] || '').trim().toLowerCase() : '';
+      return rowDesignation === normActingAs || rowRoleValue === normActingAs;
+    }
+    const rowRole = idxLegacyRole !== -1 ? String(r[idxLegacyRole] || '').trim().toLowerCase() : '';
+    return rowRole === normActingAs;
+  });
+}
+
+/** Sheet name is sanitized/truncated to fit Sheets' tab-name rules. */
+// ============================================================
+// PER-SURVEY RESPONSE SPREADSHEETS
+// ============================================================
+// Each survey's responses live in their OWN spreadsheet (not a tab inside
+// this central one), filed into a fixed Drive folder - this keeps the
+// central spreadsheet from accumulating unbounded rows as responses pile
+// up over time, same motivation as the Block-sharded Marks Collection
+// data. Created lazily: the first time a survey actually receives a
+// response, its spreadsheet is created, and its ID/Link are written back
+// onto that survey's own row in the Surveys sheet (columns "Spreadsheet
+// ID" and "Spreadsheet Link" - add these columns yourself if they don't
+// exist yet; this code treats them as optional and simply skips writing
+// if either is missing).
+//
+// LEGACY SURVEYS: any survey that already has an existing "Responses_<id>"
+// tab inside THIS central spreadsheet (from before this feature existed)
+// keeps using that tab, unchanged - only a survey with NO prior responses
+// anywhere gets a new external spreadsheet. Existing data is never moved.
+
+const RESPONSE_STORAGE_CONFIG = {
+  // Exact Drive folder path, assumed to already exist (per your
+  // confirmation) - getResponseStorageFolder_ throws a clear error rather
+  // than silently creating a duplicate folder somewhere else if a segment
+  // is missing.
+  DRIVE_FOLDER_PATH: ['All Purpose Google Form', 'Survey Data of All Purpose Google Form'],
+  COL_SPREADSHEET_ID: 'Spreadsheet ID',
+  COL_SPREADSHEET_LINK: 'Spreadsheet Link'
+};
+
+/** Navigates DRIVE_FOLDER_PATH from Drive root, returning the final folder. */
+function getResponseStorageFolder_() {
+  let folder = DriveApp.getRootFolder();
+  RESPONSE_STORAGE_CONFIG.DRIVE_FOLDER_PATH.forEach(name => {
+    const iter = folder.getFoldersByName(name);
+    if (!iter.hasNext()) {
+      throw new Error('Expected Drive folder "' + name + '" not found under "' + folder.getName() + '" - check RESPONSE_STORAGE_CONFIG.DRIVE_FOLDER_PATH matches your actual folder structure exactly.');
+    }
+    folder = iter.next();
+  });
+  return folder;
+}
+
+/**
+ * Looks up this survey's already-recorded external response Spreadsheet ID
+ * from the Surveys sheet, or '' if none recorded yet (or the columns don't
+ * exist). Cached (once set, this ID never changes - see
+ * recordResponseSpreadsheetLink_) - this is called from every single
+ * response-touching request (submit, the verifier's pending list, opening
+ * one response, verify, reject), and every one of them was previously doing
+ * its own full Surveys-sheet scan just to re-derive the same unchanging ID.
+ * A "not recorded yet" result is deliberately NOT cached, so a survey's
+ * first-ever response still creates its external spreadsheet correctly
+ * instead of getting stuck on a cached ''.
+ */
+function getRecordedResponseSpreadsheetId_(surveyId) {
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'response_ss_id_' + surveyId;
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
+
+  const sheet = mustGetSheet_(CONFIG.SURVEYS_SHEET_NAME);
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0];
+  const idxSurveyId = headers.indexOf('SurveyID');
+  const idxSpreadsheetId = headers.indexOf(RESPONSE_STORAGE_CONFIG.COL_SPREADSHEET_ID);
+  if (idxSurveyId === -1 || idxSpreadsheetId === -1) return '';
+  const row = values.slice(1).find(r => String(r[idxSurveyId]).trim() === surveyId);
+  const id = row ? String(row[idxSpreadsheetId] || '').trim() : '';
+  if (id) { try { cache.put(cacheKey, id, CONFIG.CACHE_SECONDS); } catch (e) {} }
+  return id;
+}
+
+/** Writes a newly-created response spreadsheet's ID and Link back onto this survey's row in the Surveys sheet - silently does nothing for a column that doesn't exist (add them yourself if you want this feature). */
+function recordResponseSpreadsheetLink_(surveyId, ss) {
+  const sheet = mustGetSheet_(CONFIG.SURVEYS_SHEET_NAME);
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0];
+  const idxSurveyId = headers.indexOf('SurveyID');
+  const idxSpreadsheetId = headers.indexOf(RESPONSE_STORAGE_CONFIG.COL_SPREADSHEET_ID);
+  const idxSpreadsheetLink = headers.indexOf(RESPONSE_STORAGE_CONFIG.COL_SPREADSHEET_LINK);
+  if (idxSurveyId === -1) return;
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][idxSurveyId]).trim() === surveyId) {
+      if (idxSpreadsheetId !== -1) sheet.getRange(i + 1, idxSpreadsheetId + 1).setValue(ss.getId());
+      if (idxSpreadsheetLink !== -1) sheet.getRange(i + 1, idxSpreadsheetLink + 1).setValue(ss.getUrl());
+      // Populate getRecordedResponseSpreadsheetId_'s cache immediately -
+      // otherwise the very next read (often in the same request, via
+      // getOrCreateResponseTabInSpreadsheet_) would just re-scan the sheet
+      // for the value we already have right here.
+      try { CacheService.getScriptCache().put('response_ss_id_' + surveyId, ss.getId(), CONFIG.CACHE_SECONDS); } catch (e) {}
+      break;
+    }
+  }
+}
+
+/** Creates a brand-new spreadsheet for this survey's responses, filed into RESPONSE_STORAGE_CONFIG's Drive folder, named "Responses_<SurveyID>". Shared read-only with the survey's creator, if recorded (see shareResponseSpreadsheetWithCreator_). */
+function createExternalResponseSpreadsheet_(surveyId) {
+  const fileName = ('Responses_' + surveyId).substring(0, 100);
+  const ss = SpreadsheetApp.create(fileName);
+  const file = DriveApp.getFileById(ss.getId());
+  const folder = getResponseStorageFolder_();
+  folder.addFile(file);
+  try { DriveApp.getRootFolder().removeFile(file); } catch (e) {} // SpreadsheetApp.create() drops it in My Drive root by default; file it into the configured folder instead
+  shareResponseSpreadsheetWithCreator_(surveyId, file);
+  return ss;
+}
+
+/**
+ * Shares a survey's response spreadsheet read-only with whoever built it
+ * (Surveys."Created By", written once at creation time by
+ * saveSurveyFromBuilder in BuilderCode.gs) - a no-op if that column
+ * doesn't exist, is blank for this survey (a legacy/manually-created
+ * survey, or one that predates this feature), or the share call itself
+ * fails for any reason (e.g. the address isn't a real Google account) -
+ * none of that should ever block the response spreadsheet from being
+ * created, since that's the far more important thing to succeed here.
+ */
+function shareResponseSpreadsheetWithCreator_(surveyId, file) {
+  try {
+    const sheet = mustGetSheet_(CONFIG.SURVEYS_SHEET_NAME);
+    const values = sheet.getDataRange().getValues();
+    const headers = values[CONFIG.HEADER_ROW - 1];
+    const idxSurveyId = headers.indexOf('SurveyID');
+    const idxCreatedBy = headers.indexOf('Created By');
+    if (idxSurveyId === -1 || idxCreatedBy === -1) return;
+
+    const row = values.slice(CONFIG.HEADER_ROW).find(r => String(r[idxSurveyId]).trim() === surveyId);
+    const createdBy = row ? String(row[idxCreatedBy] || '').trim() : '';
+    if (!createdBy) return;
+
+    file.addViewer(createdBy);
+  } catch (e) {
+    Logger.log('shareResponseSpreadsheetWithCreator_ error for ' + surveyId + ': ' + e.message);
+  }
+}
+
+/** Gets or creates the actual response TAB within a given spreadsheet (an external one, or - for legacy surveys - the central one) - same header-building logic as before. */
+function getOrCreateResponseTabInSpreadsheet_(ss, surveyId, def) {
+  const sheetName = ('Responses_' + surveyId).substring(0, 100);
+  let sheet = ss.getSheetByName(sheetName);
+  if (sheet) return sheet;
+
+  sheet = ss.insertSheet(sheetName);
+  const finalDef = def || buildSurveyDefinition_(surveyId);
+  const header = ['Timestamp', "Responder's Email", "Responder's Mobile Number", "Responder's WhatsApp", "Responder's Designation", "Responder's Role", "Responder's Block", "Responder's Cluster", "Responder's School Name", "Responder's School Code"];
+  finalDef.questions.forEach(q => header.push(q.question || q.questionId));
+  // Appended at the END, after every question - so turning this on never
+  // shifts any question's column position. Blank on every new row until a
+  // senior verifier (see VerifyCode.gs) reviews it - see submitSurveyResponse.
+  if (finalDef.requireVerification) header.push('Verification Status', 'Verified By', 'Verified At', 'Verification Comment');
+
+  sheet.appendRow(header);
+  sheet.setFrozenRows(1);
+  return sheet;
+}
+
+/**
+ * Sheet name is sanitized/truncated to fit Sheets' tab-name rules.
+ * Resolution order:
+ *   1. Survey already has a recorded external Spreadsheet ID (fast path,
+ *      no Drive scan needed) - open it and use/create its Responses tab.
+ *   2. No recorded external spreadsheet, but a "Responses_<id>" tab
+ *      already exists in THIS central spreadsheet - legacy survey, keep
+ *      using it unchanged, don't create anything new.
+ *   3. Neither exists - genuinely new survey, first response ever. Create
+ *      a fresh external spreadsheet, record its ID/Link on the Surveys
+ *      sheet, and use its Responses tab going forward.
+ */
+function getOrCreateSurveyResponseSheet_(surveyId, def) {
+  const externalId = getRecordedResponseSpreadsheetId_(surveyId);
+  if (externalId) {
+    try {
+      return getOrCreateResponseTabInSpreadsheet_(SpreadsheetApp.openById(externalId), surveyId, def);
+    } catch (e) {
+      Logger.log('Recorded response spreadsheet for "' + surveyId + '" (' + externalId + ') could not be opened - falling back to central spreadsheet handling: ' + e);
+      // falls through to the legacy/central-spreadsheet path below
+    }
+  }
+
+  const centralSs = SpreadsheetApp.getActiveSpreadsheet();
+  const sheetName = ('Responses_' + surveyId).substring(0, 100);
+  const existingCentralSheet = centralSs.getSheetByName(sheetName);
+  if (existingCentralSheet) {
+    return existingCentralSheet; // legacy survey - already has responses here from before this feature existed
+  }
+
+  const newSs = createExternalResponseSpreadsheet_(surveyId);
+  recordResponseSpreadsheetLink_(surveyId, newSs);
+  return getOrCreateResponseTabInSpreadsheet_(newSs, surveyId, def);
+}
+
+// ============================================================
+// LIVE RESPONDER PRESENCE (per survey)
+// ============================================================
+
+function heartbeat(surveyId, sessionId) {
+  if (!sessionId) return;
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(3000);
+    const cache = CacheService.getScriptCache();
+    const key = 'presence_' + (surveyId || 'global');
+    const raw = cache.get(key);
+    const directory = raw ? JSON.parse(raw) : {};
+    const now = Date.now();
+    const cutoff = now - CONFIG.PRESENCE.STALE_AFTER_SECONDS * 1000;
+    directory[sessionId] = now;
+    Object.keys(directory).forEach(id => { if (directory[id] < cutoff) delete directory[id]; });
+    cache.put(key, JSON.stringify(directory), 21600);
+  } catch (e) {
+    Logger.log('heartbeat error: ' + e);
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+function getActiveResponderCount(surveyId) {
+  const cache = CacheService.getScriptCache();
+  const raw = cache.get('presence_' + (surveyId || 'global'));
+  if (!raw) return 0;
+  const directory = JSON.parse(raw);
+  const cutoff = Date.now() - CONFIG.PRESENCE.STALE_AFTER_SECONDS * 1000;
+  return Object.values(directory).filter(t => t >= cutoff).length;
+}
+
+// The custom menu (onOpen), the onEdit trigger, clearAllCaches(), small
+// shared helpers (mustGetSheet_, colIndexes_, parseBool_, stripTime_,
+// formatDate_), and the one-time Block spreadsheet provisioning functions
+// all moved to Utilities.gs - none of them are survey-specific.
