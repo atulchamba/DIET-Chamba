@@ -139,7 +139,8 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
 
   if (!surveyId) {
     return {
-      surveyId: '', surveyName: '', title: '', instructions: '', designation: '', lastDate: '', active: false, showLocation: false, requireVerification: false,
+      surveyId: '', surveyName: '', title: '', instructions: '', designation: '', lastDate: '', active: false, showLocation: false,
+      showDesignation: false, showRoles: false, showClasses: false, requireVerification: false,
       hasResponses: false, questions: [], designationOptions: getStaffTypeDesignationOptions_() // RegisterCode.gs
     };
   }
@@ -158,6 +159,9 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
   const idxDesignation = headers.indexOf('Designation');
   const idxTitle = headers.indexOf('Title');
   const idxShowLocation = headers.indexOf('Show Location');
+  const idxShowDesignation = headers.indexOf('Show Designation');
+  const idxShowRoles = headers.indexOf('Show Roles');
+  const idxShowClasses = headers.indexOf('Show Classes');
   const idxRequireVerification = headers.indexOf('Require Verification');
 
   const row = values.slice(CONFIG.HEADER_ROW).find(r => String(r[idx['SurveyID']]).trim() === surveyId);
@@ -205,6 +209,9 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
     lastDate: lastDate ? Utilities.formatDate(lastDate, Session.getScriptTimeZone(), 'yyyy-MM-dd') : '',
     active: parseYesNo_(row[idx['Active']], false),
     showLocation: idxShowLocation !== -1 ? parseYesNo_(row[idxShowLocation], false) : false,
+    showDesignation: idxShowDesignation !== -1 ? parseYesNo_(row[idxShowDesignation], false) : false,
+    showRoles: idxShowRoles !== -1 ? parseYesNo_(row[idxShowRoles], false) : false,
+    showClasses: idxShowClasses !== -1 ? parseYesNo_(row[idxShowClasses], false) : false,
     requireVerification: idxRequireVerification !== -1 ? parseYesNo_(row[idxRequireVerification], false) : false,
     hasResponses: checkSurveyHasResponses_(surveyId),
     questions: questions,
@@ -265,6 +272,9 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   const idxDesignation = headers.indexOf('Designation');
   const idxTitle = headers.indexOf('Title');
   const idxShowLocation = headers.indexOf('Show Location'); // optional - add this column to Surveys yourself if you want this checkbox to persist
+  const idxShowDesignation = headers.indexOf('Show Designation'); // optional - same convention as Show Location
+  const idxShowRoles = headers.indexOf('Show Roles'); // optional - same convention as Show Location
+  const idxShowClasses = headers.indexOf('Show Classes'); // optional - same convention as Show Location
   const idxRequireVerification = headers.indexOf('Require Verification'); // optional - add this column to Surveys yourself if you want this checkbox to persist
   const idxCreatedBy = headers.indexOf('Created By'); // optional - add this column to Surveys yourself if you want the response spreadsheet auto-shared with its creator (see createExternalResponseSpreadsheet_, SurveysCode.gs)
 
@@ -288,6 +298,9 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   if (idxDesignation !== -1) surveyRow[idxDesignation] = payload.designation || '';
   if (idxTitle !== -1) surveyRow[idxTitle] = payload.title || '';
   if (idxShowLocation !== -1) surveyRow[idxShowLocation] = payload.showLocation ? 'Yes' : 'No';
+  if (idxShowDesignation !== -1) surveyRow[idxShowDesignation] = payload.showDesignation ? 'Yes' : 'No';
+  if (idxShowRoles !== -1) surveyRow[idxShowRoles] = payload.showRoles ? 'Yes' : 'No';
+  if (idxShowClasses !== -1) surveyRow[idxShowClasses] = payload.showClasses ? 'Yes' : 'No';
   if (idxRequireVerification !== -1) surveyRow[idxRequireVerification] = payload.requireVerification ? 'Yes' : 'No';
   // Only set on creation, never overwritten on later edits - if a
   // different Survey Creator or a Super User edits this survey later, the

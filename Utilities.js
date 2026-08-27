@@ -73,6 +73,17 @@ const CONFIG = {
   }
 };
 
+// The full district-wide Class vocabulary, unfiltered by any one School's
+// actual offerings - -3/-2/-1 are the pre-primary Nursery/LKG/UKG levels
+// some Primary schools run below Class 1 (see the "Categories" sheet's
+// Classes column, RegisterCode.gs, for what a SPECIFIC school actually
+// offers). Shared here (rather than duplicated) since it's used both to
+// seed "Finish Registering"'s own Q_CLASSES options (RegisterCode.gs) and
+// as the fallback Classes list for any survey with "Show Classes" on but
+// no selected-School narrowing available (SurveysCode.gs - see
+// buildSurveyDefinition_'s showClasses handling).
+const ALL_CLASS_OPTIONS_ = ['-3', '-2', '-1'].concat(Array.from({ length: 12 }, (_, i) => String(i + 1)));
+
 // ============================================================
 // LOCATION HIERARCHY (Block -> Cluster -> School), shared across surveys
 // ============================================================

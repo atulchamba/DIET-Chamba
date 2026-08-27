@@ -814,7 +814,7 @@ function showPendingRegistrationsPrompt_() {
   const idxStatus = headers.indexOf('Verification Status');
   const idxTimestamp = headers.indexOf('Timestamp');
   const def = getSurveyDefinition(REGISTER_SURVEY_CONFIG.SURVEY_ID); // SurveysCode.gs - cached
-  const fixedColumnCount = headers.indexOf("Responder's School Code") + 1;
+  const fixedColumnCount = responseFixedColumnCount_(headers); // SurveysCode.gs
   const qNameIdx = def.questions.findIndex(q => q.questionId === REGISTER_SURVEY_CONFIG.Q_NAME);
   const qDesignationIdx = def.questions.findIndex(q => q.questionId === REGISTER_SURVEY_CONFIG.Q_DESIGNATION);
 

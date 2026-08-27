@@ -383,6 +383,10 @@
       html += '<p class="hint" style="margin:2px 0 0 26px;">New surveys stay Inactive until a Super User reviews and approves them.</p>';
     }
     html += '<div class="checkbox-row"><input type="checkbox" id="f-showLocation"' + (survey.showLocation ? ' checked' : '') + '><label for="f-showLocation">Collect Block/Cluster/School location</label></div>';
+    html += '<div class="checkbox-row"><input type="checkbox" id="f-showDesignation"' + (survey.showDesignation ? ' checked' : '') + '><label for="f-showDesignation">Collect Designation</label></div>';
+    html += '<div class="checkbox-row"><input type="checkbox" id="f-showRoles"' + (survey.showRoles ? ' checked' : '') + '><label for="f-showRoles">Collect Role</label></div>';
+    html += '<div class="checkbox-row"><input type="checkbox" id="f-showClasses"' + (survey.showClasses ? ' checked' : '') + '><label for="f-showClasses">Collect Classes</label></div>';
+    html += '<p class="hint" style="margin:2px 0 0 26px;">Designation/Role/Classes appear just after Location on the form, each as its own required question, narrowed to the selected School\'s actual options once Location is also collected - same options "Finish Registering" uses.</p>';
     html += '<div class="checkbox-row"><input type="checkbox" id="f-requireVerification"' + (survey.requireVerification ? ' checked' : '') + '><label for="f-requireVerification">Require senior verification</label></div>';
     html += '<p class="hint" style="margin:2px 0 0 26px;">Each response must be reviewed and approved by the responder\'s designated approver (per the StaffTypeApprover sheet) before it counts as final.</p>';
     html += '<p class="hint" style="margin:2px 0 0 26px;">Pre-filled and locked for a responder with one school on file, a narrowed picker for one with several, full district picker as a fallback - same behaviour as Marks Collection.</p>';
@@ -503,6 +507,9 @@
       lastDate: document.getElementById('f-lastDate').value,
       active: document.getElementById('f-active').checked,
       showLocation: document.getElementById('f-showLocation').checked,
+      showDesignation: document.getElementById('f-showDesignation').checked,
+      showRoles: document.getElementById('f-showRoles').checked,
+      showClasses: document.getElementById('f-showClasses').checked,
       requireVerification: document.getElementById('f-requireVerification').checked,
       questions: cards.map(function (card) {
         const type = card.querySelector('.q-type').value;

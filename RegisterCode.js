@@ -289,12 +289,10 @@ function syncRegisterCheckboxOptions_() {
   groups[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] = staffTypeDesignations;
   groups[REGISTER_SURVEY_CONFIG.Q_ROLE] = staffTypeDesignations;
   groups[REGISTER_SURVEY_CONFIG.Q_SUBJECTS] = getSubjectNameOptions_();
-  // -3/-2/-1 are the pre-primary levels (Nursery/LKG/UKG) some Primary
-  // schools (School_Category_Code 1, "GPS") run below Class 1 - see the
-  // "Categories" sheet's Classes column (getCategoryInfoMap_ below), which
-  // is what actually offers them for a given school's Category once
-  // selected.
-  groups[REGISTER_SURVEY_CONFIG.Q_CLASSES] = ['-3', '-2', '-1'].concat(Array.from({ length: 12 }, (_, i) => String(i + 1)));
+  // ALL_CLASS_OPTIONS_ (Utilities.gs) - see the "Categories" sheet's
+  // Classes column (getCategoryInfoMap_ below) for what a specific school's
+  // Category actually offers once selected.
+  groups[REGISTER_SURVEY_CONFIG.Q_CLASSES] = ALL_CLASS_OPTIONS_;
 
   const optionsSheet = mustGetSheet_(CONFIG.OPTIONS_SHEET_NAME);
   const values = optionsSheet.getDataRange().getValues();
@@ -1350,7 +1348,7 @@ function approveRegistration_(row, headers, verifierEmail, verifiedAt, finalDesi
   if (alreadyExists) return;
 
   const def = getSurveyDefinition(REGISTER_SURVEY_CONFIG.SURVEY_ID); // SurveysCode.gs - cached
-  const fixedColumnCount = headers.indexOf("Responder's School Code") + 1; // everything up to and including this is fixed metadata, not a question
+  const fixedColumnCount = responseFixedColumnCount_(headers); // SurveysCode.gs
   const answerFor_ = questionId => {
     const qIdx = def.questions.findIndex(q => q.questionId === questionId);
     return qIdx === -1 ? '' : (row[fixedColumnCount + qIdx] || '');

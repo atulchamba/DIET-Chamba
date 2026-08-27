@@ -456,7 +456,7 @@ function getResponseForVerification(email, emailToken, whatsappSessionToken, sur
   }
 
   const def = getSurveyDefinition(surveyId); // SurveysCode.gs - cached; saveSurveyFromBuilder already clears it on every edit
-  const fixedColumnCount = headers.indexOf("Responder's School Code") + 1; // everything up to and including this is fixed metadata, not a question
+  const fixedColumnCount = responseFixedColumnCount_(headers); // SurveysCode.gs
   const isRegisterSurvey = surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID; // RegisterCode.gs
   // Approver may only approve "Finish Registering" INTO a Staff_Type
   // recognized under their OWN School_Category_Code (getStaffTypesForCategory_,
@@ -535,7 +535,7 @@ function loadAndCheckPendingResponse_(email, surveyId, rowNumber) {
 
   return {
     ok: true, sheet: sheet, headers: headers, row: row, verifier: verifier,
-    fixedColumnCount: headers.indexOf("Responder's School Code") + 1,
+    fixedColumnCount: responseFixedColumnCount_(headers), // SurveysCode.gs
     idxStatus: idxStatus, idxVerifiedBy: idxVerifiedBy, idxVerifiedAt: idxVerifiedAt, idxComment: idxComment
   };
 }

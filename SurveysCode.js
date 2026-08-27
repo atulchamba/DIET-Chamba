@@ -290,6 +290,20 @@ function buildSurveyDefinition_(surveyId) {
   const idxAudience = headers.indexOf('Designation'); // was "Audience" - column renamed to match Responders.Designation/Role terminology
   const idxTitle = headers.indexOf('Title');
   const idxShowLocation = headers.indexOf('Show Location'); // optional column - Yes/No, blank/missing = No. Set via the Survey Builder's "Collect Block/Cluster/School Location" checkbox.
+  // Optional columns, same "Yes/No, blank/missing = No" convention as Show
+  // Location - add these column headers to Surveys yourself to enable them,
+  // same as Show Location itself. Rendered in Index.html just after the
+  // Location block (if shown), each collecting its OWN dedicated response
+  // column (Selected Designation/Role/Classes - see
+  // getOrCreateResponseTabInSpreadsheet_) - deliberately separate from the
+  // "Responder's Designation"/"Responder's Role" columns every response
+  // already has, which reflect the RESPONDER'S OWN real identity and are
+  // never user-editable; these three are an ordinary answer the responder
+  // picks, same as any other survey question, just rendered outside the
+  // normal Questions loop the way Location already is.
+  const idxShowDesignation = headers.indexOf('Show Designation');
+  const idxShowRoles = headers.indexOf('Show Roles');
+  const idxShowClasses = headers.indexOf('Show Classes');
   const idxRequireVerification = headers.indexOf('Require Verification'); // optional column - Yes/No, blank/missing = No. Set via the Survey Builder's "Require senior verification" checkbox.
 
   const row = values.slice(CONFIG.HEADER_ROW).find(r => String(r[idx['SurveyID']]).trim() === surveyId);
@@ -303,6 +317,9 @@ function buildSurveyDefinition_(surveyId) {
   const instructions = idxInstructions !== -1 ? String(row[idxInstructions] || '').trim() : '';
   const audienceRoles = idxAudience !== -1 ? parseRoleList_(row[idxAudience]) : [];
   const showLocation = idxShowLocation !== -1 ? parseYesNo_(row[idxShowLocation], false) : false;
+  const showDesignation = idxShowDesignation !== -1 ? parseYesNo_(row[idxShowDesignation], false) : false;
+  const showRoles = idxShowRoles !== -1 ? parseYesNo_(row[idxShowRoles], false) : false;
+  const showClasses = idxShowClasses !== -1 ? parseYesNo_(row[idxShowClasses], false) : false;
   const requireVerification = idxRequireVerification !== -1 ? parseYesNo_(row[idxRequireVerification], false) : false;
 
   return {
@@ -314,6 +331,18 @@ function buildSurveyDefinition_(surveyId) {
     lastDateText: lastDate ? formatDate_(lastDate) : '',
     audienceRoles: audienceRoles,
     showLocation: showLocation,
+    showDesignation: showDesignation,
+    showRoles: showRoles,
+    showClasses: showClasses,
+    // District-wide fallback option lists for the three toggles above -
+    // used as-is when Show Location is off (no School to narrow by yet);
+    // narrowed client-side per the currently-selected School via the
+    // existing public getDesignationOptionsForSchool/getClassOptionsForSchool
+    // endpoints (RegisterCode.gs) whenever Show Location is ALSO on, same
+    // re-narrow-on-change wiring "Finish Registering" already has, just
+    // generalized to any survey instead of being Register-specific.
+    designationRoleOptions: (showDesignation || showRoles) ? getStaffTypeDesignationOptions_() : [], // RegisterCode.gs
+    classOptions: showClasses ? ALL_CLASS_OPTIONS_ : [], // Utilities.gs
     requireVerification: requireVerification,
     locationHierarchy: getLocationHierarchy_(),
     questions: readQuestions_(surveyId)
@@ -566,6 +595,25 @@ function submitSurveyResponse(payload) {
     return { status: 'error', message: 'Please select Block, Cluster, and School.' };
   }
 
+  // Required-if-shown, same convention as Location above - def.show* gates
+  // this the same way Index.html's own submit handler already does, so a
+  // survey with the toggle off never asks for (or requires) these at all.
+  // Separate top-level payload fields (payload.selectedDesignation/
+  // selectedRole/selectedClasses), not part of `answers` - these aren't
+  // ordinary survey Questions, same as payload.location isn't.
+  const selectedDesignation = payload.selectedDesignation ? String(payload.selectedDesignation).trim() : '';
+  const selectedRole = payload.selectedRole ? String(payload.selectedRole).trim() : '';
+  const selectedClasses = Array.isArray(payload.selectedClasses) ? payload.selectedClasses.map(c => String(c).trim()).filter(Boolean) : [];
+  if (def.showDesignation && !selectedDesignation) {
+    return { status: 'error', message: 'Please select a Designation.' };
+  }
+  if (def.showRoles && !selectedRole) {
+    return { status: 'error', message: 'Please select a Role.' };
+  }
+  if (def.showClasses && selectedClasses.length === 0) {
+    return { status: 'error', message: 'Please select at least one Class.' };
+  }
+
   // Resolved ONCE and reused below - getOrCreateSurveyResponseSheet_ opens
   // this survey's external response spreadsheet by ID (SpreadsheetApp.openById,
   // one of the slowest calls available here), and calling it twice per
@@ -663,6 +711,14 @@ function submitSurveyResponse(payload) {
       row.push(responderRoles.join('; ')); // legacy single-column sheets
     }
     row.push(loc.block || '', loc.cluster || '', loc.school || '', loc.schoolCode || '');
+    // Right after Location, matching getOrCreateResponseTabInSpreadsheet_'s
+    // header order exactly - each only pushed when the sheet actually has
+    // that column (i.e. the corresponding Show* toggle was on when this
+    // sheet was first created), so a toggle flipped on AFTER a sheet
+    // already exists doesn't silently misalign every later column.
+    if (def.showDesignation) row.push(selectedDesignation);
+    if (def.showRoles) row.push(selectedRole);
+    if (def.showClasses) row.push(selectedClasses.join('; '));
     def.questions.forEach(q => row.push(matchesRole_(q.audience, responderRoles) ? (answers[q.questionId] || '') : ''));
     // Blank on submission - starts "Pending" until a senior verifier reviews
     // it (see VerifyCode.gs). Matches the header's conditional trailing
@@ -931,6 +987,31 @@ function shareResponseSpreadsheetWithCreator_(surveyId, file) {
   }
 }
 
+/**
+ * How many of a response sheet's LEADING columns are fixed metadata (not
+ * one of the survey's own dynamic Questions) - everything from "Timestamp"
+ * through "Responder's School Code" is always fixed, PLUS "Selected
+ * Designation"/"Selected Role"/"Selected Classes" immediately after it,
+ * whichever of those three actually exist on THIS SPECIFIC sheet (see
+ * getOrCreateResponseTabInSpreadsheet_'s header-building order below - they
+ * only exist when the survey had the corresponding Show* toggle on at the
+ * time this sheet was first created).
+ *
+ * Every caller that maps a Questions-array index to an actual sheet column
+ * (answerFor_-style helpers in RegisterCode.gs/VerifyCode.gs/Auth.gs) MUST
+ * use this instead of hardcoding "Responder's School Code index + 1" -
+ * otherwise a survey with any of the three Selected columns silently reads/
+ * writes every question answer into the wrong column, off by however many
+ * of the three are present.
+ */
+function responseFixedColumnCount_(headers) {
+  let count = headers.indexOf("Responder's School Code") + 1;
+  if (headers[count] === 'Selected Designation') count++;
+  if (headers[count] === 'Selected Role') count++;
+  if (headers[count] === 'Selected Classes') count++;
+  return count;
+}
+
 /** Gets or creates the actual response TAB within a given spreadsheet (an external one, or - for legacy surveys - the central one) - same header-building logic as before. */
 function getOrCreateResponseTabInSpreadsheet_(ss, surveyId, def) {
   const sheetName = ('Responses_' + surveyId).substring(0, 100);
@@ -940,6 +1021,16 @@ function getOrCreateResponseTabInSpreadsheet_(ss, surveyId, def) {
   sheet = ss.insertSheet(sheetName);
   const finalDef = def || buildSurveyDefinition_(surveyId);
   const header = ['Timestamp', "Responder's Email", "Responder's Mobile Number", "Responder's WhatsApp", "Responder's Designation", "Responder's Role", "Responder's Block", "Responder's Cluster", "Responder's School Name", "Responder's School Code"];
+  // Right after the Location group above, before the survey's own dynamic
+  // Questions - matches where Index.html renders these three, and only
+  // added when the corresponding Show* toggle is on (same conditional-
+  // column convention as Verification Status below). "Selected" in the
+  // name deliberately distinguishes these from the fixed "Responder's
+  // Designation"/"Responder's Role" columns above, which reflect the
+  // RESPONDER'S OWN real identity, not an answer they picked.
+  if (finalDef.showDesignation) header.push('Selected Designation');
+  if (finalDef.showRoles) header.push('Selected Role');
+  if (finalDef.showClasses) header.push('Selected Classes');
   finalDef.questions.forEach(q => header.push(q.question || q.questionId));
   // Appended at the END, after every question - so turning this on never
   // shifts any question's column position. Blank on every new row until a

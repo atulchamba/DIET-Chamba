@@ -154,6 +154,7 @@
 
       <div id="locationBlock"></div>
       <?!= include_('LocationPicker') ?>
+      <div id="selectorsBlock"></div>
 
       <h2 style="margin-top:20px;">Questions</h2>
       <div id="questionsBlock"></div>
@@ -649,6 +650,107 @@
     }
 
     /**
+     * General-purpose counterpart to refreshDesignationOptionsForSchool_/
+     * refreshClassOptionsForSchool_ above, for ANY survey with "Show
+     * Designation"/"Show Roles"/"Show Classes" on (not just "Finish
+     * Registering") - renders the three selector controls into
+     * #selectorsBlock, right after Location, using the district-wide
+     * option lists buildSurveyDefinition_ already resolved server-side
+     * (def.designationRoleOptions/def.classOptions - see SurveysCode.gs).
+     * Called once synchronously from renderSurvey (these don't need to wait
+     * on WhatsApp/device verification the way Location does - the option
+     * lists don't depend on who the responder is). Narrower per-School
+     * options (when Show Location is ALSO on) are applied afterwards by
+     * refreshSelectedDesignationRoleForSchool_/refreshSelectedClassesForSchool_
+     * below, the same way "Finish Registering" already narrows its own
+     * Designation/Role/Classes questions.
+     */
+    function renderSelectorsBlock_(def) {
+      const block = document.getElementById('selectorsBlock');
+      if (!block) return;
+      if (!def.showDesignation && !def.showRoles && !def.showClasses) { block.innerHTML = ''; return; }
+
+      const optionsHtml = (def.designationRoleOptions || [])
+        .map(o => '<option value="' + escapeHtml(o) + '">' + escapeHtml(o) + '</option>').join('');
+
+      let html = '';
+      if (def.showDesignation) {
+        html += '<div class="q-block" data-sel="designation"><label>Designation *</label>' +
+          '<select class="ans-input" id="selDesignation" required><option value="">-- Select --</option>' + optionsHtml + '</select></div>';
+      }
+      if (def.showRoles) {
+        html += '<div class="q-block" data-sel="role"><label>Role *</label>' +
+          '<select class="ans-input" id="selRole" required><option value="">-- Select --</option>' + optionsHtml + '</select></div>';
+      }
+      if (def.showClasses) {
+        html += '<div class="q-block" data-sel="classes"><label>Classes *</label>' +
+          '<div class="checkbox-group" id="selClassesGroup">' +
+          (def.classOptions || []).map(c => '<label class="radio-option"><input type="checkbox" value="' + escapeHtml(c) + '"> ' + escapeHtml(c) + '</label>').join('') +
+          '</div></div>';
+      }
+      block.innerHTML = html;
+    }
+
+    /** Same narrow-on-School-change idea as refreshDesignationOptionsForSchool_, generalized to selDesignation/selRole instead of the Register-specific Q_DESIGNATION/Q_ROLE question elements. Fails OPEN, same as the Register version. */
+    let SEL_DESIG_SEQ_ = 0;
+    function refreshSelectedDesignationRoleForSchool_(schoolCode) {
+      if (!schoolCode) return;
+      const desigEl = document.getElementById('selDesignation');
+      const roleEl = document.getElementById('selRole');
+      if (!desigEl && !roleEl) return;
+      const seq = ++SEL_DESIG_SEQ_;
+      google.script.run
+        .withSuccessHandler(res => {
+          if (seq !== SEL_DESIG_SEQ_) return; // a newer request has since been made for a different school - this result is stale
+          if (!res.designations || res.designations.length === 0) return;
+          const optHtml = '<option value="">-- Select --</option>' +
+            res.designations.map(d => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('');
+          [desigEl, roleEl].forEach(el => {
+            if (!el) return;
+            const current = el.value;
+            el.innerHTML = optHtml;
+            el.value = res.designations.includes(current) ? current : '';
+          });
+        })
+        .withFailureHandler(() => {}) // non-fatal - leaves every Staff_Type-derived Designation/Role selectable
+        .getDesignationOptionsForSchool(schoolCode);
+    }
+
+    /** Same narrow-on-School-change idea as refreshClassOptionsForSchool_, generalized to #selClassesGroup instead of the Register-specific Q_CLASSES question element. Fails OPEN, same as the Register version. */
+    let SEL_CLASSES_SEQ_ = 0;
+    function refreshSelectedClassesForSchool_(schoolCode) {
+      if (!schoolCode) return;
+      const group = document.getElementById('selClassesGroup');
+      if (!group) return;
+      const seq = ++SEL_CLASSES_SEQ_;
+      google.script.run
+        .withSuccessHandler(res => {
+          if (seq !== SEL_CLASSES_SEQ_) return; // a newer request has since been made for a different school - this result is stale
+          if (!res.classes || res.classes.length === 0) return;
+          const allowed = new Set(res.classes);
+          group.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            const show = allowed.has(cb.value);
+            cb.closest('label').style.display = show ? '' : 'none';
+            if (!show) cb.checked = false;
+          });
+        })
+        .withFailureHandler(() => {}) // non-fatal - leaves every class showing
+        .getClassOptionsForSchool(schoolCode);
+    }
+
+    /** Mirrors readLocation() (LocationPicker.html) for the three general-purpose selectors above - {} for any control not shown on this survey. */
+    function readSelectors_() {
+      const desigEl = document.getElementById('selDesignation');
+      const roleEl = document.getElementById('selRole');
+      const classesGroup = document.getElementById('selClassesGroup');
+      return {
+        selectedDesignation: desigEl ? desigEl.value : '',
+        selectedRole: roleEl ? roleEl.value : '',
+        selectedClasses: classesGroup ? Array.from(classesGroup.querySelectorAll('input[type="checkbox"]:checked')).map(c => c.value) : []
+      };
+    }
+
+    /**
      * Restricts "Finish Registering"'s "Subjects You Teach" checkboxes to
      * only the subjects actually taught at ANY of the currently-checked
      * "Classes You Teach" boxes (getSubjectOptionsForClasses, RegisterCode.gs) -
@@ -911,6 +1013,7 @@
         document.getElementById('locationBlock').innerHTML =
           '<h2 style="margin-top:20px;">Location</h2><p class="sub">Looking up your school...</p>';
       }
+      renderSelectorsBlock_(def); // Designation/Role/Classes, just after Location - doesn't need to wait on verification the way Location does, so rendered synchronously here
       renderQuestions(def);
       applyRoleVisibility(); // hides role-restricted questions until we know the responder's role
       prepareWhatsAppLink();
@@ -955,6 +1058,30 @@
         }
         updateLocationRequirementForDesignation_(); // set initial state (covers a Teachers-code prefill, though unlikely to be district-wide)
         refreshSubjectOptionsForClasses_(); // set initial state (covers a Teachers-code prefill that pre-checks Classes)
+      }
+
+      // General-purpose counterpart to the Register-only block above - for
+      // ANY survey with Show Location on together with Show Designation/
+      // Roles/Classes, re-narrows the #selectorsBlock controls to the
+      // selected School's actual options on every Block/Cluster/School
+      // change (see refreshSelectedDesignationRoleForSchool_/
+      // refreshSelectedClassesForSchool_ above). A second listener on the
+      // same #locationBlock element - harmless alongside the Register-only
+      // one above, since they query entirely different DOM elements
+      // (Q_DESIGNATION/Q_ROLE/Q_CLASSES question elements vs. selDesignation/
+      // selRole/selClassesGroup) and only one set will ever actually exist
+      // for a given survey.
+      if (def.showLocation && (def.showDesignation || def.showRoles || def.showClasses)) {
+        const locationBlock = document.getElementById('locationBlock');
+        if (locationBlock) {
+          locationBlock.addEventListener('change', e => {
+            if (!['locBlock', 'locCluster', 'locSchool'].includes(e.target.id)) return;
+            const schoolSelect = document.getElementById('locSchool');
+            const opt = schoolSelect && schoolSelect.options[schoolSelect.selectedIndex];
+            const code = opt && opt.dataset.code;
+            if (code) { refreshSelectedDesignationRoleForSchool_(code); refreshSelectedClassesForSchool_(code); }
+          });
+        }
       }
       // A CONTINUE_TOKEN (this page load came from tapping a WhatsApp
       // instant-verify email link) always wins over a remembered device -
@@ -1267,6 +1394,20 @@
         return;
       }
 
+      const sel = readSelectors_();
+      if (surveyDef.showDesignation && !sel.selectedDesignation) {
+        showStatus('Please select a Designation.', 'error');
+        return;
+      }
+      if (surveyDef.showRoles && !sel.selectedRole) {
+        showStatus('Please select a Role.', 'error');
+        return;
+      }
+      if (surveyDef.showClasses && sel.selectedClasses.length === 0) {
+        showStatus('Please select at least one Class.', 'error');
+        return;
+      }
+
       submitBtn.disabled = true;
       submitBtn.textContent = 'Uploading images...';
       showStatus('', '');
@@ -1308,6 +1449,9 @@
         surveyId: SURVEY_ID,
         responder: { email: verifiedEmail, emailVerifyToken: emailVerifyToken, mobile: '', whatsappSessionToken: waSessionToken },
         location: loc,
+        selectedDesignation: sel.selectedDesignation,
+        selectedRole: sel.selectedRole,
+        selectedClasses: sel.selectedClasses,
         answers: answers,
         staffCode: REGISTER_PREFILL_CODE // '' for every survey except a code-matched "Finish Registering" - see applyRegisterPrefill_
       };
