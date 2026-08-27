@@ -341,7 +341,7 @@ function buildSurveyDefinition_(surveyId) {
     // endpoints (RegisterCode.gs) whenever Show Location is ALSO on, same
     // re-narrow-on-change wiring "Finish Registering" already has, just
     // generalized to any survey instead of being Register-specific.
-    designationRoleOptions: (showDesignation || showRoles) ? getStaffTypeDesignationOptions_() : [], // RegisterCode.gs
+    designationRoleOptions: (showDesignation || showRoles) ? getAllSchoolDesignationOptions_() : [], // RegisterCode.gs - Schools-sheet-derived, consistent with the per-school narrowed list
     classOptions: showClasses ? ALL_CLASS_OPTIONS_ : [], // Utilities.gs
     requireVerification: requireVerification,
     locationHierarchy: getLocationHierarchy_(),

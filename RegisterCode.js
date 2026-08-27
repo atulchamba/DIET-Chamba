@@ -1152,6 +1152,43 @@ function getDesignationOptionsForSchool(schoolCode) {
 }
 
 /**
+ * Union of every School's own translated Designations - same per-school
+ * translate+filter logic as getDesignationOptionsForSchool above, just run
+ * across EVERY school on "Schools" and merged - the district-wide fallback
+ * for the general-purpose "Show Designation"/"Show Roles" survey toggles
+ * (buildSurveyDefinition_, SurveysCode.gs), shown before a specific School
+ * has narrowed it further.
+ *
+ * Deliberately reads from "Schools"'s own Designations column
+ * (buildSchoolsCategoryData_-populated, getSchoolsData_ - Utilities.gs)
+ * instead of re-scanning StaffTypeApprover directly
+ * (getStaffTypeDesignationOptions_ above - still used elsewhere: Builder's
+ * own "Who can access this survey" picker, and "Finish Registering"'s own
+ * Q_DESIGNATION/Q_ROLE questions, neither of which this replaces). This way
+ * the unfiltered list shown before picking a School and the narrowed list
+ * shown after (getDesignationOptionsForSchool) are guaranteed consistent
+ * with each other - both derived from the exact same Schools-sheet data,
+ * rather than two independently-computed lists that could drift apart if
+ * buildSchoolsCategoryData_ hasn't been re-run since StaffTypeApprover last
+ * changed.
+ */
+function getAllSchoolDesignationOptions_() {
+  const data = getSchoolsData_(); // Utilities.gs - cached
+  const seen = new Set();
+  const options = [];
+  Object.keys(data.infoByCode || {}).forEach(code => {
+    const info = data.infoByCode[code];
+    if (!info || !info.designations || !info.designations.length) return;
+    info.designations.forEach(staffType => {
+      if (EXCLUDED_STAFF_TYPES_.has(staffType)) return;
+      const label = translateStaffTypeToDesignation_(staffType, info.categoryCode);
+      if (label && !seen.has(label)) { seen.add(label); options.push(label); }
+    });
+  });
+  return options.sort((a, b) => a.localeCompare(b));
+}
+
+/**
  * PUBLIC (google.script.run) endpoint - Index.html calls this every time
  * the Location picker's School selection changes on "Finish Registering",
  * to restrict the "Classes You Teach" checkboxes to only the classes that
