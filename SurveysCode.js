@@ -573,99 +573,117 @@ function submitSurveyResponse(payload) {
   // the other big chunk of "saving a response feels slow". Now it's opened once.
   const sheet = getOrCreateSurveyResponseSheet_(payload.surveyId, def);
 
-  if (sheetHasResponseFrom_(sheet, email, whatsapp, requestedActingAs)) {
-    return { status: 'error', message: requestedActingAs
-      ? 'A response has already been submitted as "' + requestedActingAs + '" using this Email ID or WhatsApp Number.'
-      : 'A response to this survey has already been submitted using this Email ID or WhatsApp Number.' };
+  // Locked end-to-end (duplicate check through the append and the
+  // immediately-following staffCode write, which trusts getLastRow() to
+  // still mean "the row I just appended") - without this, two near-
+  // simultaneous submissions from the same responder (a double-click not
+  // fully caught by the client's button-disable, or a client retry after a
+  // perceived timeout) can both pass sheetHasResponseFrom_'s check before
+  // either has appended anything, producing two response rows for the same
+  // person instead of the one this check exists to guarantee.
+  const submitLock = LockService.getScriptLock();
+  try {
+    submitLock.waitLock(10000);
+  } catch (e) {
+    return { status: 'error', message: 'Another submission is being processed right now - please try again in a few seconds.' };
   }
+  try {
+    if (sheetHasResponseFrom_(sheet, email, whatsapp, requestedActingAs)) {
+      return { status: 'error', message: requestedActingAs
+        ? 'A response has already been submitted as "' + requestedActingAs + '" using this Email ID or WhatsApp Number.'
+        : 'A response to this survey has already been submitted using this Email ID or WhatsApp Number.' };
+    }
 
-  const mobile = payload.responder.mobile || '';
+    const mobile = payload.responder.mobile || '';
 
-  // The Designation/Role portion is matched to whichever layout THIS
-  // SPECIFIC sheet actually has - a response sheet created before
-  // Designation and Role were split into two columns still only has the
-  // single legacy "Responder Role" column, and must keep receiving data
-  // there; writing two values into what's really one column (or vice
-  // versa) would silently shift every column after it for every row,
-  // old and new alike. Checks for EITHER the current "Responder's
-  // Designation"/"Responder's Role" headers OR the older, unprefixed
-  // "Designation"/"Role" headers (from before this column-label rename) -
-  // a sheet created under either naming still gets recognized correctly.
-  // A brand-new response sheet always gets the current prefixed layout
-  // (see getOrCreateResponseTabInSpreadsheet_).
-  const sheetHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-  const row = [new Date(), email, mobile, whatsapp];
-  const hasTwoColumnLayout =
-    (sheetHeaders.includes("Responder's Designation") && sheetHeaders.includes("Responder's Role")) ||
-    (sheetHeaders.includes('Designation') && sheetHeaders.includes('Role'));
-  // The "Finish Registering" survey (RegisterCode.gs) is answered by
-  // someone with NO Designation/Role on file yet - getDesignationAndRoleForEmail_
-  // would just return blank for them (that's the whole point of "Pending
-  // Approval" - see CONFIG.COL_PENDING_APPROVAL, Utilities.gs). For THIS
-  // one survey, the responder's claimed Designation/Role are answers to its
-  // own questions, not roster metadata - using those instead is what lets
-  // VerifyCode.gs's existing "immediate senior" logic (which reads these
-  // exact columns) work unmodified for a person who isn't in the roster
-  // with a real role yet.
-  const isRegisterSurvey = payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID; // RegisterCode.gs
-  // Captured as arrays alongside the row's own string cells, so
-  // findApproversFor_ (VerifyCode.gs) below can reuse the EXACT same
-  // Designation/Role this response is actually being routed by, rather
-  // than recomputing it a second time (and risking the two falling out of
-  // sync with each other).
-  let finalDesignations = [];
-  let finalRoles = [];
-  if (hasTwoColumnLayout) {
-    if (isRegisterSurvey) {
-      finalDesignations = parseResponderRoleList_(answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || ''); // Utilities.gs
-      finalRoles = parseResponderRoleList_(answers[REGISTER_SURVEY_CONFIG.Q_ROLE] || '');
-      row.push(finalDesignations.join('; '), finalRoles.join('; '));
+    // The Designation/Role portion is matched to whichever layout THIS
+    // SPECIFIC sheet actually has - a response sheet created before
+    // Designation and Role were split into two columns still only has the
+    // single legacy "Responder Role" column, and must keep receiving data
+    // there; writing two values into what's really one column (or vice
+    // versa) would silently shift every column after it for every row,
+    // old and new alike. Checks for EITHER the current "Responder's
+    // Designation"/"Responder's Role" headers OR the older, unprefixed
+    // "Designation"/"Role" headers (from before this column-label rename) -
+    // a sheet created under either naming still gets recognized correctly.
+    // A brand-new response sheet always gets the current prefixed layout
+    // (see getOrCreateResponseTabInSpreadsheet_).
+    const sheetHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const row = [new Date(), email, mobile, whatsapp];
+    const hasTwoColumnLayout =
+      (sheetHeaders.includes("Responder's Designation") && sheetHeaders.includes("Responder's Role")) ||
+      (sheetHeaders.includes('Designation') && sheetHeaders.includes('Role'));
+    // The "Finish Registering" survey (RegisterCode.gs) is answered by
+    // someone with NO Designation/Role on file yet - getDesignationAndRoleForEmail_
+    // would just return blank for them (that's the whole point of "Pending
+    // Approval" - see CONFIG.COL_PENDING_APPROVAL, Utilities.gs). For THIS
+    // one survey, the responder's claimed Designation/Role are answers to its
+    // own questions, not roster metadata - using those instead is what lets
+    // VerifyCode.gs's existing "immediate senior" logic (which reads these
+    // exact columns) work unmodified for a person who isn't in the roster
+    // with a real role yet.
+    const isRegisterSurvey = payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID; // RegisterCode.gs
+    // Captured as arrays alongside the row's own string cells, so
+    // findApproversFor_ (VerifyCode.gs) below can reuse the EXACT same
+    // Designation/Role this response is actually being routed by, rather
+    // than recomputing it a second time (and risking the two falling out of
+    // sync with each other).
+    var finalDesignations = [];
+    var finalRoles = [];
+    if (hasTwoColumnLayout) {
+      if (isRegisterSurvey) {
+        finalDesignations = parseResponderRoleList_(answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || ''); // Utilities.gs
+        finalRoles = parseResponderRoleList_(answers[REGISTER_SURVEY_CONFIG.Q_ROLE] || '');
+        row.push(finalDesignations.join('; '), finalRoles.join('; '));
+      } else {
+        const dr = getDesignationAndRoleForEmail_(email); // Utilities.gs
+        finalDesignations = dr.designations;
+        finalRoles = dr.roles;
+        row.push(finalDesignations.join('; '), finalRoles.join('; '));
+      }
+    } else if (isRegisterSurvey) {
+      finalDesignations = parseResponderRoleList_(answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || '');
+      row.push(finalDesignations.join('; ')); // legacy single-column sheets
     } else {
-      const dr = getDesignationAndRoleForEmail_(email); // Utilities.gs
-      finalDesignations = dr.designations;
-      finalRoles = dr.roles;
-      row.push(finalDesignations.join('; '), finalRoles.join('; '));
+      finalRoles = responderRoles;
+      row.push(responderRoles.join('; ')); // legacy single-column sheets
     }
-  } else if (isRegisterSurvey) {
-    finalDesignations = parseResponderRoleList_(answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || '');
-    row.push(finalDesignations.join('; ')); // legacy single-column sheets
-  } else {
-    finalRoles = responderRoles;
-    row.push(responderRoles.join('; ')); // legacy single-column sheets
-  }
-  row.push(loc.block || '', loc.cluster || '', loc.school || '', loc.schoolCode || '');
-  def.questions.forEach(q => row.push(matchesRole_(q.audience, responderRoles) ? (answers[q.questionId] || '') : ''));
-  // Blank on submission - starts "Pending" until a senior verifier reviews
-  // it (see VerifyCode.gs). Matches the header's conditional trailing
-  // columns added in getOrCreateResponseTabInSpreadsheet_.
-  if (def.requireVerification) row.push('', '', '', '');
+    row.push(loc.block || '', loc.cluster || '', loc.school || '', loc.schoolCode || '');
+    def.questions.forEach(q => row.push(matchesRole_(q.audience, responderRoles) ? (answers[q.questionId] || '') : ''));
+    // Blank on submission - starts "Pending" until a senior verifier reviews
+    // it (see VerifyCode.gs). Matches the header's conditional trailing
+    // columns added in getOrCreateResponseTabInSpreadsheet_.
+    if (def.requireVerification) row.push('', '', '', '');
 
-  sheet.appendRow(row);
+    sheet.appendRow(row);
 
-  // Deliberately does NOT touch Responders here, even for "Finish
-  // Registering" - everything about this person (Name, Designation, Role,
-  // School, Subjects, Classes, just written above) lives ONLY in this
-  // response row until their immediate senior actually approves it. A
-  // Responders row is only ever created at that point, by
-  // approveRegistration_ (RegisterCode.gs, called from saveVerification in
-  // VerifyCode.gs) - not before, and not here. The optional admin FYI
-  // email is still sent from right here, though - it doesn't touch the
-  // roster, just a notification copy (see its own comment, RegisterCode.gs).
-  if (isRegisterSurvey) {
-    notifyAdminOfPendingRegistration_(email, answers[REGISTER_SURVEY_CONFIG.Q_NAME] || '', answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || '', loc.schoolCode || ''); // RegisterCode.gs
+    // Deliberately does NOT touch Responders here, even for "Finish
+    // Registering" - everything about this person (Name, Designation, Role,
+    // School, Subjects, Classes, just written above) lives ONLY in this
+    // response row until their immediate senior actually approves it. A
+    // Responders row is only ever created at that point, by
+    // approveRegistration_ (RegisterCode.gs, called from saveVerification in
+    // VerifyCode.gs) - not before, and not here. The optional admin FYI
+    // email is still sent from right here, though - it doesn't touch the
+    // roster, just a notification copy (see its own comment, RegisterCode.gs).
+    if (isRegisterSurvey) {
+      notifyAdminOfPendingRegistration_(email, answers[REGISTER_SURVEY_CONFIG.Q_NAME] || '', answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || '', loc.schoolCode || ''); // RegisterCode.gs
 
-    // Carries the National_Code from a "register <code> <name> <email>"
-    // match (see handleRegisterKeyword_/lookupTeacherByNationalCode_,
-    // Auth.gs/RegisterCode.gs) through to this response row - written into
-    // its OWN fixed column (RESPONDER_STAFF_CODE_COLUMN_, RegisterCode.gs)
-    // by header-name lookup, deliberately NOT as a survey question, since
-    // this survey's response sheet already exists and a new QUESTION would
-    // shift every later column's position - see REGISTER_SURVEY_CONFIG's
-    // comment. Blank/no-op for the plain "register email" path (no code).
-    if (payload.staffCode) {
-      const staffCodeCol = ensureResponderStaffCodeColumn_(sheet); // RegisterCode.gs
-      sheet.getRange(sheet.getLastRow(), staffCodeCol + 1).setValue(payload.staffCode);
+      // Carries the National_Code from a "register <code> <name> <email>"
+      // match (see handleRegisterKeyword_/lookupTeacherByNationalCode_,
+      // Auth.gs/RegisterCode.gs) through to this response row - written into
+      // its OWN fixed column (RESPONDER_STAFF_CODE_COLUMN_, RegisterCode.gs)
+      // by header-name lookup, deliberately NOT as a survey question, since
+      // this survey's response sheet already exists and a new QUESTION would
+      // shift every later column's position - see REGISTER_SURVEY_CONFIG's
+      // comment. Blank/no-op for the plain "register email" path (no code).
+      if (payload.staffCode) {
+        const staffCodeCol = ensureResponderStaffCodeColumn_(sheet); // RegisterCode.gs
+        sheet.getRange(sheet.getLastRow(), staffCodeCol + 1).setValue(payload.staffCode);
+      }
     }
+  } finally {
+    try { submitLock.releaseLock(); } catch (e) {}
   }
 
   CacheService.getScriptCache().remove('session_' + payload.responder.whatsappSessionToken);
