@@ -283,7 +283,7 @@ function getRoleScope_(email) {
     if (schoolCode) {
       schoolAssignments.push({
         schoolCode: schoolCode,
-        assignedClasses: idxClasses !== -1 ? parseResponderRoleList_(row[idxClasses]) : [],
+        assignedClasses: idxClasses !== -1 ? parseResponderRoleList_(row[idxClasses]).map(normalizeClassNum_) : [],
         assignedSubjects: idxSubjects !== -1 ? parseResponderRoleList_(row[idxSubjects]) : []
       });
     }
@@ -318,6 +318,37 @@ function getSchoolAssignment_(scope, schoolCode) {
 }
 
 /**
+ * Extracts/normalizes a class-number value for comparison - tolerant of an
+ * admin typing "Class 6" instead of the bare "6" in a Responders "Assigned
+ * Classes" cell: pulls out the first run of digits, so "6", " 6 ", "Class
+ * 6", "class-6" all normalize to the same "6" instead of silently failing
+ * an exact-string match (which otherwise locks a Teacher out of a class
+ * indistinguishably from "not assigned" - no error anywhere surfaces the
+ * mismatch). Falls back to the trimmed original string if no digits are
+ * found at all, rather than returning '' for every non-numeric value (which
+ * would make them all wrongly compare equal to each other).
+ */
+function normalizeClassNum_(v) {
+  const s = String(v === null || v === undefined ? '' : v).trim();
+  const m = s.match(/\d+/);
+  return m ? String(parseInt(m[0], 10)) : s;
+}
+
+/**
+ * True if classNum normalizes to a real class number within
+ * MARKS_CONFIG.MAX_CLASS. Checked once, at getMarksGrid/saveMarksGrid's
+ * entry points, for every role uniformly - guards against a garbage/out-of-
+ * range classNum (a stray value, or a School Head request, which unlike
+ * Teacher has no class-level restriction of its own to catch this in
+ * canEnter_) silently creating a junk Marks_Class<N> sheet via
+ * marksSheetName_.
+ */
+function isValidClassNum_(classNum) {
+  const n = parseInt(normalizeClassNum_(classNum), 10);
+  return Number.isInteger(n) && n >= 1 && n <= MARKS_CONFIG.MAX_CLASS;
+}
+
+/**
  * Checks whether a person's Assigned Subjects entry matches this subject -
  * accepts either the Subject Code or the Subject Name (case-insensitive),
  * since staff may fill in Responders with whichever is more natural to type
@@ -346,7 +377,7 @@ function canEnter_(scope, schoolCode, classNum, subjectCode, subjectName) {
   if (scopeHasRole_(scope, R.TEACHER)) {
     const assignment = getSchoolAssignment_(scope, schoolCode);
     if (!assignment) return false;
-    if (assignment.assignedClasses.length && !assignment.assignedClasses.includes(String(classNum))) return false;
+    if (assignment.assignedClasses.length && !assignment.assignedClasses.includes(normalizeClassNum_(classNum))) return false;
     if (subjectCode && !subjectMatchesAssigned_(assignment.assignedSubjects, subjectCode, subjectName)) return false;
     return true;
   }
@@ -1011,7 +1042,7 @@ function getClassSectionsForSchool(email, emailToken, whatsappToken, schoolCode)
   const assignedClasses = assignment ? assignment.assignedClasses : [];
   if (assignedClasses.length) {
     Object.keys(map).forEach(c => {
-      if (assignedClasses.indexOf(c) === -1) delete map[c];
+      if (assignedClasses.indexOf(normalizeClassNum_(c)) === -1) delete map[c];
     });
   }
   return { classSections: map, schoolCategoryCode: getSchoolCategoryCode_(schoolCode) || '' }; // RegisterCode.gs
@@ -1121,7 +1152,18 @@ function getDataSpreadsheetForSchool_(schoolCode) {
   const id = block ? getBlockDataMap_()[block.trim().toLowerCase()] : null;
   if (!id) return SpreadsheetApp.getActiveSpreadsheet(); // fallback: not yet onboarded
   if (!_openBlockSpreadsheets_[id]) {
-    _openBlockSpreadsheets_[id] = SpreadsheetApp.openById(id);
+    try {
+      _openBlockSpreadsheets_[id] = SpreadsheetApp.openById(id);
+    } catch (e) {
+      // Stale/deleted/access-revoked Block Spreadsheet ID - fall back to
+      // central storage for THIS request rather than letting an uncaught
+      // exception take down every Students/Marks request for the whole
+      // Block. Same graceful-fallback convention as the "not yet onboarded"
+      // case just above, and as getOrCreateSurveyResponseSheet_'s identical
+      // handling of a bad recorded external Spreadsheet ID.
+      Logger.log('getDataSpreadsheetForSchool_: BlockDataSheets spreadsheet ID "' + id + '" for Block "' + block + '" could not be opened - falling back to central spreadsheet: ' + e);
+      _openBlockSpreadsheets_[id] = SpreadsheetApp.getActiveSpreadsheet();
+    }
   }
   return _openBlockSpreadsheets_[id];
 }
@@ -1253,6 +1295,11 @@ function getMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, se
       scope.roles.join(', ') + '], School Code(s)="' + scope.schoolAssignments.map(a => a.schoolCode).join(', ') + '", Block(s)="' + scope.blocks.join(', ') +
       '". If School Code/Block above look blank when they shouldn\'t, check the Responders column headers match exactly: "School Code", "Block".');
   }
+  // Checked once here, for every role uniformly (School Head has no
+  // class-level restriction in canEnter_ to catch this otherwise) - a
+  // garbage/out-of-range classNum would otherwise silently create a junk
+  // Marks_Class<N> sheet via marksSheetName_ instead of failing loudly.
+  if (!isValidClassNum_(classNum)) throw new Error('Invalid class: "' + classNum + '" (must be 1-' + MARKS_CONFIG.MAX_CLASS + ').');
 
   const exam = getActiveExams().find(x => x.examId === examId);
   if (!exam) throw new Error('Exam not found or not active.');
@@ -1335,6 +1382,8 @@ function getMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, se
  */
 function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, section, examId, edits) {
   const scope = requireVerifiedScope_(email, emailToken, whatsappToken);
+  // Same check as getMarksGrid's entry point - see its comment.
+  if (!isValidClassNum_(classNum)) return { status: 'error', message: 'Invalid class: "' + classNum + '" (must be 1-' + MARKS_CONFIG.MAX_CLASS + ').' };
 
   const exam = getActiveExams().find(x => x.examId === examId);
   if (!exam) return { status: 'error', message: 'Exam not found or not active.' };

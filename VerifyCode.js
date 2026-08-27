@@ -166,6 +166,17 @@ function buildResponderRosterByEmail_() {
   values.slice(CONFIG.HEADER_ROW).forEach(r => {
     const rEmail = String(r[idxEmail] || '').trim().toLowerCase();
     if (!rEmail) return;
+    // Excludes mintTestLogin's throwaway rows (Auth.gs - always
+    // "test.login+...@test.invalid", a domain reserved by RFC 2606 for
+    // exactly this, so this can never collide with a real responder's
+    // address) from ever being discovered as a candidate approver here.
+    // Doesn't affect a tester's own ability to log in and act on THEIR OWN
+    // eligible pending items - the acting verifier's identity comes from
+    // getRoleScope_ (getVerifierIdentity_), not this roster; this only
+    // keeps a forgotten test row from silently counting as a genuine
+    // "someone holds this post" signal for escalation, or being listed to
+    // a real responder as who's reviewing their submission.
+    if (rEmail.endsWith('@test.invalid')) return;
     if (idxPendingApproval !== -1 && parseYesNo_(r[idxPendingApproval], false)) return; // self-registered, not yet reviewed - can't approve anyone yet either
     if (!byEmail[rEmail]) byEmail[rEmail] = { email: rEmail, name: '', designations: [], roles: [], blocks: [], schoolCodes: [] };
     const entry = byEmail[rEmail];
@@ -217,6 +228,18 @@ function resolveEffectiveApproverDesignations_(byEmail, responderDesignations, r
     currentDesignations = approverDesignations;
     currentRoles = [];
   }
+  // Hit the hop cap without ever finding a non-self candidate - either a
+  // genuine StaffTypeApprover cycle (row A's approver is B, B's is A, ...)
+  // or just a deep chain that legitimately never resolves. Logged so this
+  // is distinguishable, in the Executions log, from "nothing configured at
+  // all" (the ordinary approverDesignations.length === 0 case above) -
+  // otherwise a real routing misconfiguration looks identical to a normal,
+  // tolerated "unfilled post" outcome and nobody would ever notice it needs
+  // a StaffTypeApprover fix.
+  Logger.log('resolveEffectiveApproverDesignations_: hit MAX_APPROVER_ESCALATION_HOPS_ (' + MAX_APPROVER_ESCALATION_HOPS_ +
+    ') without finding a non-self approver for responder "' + responderEmail + '" (School Code "' + responderSchoolCode +
+    '") - check StaffTypeApprover for a self-referencing or cyclic Approver chain starting from Designation/Role: ' +
+    JSON.stringify(responderDesignations) + ' / ' + JSON.stringify(responderRoles));
   return [];
 }
 
@@ -265,6 +288,40 @@ function findApproversFor_(designations, roles, block, schoolCode, email) {
   });
 
   return approvers;
+}
+
+/**
+ * Optional safety net (reuses the same SELF_REGISTER_NOTIFY_EMAIL Script
+ * Property notifyAdminOfPendingRegistration_ uses, RegisterCode.gs) - fires
+ * whenever a Require-Verification response resolves to ZERO eligible
+ * approvers (findApproversFor_ returned []), for ANY survey, not just
+ * "Finish Registering". Without this, a response with no eligible approver
+ * - most commonly a Responders row with a blank/wrong School Code (this
+ * project has documented history of exactly that data gap), or a
+ * StaffTypeApprover escalation hop-cap/cycle exhaustion (see
+ * resolveEffectiveApproverDesignations_'s log line for that case) - sits
+ * Pending forever with nobody ever notified, since Verify's own pending-list
+ * logic has no eligible verifier to surface it to in the first place. Silent
+ * no-op if the property isn't set, same convention as every other optional
+ * admin-notify feature here.
+ */
+function notifyAdminOfUnroutableResponse_(surveyId, email, designationOrRole, schoolCode) {
+  const notifyEmail = PropertiesService.getScriptProperties().getProperty('SELF_REGISTER_NOTIFY_EMAIL');
+  if (!notifyEmail) return;
+  try {
+    MailApp.sendEmail({
+      to: notifyEmail,
+      subject: 'Unroutable response - no eligible approver (' + CONFIG.APP_TITLE + ')',
+      body: 'A response to survey "' + surveyId + '" has no eligible approver and will sit Pending indefinitely unless someone reviews it by hand:\n\n' +
+        'Email: ' + email + '\nDesignation/Role: ' + (designationOrRole || '(none)') + '\nSchool Code: ' + (schoolCode || '(none given)') + '\n\n' +
+        'This usually means either a blank/wrong School Code on this responder, or nobody in Responders currently holds ' +
+        'the Designation StaffTypeApprover routes this to within their location coverage - check the Executions log for a ' +
+        'more specific reason if resolveEffectiveApproverDesignations_ logged one. Open the response directly in its ' +
+        'response spreadsheet to review/approve it manually in the meantime.'
+    });
+  } catch (e) {
+    Logger.log('notifyAdminOfUnroutableResponse_ failed: ' + e);
+  }
 }
 
 /**

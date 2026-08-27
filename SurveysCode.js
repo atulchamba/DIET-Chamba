@@ -707,11 +707,17 @@ function submitSurveyResponse(payload) {
   // coverage" rule Verify's own pending-list logic uses, just run in
   // reverse (findApproversFor_, VerifyCode.gs). Only meaningful for a
   // Require-Verification survey; [] (nobody currently qualifies - an
-  // unfilled post, or a misconfigured Hierarchy) is a normal, silently
-  // tolerated outcome, same as it already is for Verify's own routing.
+  // unfilled post, or a misconfigured Hierarchy) is a normal, tolerated
+  // outcome, same as it already is for Verify's own routing - but silent
+  // toleration on its own leaves nobody ever notified that THIS specific
+  // response needs manual attention, so notifyAdminOfUnroutableResponse_
+  // sends an optional FYI when that happens (see its own comment).
   const approvers = def.requireVerification
     ? findApproversFor_(finalDesignations, finalRoles, loc.block, loc.schoolCode, email) // VerifyCode.gs
     : [];
+  if (def.requireVerification && approvers.length === 0) {
+    notifyAdminOfUnroutableResponse_(payload.surveyId, email, finalDesignations.concat(finalRoles).join('; '), loc.schoolCode || ''); // VerifyCode.gs
+  }
 
   return { status: 'success', approvers: approvers };
 }

@@ -173,6 +173,7 @@ function getWhatsAppNumberMap_() {
 
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.RESPONDERS_SHEET_NAME);
   const map = {};
+  const ambiguousPhones = [];
   if (sheet) {
     const values = sheet.getDataRange().getValues();
     const headers = values[CONFIG.HEADER_ROW - 1];
@@ -184,12 +185,27 @@ function getWhatsAppNumberMap_() {
         const phone = normalizePhone_(r[idxWhatsApp]);
         const email = String(r[idxEmail] || '').trim().toLowerCase();
         if (!phone || !email) return;
-        if (!map[phone]) { // first row wins if a number somehow appears more than once
+        if (!map[phone]) {
           map[phone] = { email: email, schoolCode: idxSchool !== -1 ? String(r[idxSchool] || '').trim() : '' };
+        } else if (map[phone].email !== email) {
+          // Same WhatsApp number recorded against two DIFFERENT emails -
+          // genuinely ambiguous, not the normal "one row per teacher-per-
+          // school" multi-school case (same phone AND same email on more
+          // than one row, which is expected and fine). This project has
+          // documented history of duplicate/pasted rows in Responders
+          // producing exactly this. Silently picking whichever row came
+          // first would authenticate "mydata" as the WRONG person - a real
+          // identity mix-up, not just a cosmetic data-quality issue - so
+          // fail closed instead: mark it ambiguous below rather than guess.
+          ambiguousPhones.push(phone);
         }
       });
     }
   }
+  ambiguousPhones.forEach(phone => {
+    Logger.log('getWhatsAppNumberMap_: WhatsApp number ending ' + phone + ' is recorded against more than one different email in Responders - refusing to auto-match it via "mydata" until the duplicate row(s) are fixed.');
+    map[phone] = { ambiguous: true };
+  });
   try { cache.put(cacheKey, JSON.stringify(map), CONFIG.CACHE_SECONDS); } catch (e) {}
   return map;
 }
@@ -290,6 +306,8 @@ function issueDeviceToken(email, emailVerifyToken, whatsappSessionToken) {
   if (!waSession) {
     return { status: 'error', message: 'WhatsApp not verified.' };
   }
+
+  ensureDeviceTokenCleanupTriggerInstalled_();
 
   const token = Utilities.getUuid();
   const sheet = getOrCreateDeviceTokensSheet_();
@@ -407,6 +425,28 @@ function installDeviceTokenCleanupTrigger() {
   Logger.log('installDeviceTokenCleanupTrigger: daily trigger installed (runs around 3am).');
 }
 
+/**
+ * Self-healing fallback for installDeviceTokenCleanupTrigger, called from
+ * issueDeviceToken below - so DeviceTokens still gets a working cleanup
+ * trigger even if nobody ever ran the manual step above. Only actually
+ * calls ScriptApp.getProjectTriggers()/installDeviceTokenCleanupTrigger()
+ * ONCE (a real API call, not free) by remembering success in a Script
+ * Property; every later issueDeviceToken call just checks that cheap flag
+ * and returns immediately. Failures (e.g. this execution context somehow
+ * lacks the trigger-creation scope) are logged and swallowed - this must
+ * never block the actual device-token issuance it's piggybacking on.
+ */
+function ensureDeviceTokenCleanupTriggerInstalled_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('DEVICE_TOKEN_CLEANUP_TRIGGER_INSTALLED') === '1') return;
+  try {
+    installDeviceTokenCleanupTrigger();
+    props.setProperty('DEVICE_TOKEN_CLEANUP_TRIGGER_INSTALLED', '1');
+  } catch (e) {
+    Logger.log('ensureDeviceTokenCleanupTriggerInstalled_ failed (will retry on a later call): ' + e);
+  }
+}
+
 const OTP_RATE_LIMIT = {
   MAX_ATTEMPTS: 3,       // the 3rd attempt is blocked, not the 4th - "clicking three times" is what triggers the block
   BLOCK_SECONDS: 600,    // 10 minutes
@@ -460,6 +500,33 @@ function checkAndRecordOtpAttempt_(purposePrefix, identifier) {
 
   try { cache.put(attemptsKey, String(attempts), OTP_RATE_LIMIT.WINDOW_SECONDS); } catch (e) {}
   return { blocked: false };
+}
+
+/**
+ * Un-does checkAndRecordOtpAttempt_'s attempt-increment for ONE call, when
+ * the thing that attempt was gating - actually sending the email via
+ * sendRoutedEmail_ - turned out to fail for infrastructure reasons (Block
+ * relay AND central MailApp both down) rather than user error. Without
+ * this, a blameless user can burn through their whole attempt budget and
+ * land in the 10-minute block purely because of a transient sending outage,
+ * with no real attempt of theirs having actually delivered anything. Only
+ * ever relevant for a non-blocked attempt (checkAndRecordOtpAttempt_ never
+ * calls sendRoutedEmail_ in the first place for the attempt that trips the
+ * block itself, so there's nothing to refund in that case). Safe no-op if
+ * the attempts key already expired or was never set.
+ */
+function refundOtpAttempt_(purposePrefix, identifier) {
+  const cache = CacheService.getScriptCache();
+  const key = String(identifier || '').trim().toLowerCase();
+  const attemptsKey = purposePrefix + '_attempts_' + key;
+  try {
+    const current = Number(cache.get(attemptsKey) || '0');
+    if (current <= 1) {
+      cache.remove(attemptsKey);
+    } else {
+      cache.put(attemptsKey, String(current - 1), OTP_RATE_LIMIT.WINDOW_SECONDS);
+    }
+  } catch (e) {}
 }
 
 // ============================================================
@@ -521,6 +588,12 @@ function handleMyDataKeyword_(phone) {
 
   const map = getWhatsAppNumberMap_();
   const matched = map[normalizedPhone];
+  if (matched && matched.ambiguous) {
+    sendSessionMessage_(phone,
+      'This WhatsApp number is linked to more than one account in our records, so we can\'t safely tell which one is yours. ' +
+      'Please contact Atul Mahajan, DIET Chamba @ 78762 48058 to get this fixed.');
+    return jsonOut_({ ok: true, note: 'mydata: ambiguous number' });
+  }
   if (!matched) {
     sendSessionMessage_(phone,
       'This WhatsApp number is not registered for ' + CONFIG.APP_TITLE + '. ' +
@@ -543,6 +616,7 @@ function handleMyDataKeyword_(phone) {
     '\n\nThis link stays active for ' + CONTINUE_LINK_VALID_HOURS + ' hours, and you can use it more than once during that time.\n\n' +
     'If you did not request this, you can ignore this email.'
   );
+  if (!emailSent) refundOtpAttempt_('mydata_keyword', normalizedPhone); // infra failure, not user error - see refundOtpAttempt_'s comment
 
   sendSessionMessage_(phone, emailSent
     ? 'Thanks! We recognized your WhatsApp number. Check your registered email (' + matched.email + ') for a link to continue.'
@@ -679,6 +753,7 @@ function handleRegisterKeyword_(phone, argText) {
     '\n\nThis link stays active for ' + CONTINUE_LINK_VALID_HOURS + ' hours, and you can use it more than once during that time.\n\n' +
     'If you did not request this, you can ignore this email.'
   );
+  if (!emailSent) refundOtpAttempt_('register_keyword', normalizedPhone); // infra failure, not user error - see refundOtpAttempt_'s comment
 
   sendSessionMessage_(phone, emailSent
     ? 'Thanks! Check ' + email + ' for a link to verify and finish your registration. Your concerned senior will review it before your account is fully activated.'

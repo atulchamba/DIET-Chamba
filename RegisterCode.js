@@ -861,6 +861,70 @@ function normalizeToStaffType_(value, schoolCategoryCode) {
 }
 
 /**
+ * Diagnostic only - run manually from the editor's function dropdown (no
+ * trailing underscore, so it's pickable there) after editing
+ * StaffTypeApprover. Checks the one invariant normalizeToStaffType_'s
+ * label-collision handling silently depends on (see its own comment): if
+ * two different Staff_Types under the SAME School_Category_Code translate
+ * to the same display label (getStaffTypeLabel_), they must currently share
+ * the same Approver - otherwise normalizeToStaffType_ picks whichever one
+ * getStaffTypesForCategory_ happens to return first, silently misrouting
+ * anyone whose self-claim resolves to the "wrong" one of the two. This does
+ * nothing on its own (no automatic fix - the whole point is a sheet edit is
+ * needed); it only reports every violation found, so a routing table change
+ * that breaks the invariant gets caught here instead of manifesting later
+ * as an unexplained wrong-approver report.
+ */
+function checkStaffTypeApproverLabelCollisions() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
+  if (!sheet) { Logger.log('checkStaffTypeApproverLabelCollisions: "' + STAFF_TYPE_APPROVER_SHEET_ + '" sheet not found.'); return; }
+
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0] || [];
+  const idxCat = headers.indexOf('School_Category_Code');
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type'); // Markscode.gs
+  const idxApprover = findColumnIndexCI_(headers, 'Approver');
+  if (idxCat === -1 || idxStaffType === -1 || idxApprover === -1) {
+    Logger.log('checkStaffTypeApproverLabelCollisions: missing one of School_Category_Code/Staff Type/Approver columns.');
+    return;
+  }
+
+  // { categoryCode: { label: { staffType: approver } } }
+  const byCategory = {};
+  values.slice(1).forEach(r => {
+    const cat = normalizeCode_(r[idxCat]); // Markscode.gs
+    const st = String(r[idxStaffType] || '').trim();
+    const approver = String(r[idxApprover] || '').trim();
+    if (!cat || !st) return;
+    const label = getStaffTypeLabel_(st, cat);
+    if (!byCategory[cat]) byCategory[cat] = {};
+    if (!byCategory[cat][label]) byCategory[cat][label] = {};
+    byCategory[cat][label][st] = approver;
+  });
+
+  const problems = [];
+  Object.keys(byCategory).forEach(cat => {
+    Object.keys(byCategory[cat]).forEach(label => {
+      const staffTypesToApprover = byCategory[cat][label];
+      const staffTypes = Object.keys(staffTypesToApprover);
+      if (staffTypes.length < 2) return;
+      const approvers = new Set(staffTypes.map(st => staffTypesToApprover[st]));
+      if (approvers.size > 1) {
+        problems.push('Category "' + cat + '", label "' + label + '": Staff_Types ' + JSON.stringify(staffTypes) +
+          ' share this label but have DIFFERENT Approvers (' + JSON.stringify(Array.from(approvers)) +
+          ') - normalizeToStaffType_ can only pick ONE of these for a self-claim of "' + label + '", silently misrouting whichever one it doesn\'t pick.');
+      }
+    });
+  });
+
+  if (problems.length === 0) {
+    Logger.log('checkStaffTypeApproverLabelCollisions: no problems found - every label shared by more than one Staff_Type within the same category currently routes to the same Approver.');
+  } else {
+    Logger.log('checkStaffTypeApproverLabelCollisions: found ' + problems.length + ' problem(s):\n' + problems.join('\n'));
+  }
+}
+
+/**
  * Distinct human-readable Designation strings, derived from every distinct
  * (School_Category_Code, Staff_Type) row in "StaffTypeApprover". Teachers-
  * sheet-coded Staff_Types (e.g. "6-Principal") are translated via

@@ -274,6 +274,7 @@ function getSchoolsData_() {
 
   const tree = {};
   const infoByCode = {};
+  const invisibleSchools = [];
   values.slice(CONFIG.HEADER_ROW).forEach(r => {
     const blockNameAndCode = String(r[idx['Block_Name_&_Code']] || '').trim();
     const block = blockNameAndCode.replace(/\s*\([^()]*\)\s*$/, '').trim(); // "KIANI (020107)" -> "KIANI"
@@ -285,6 +286,17 @@ function getSchoolsData_() {
       if (!tree[block]) tree[block] = {};
       if (!tree[block][cluster]) tree[block][cluster] = [];
       if (school) tree[block][cluster].push({ name: school, code: code });
+    } else if (code) {
+      // A blank Block or Cluster drops this school from the LocationPicker
+      // cascade entirely (permanently unselectable there), but it still
+      // gets an infoByCode entry below - so School-Code-keyed lookups
+      // (getSchoolMeta_, canView_, Marks Collection generally) still "know"
+      // this school and would happily accept a request for it, just via a
+      // path other than the picker (e.g. a Responders row with this School
+      // Code already on file). Logged so an admin fixing bad Sheet1 data
+      // has a concrete signal pointing at exactly which row needs a
+      // Block/Cluster filled in, instead of this being silently invisible.
+      invisibleSchools.push(school || code);
     }
 
     if (code) {
@@ -296,6 +308,9 @@ function getSchoolsData_() {
       };
     }
   });
+  if (invisibleSchools.length) {
+    Logger.log('getSchoolsData_: ' + invisibleSchools.length + ' school(s) have a blank Block or Cluster and are missing from the LocationPicker cascade (but still resolvable by School Code elsewhere): ' + invisibleSchools.join(', '));
+  }
 
   const result = { tree: tree, infoByCode: infoByCode };
   try { cache.put('schools_data_v1', JSON.stringify(result), CONFIG.CACHE_SECONDS); } catch (e) {}
