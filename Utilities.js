@@ -501,6 +501,16 @@ function parseResponderRoleList_(v) {
   return String(v || '').split(';').map(s => s.trim()).filter(Boolean);
 }
 
+/** Minimal HTML-escaping for server-rendered plain-text messages (confirmEmailChange_'s landing page, etc. - SurveysCode.gs) - Apps Script has no built-in equivalent to Index.html's own client-side escapeHtml. */
+function escapeHtmlServer_(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('Survey Engine')

@@ -175,6 +175,17 @@ function doGet(e) {
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
 
+  if (app === 'changeemail') {
+    const token = (e && e.parameter && e.parameter.continue) ? String(e.parameter.continue).trim() : '';
+    const result = confirmEmailChange_(token); // Auth.gs
+    return HtmlService.createHtmlOutput(
+      '<html><body style="font-family:sans-serif;max-width:480px;margin:60px auto;text-align:center;padding:0 20px;">' +
+      '<h2>' + escapeHtmlServer_(CONFIG.APP_TITLE) + '</h2>' + // Utilities.gs
+      '<p>' + escapeHtmlServer_(result.message) + '</p>' +
+      '</body></html>'
+    ).setTitle(CONFIG.APP_TITLE);
+  }
+
   if (app === 'verify') {
     const verifyTemplate = HtmlService.createTemplateFromFile('Verify');
     verifyTemplate.baseUrl = ScriptApp.getService().getUrl();

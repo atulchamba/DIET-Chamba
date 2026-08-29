@@ -763,6 +763,149 @@ function handleRegisterKeyword_(phone, argText) {
 }
 
 /**
+ * "changeemail <newemail>" - lets an already-registered responder change
+ * the email on their Responders row(s) themselves, instead of an admin
+ * editing the sheet by hand. Uses the same two-factor trust the rest of
+ * this project already relies on: the request must come from a WhatsApp
+ * number that's ALREADY on file (proving "you are this person" - same
+ * check "mydata" uses), and the change only actually takes effect once
+ * they click a confirmation link sent to the NEW address (proving they
+ * control it) - see confirmEmailChange_ below, which does the actual
+ * Responders update. Deliberately its own keyword rather than a "mydata"
+ * sub-option, same reasoning as handleRegisterKeyword_'s own comment on
+ * staying separate.
+ */
+function handleChangeEmailKeyword_(phone, argText) {
+  const normalizedPhone = normalizePhone_(phone);
+  const rateLimit = checkAndRecordOtpAttempt_('changeemail_keyword', normalizedPhone);
+  if (rateLimit.blocked) {
+    sendSessionMessage_(phone, rateLimit.message);
+    return jsonOut_({ ok: true, note: 'rate limited' });
+  }
+
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const newEmail = String(argText || '').trim().toLowerCase();
+  if (!EMAIL_RE.test(newEmail)) {
+    sendSessionMessage_(phone, 'Please message: changeemail youremail@example.com');
+    return jsonOut_({ ok: true, note: 'changeemail: invalid email format' });
+  }
+
+  const map = getWhatsAppNumberMap_();
+  const matched = map[normalizedPhone];
+  if (matched && matched.ambiguous) {
+    sendSessionMessage_(phone,
+      'This WhatsApp number is linked to more than one account in our records, so we can\'t safely tell which one is yours. ' +
+      'Please contact Atul Mahajan, DIET Chamba @ 78762 48058 to get this fixed.');
+    return jsonOut_({ ok: true, note: 'changeemail: ambiguous number' });
+  }
+  if (!matched) {
+    sendSessionMessage_(phone,
+      'This WhatsApp number is not registered for ' + CONFIG.APP_TITLE + '. ' +
+      'To register yourself, message: register youremail@example.com');
+    return jsonOut_({ ok: true, note: 'changeemail: unrecognized number' });
+  }
+  if (newEmail === matched.email) {
+    sendSessionMessage_(phone, 'That\'s already your registered email - nothing to change.');
+    return jsonOut_({ ok: true, note: 'changeemail: same as current email' });
+  }
+  if (isEmailAlreadyRegistered_(newEmail)) { // RegisterCode.gs
+    sendSessionMessage_(phone, 'That email is already registered to a different account. Please contact Atul Mahajan, DIET Chamba @ 78762 48058 if you believe this is a mistake.');
+    return jsonOut_({ ok: true, note: 'changeemail: new email already registered' });
+  }
+
+  const token = Utilities.getUuid();
+  CacheService.getScriptCache().put(
+    'email_change_' + token,
+    JSON.stringify({ oldEmail: matched.email, newEmail: newEmail, phone: phone }),
+    CONTINUE_LINK_VALID_HOURS * 60 * 60
+  );
+
+  const block = matched.schoolCode ? getSchoolMeta_(matched.schoolCode).block : ''; // MarksCode.gs
+  const link = ScriptApp.getService().getUrl() + '?app=changeemail&continue=' + encodeURIComponent(token);
+  const emailSent = sendRoutedEmail_(block, newEmail,
+    'Confirm your new email for ' + CONFIG.APP_TITLE,
+    'Tap this link to confirm this is your new email and finish updating your registration:\n\n' + link +
+    '\n\nThis link stays active for ' + CONTINUE_LINK_VALID_HOURS + ' hours. Your registered email stays unchanged until you tap it.\n\n' +
+    'If you did not request this, you can ignore this email - your account is not affected.'
+  );
+  if (!emailSent) refundOtpAttempt_('changeemail_keyword', normalizedPhone); // infra failure, not user error - see refundOtpAttempt_'s comment
+
+  sendSessionMessage_(phone, emailSent
+    ? 'Thanks! We\'ve sent a confirmation link to ' + newEmail + '. Tap it to finish updating your email.'
+    : 'We recognized your WhatsApp number, but could not send the confirmation email right now. Please try again in a moment.');
+
+  return jsonOut_({ ok: true, note: emailSent ? 'changeemail: confirmation email sent' : 'changeemail: email send failed' });
+}
+
+/**
+ * Consumes the one-time link handleChangeEmailKeyword_ sends to the NEW
+ * email address - clicking it is the second factor that actually proves
+ * ownership of that inbox (the first factor, the WhatsApp number already
+ * being on file, was already checked before this link was ever sent).
+ * Updates every Responders row matching oldEmail (normally just one, per
+ * the one-row-per-email rule - see isEmailAlreadyRegistered_,
+ * RegisterCode.gs - but a legacy multi-row responder gets all of theirs
+ * updated together rather than left inconsistent). Single-use: the cache
+ * entry is removed as soon as the swap happens (or is found to have
+ * already happened), so a stale/reused link reports back cleanly instead
+ * of trying to redo an already-done change. Called from doGet's
+ * ?app=changeemail route (SurveysCode.gs), which renders whatever message
+ * this returns on a small plain landing page.
+ */
+function confirmEmailChange_(token) {
+  if (!token) return { ok: false, message: 'This link is missing its confirmation code.' };
+  const cache = CacheService.getScriptCache();
+  const key = 'email_change_' + token;
+  const raw = cache.get(key);
+  if (!raw) {
+    return { ok: false, message: 'This link has expired or was already used. If you still need to change your email, message "changeemail youremail@example.com" from your registered WhatsApp number again.' };
+  }
+
+  const data = JSON.parse(raw);
+  const oldEmail = String(data.oldEmail || '').trim().toLowerCase();
+  const newEmail = String(data.newEmail || '').trim().toLowerCase();
+  if (!oldEmail || !newEmail) return { ok: false, message: 'This link is malformed.' };
+
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.RESPONDERS_SHEET_NAME);
+  if (!sheet) return { ok: false, message: 'Responders sheet not found.' };
+
+  const values = sheet.getDataRange().getValues();
+  const headers = values[CONFIG.HEADER_ROW - 1];
+  const idxEmail = headers.indexOf(CONFIG.COL_EMAIL);
+  if (idxEmail === -1) return { ok: false, message: 'Responders sheet is missing an Email column.' };
+
+  const matchingRowNums = [];
+  values.slice(CONFIG.HEADER_ROW).forEach((r, i) => {
+    if (String(r[idxEmail] || '').trim().toLowerCase() === oldEmail) matchingRowNums.push(CONFIG.HEADER_ROW + i + 1);
+  });
+
+  if (matchingRowNums.length === 0) {
+    // Nothing left under oldEmail - most likely a repeat click on a link
+    // whose swap already succeeded. Treat that as an idempotent success
+    // rather than an error; only report failure if newEmail isn't on file
+    // either (genuinely nothing to confirm any more).
+    const alreadyDone = values.slice(CONFIG.HEADER_ROW).some(r => String(r[idxEmail] || '').trim().toLowerCase() === newEmail);
+    cache.remove(key);
+    return alreadyDone
+      ? { ok: true, message: 'Your email has already been updated to ' + newEmail + '.' }
+      : { ok: false, message: 'We could not find your original registration any more. Please contact Atul Mahajan, DIET Chamba @ 78762 48058.' };
+  }
+
+  // Re-checked here (not just at request time) in case newEmail got taken
+  // by someone else in the time since the confirmation link was sent.
+  if (isEmailAlreadyRegistered_(newEmail)) { // RegisterCode.gs
+    return { ok: false, message: 'That email is already registered to a different account. Please contact Atul Mahajan, DIET Chamba @ 78762 48058 to resolve this.' };
+  }
+
+  matchingRowNums.forEach(rowNum => sheet.getRange(rowNum, idxEmail + 1).setValue(newEmail));
+  cache.remove(key);
+  clearAllCaches(); // Utilities.gs
+  clearMarksCaches(); // Markscode.gs - same reasoning as mintTestLogin's own post-write cache clear
+
+  return { ok: true, message: 'Your email has been updated to ' + newEmail + '. You can message "mydata" from WhatsApp any time using your new email on file.' };
+}
+
+/**
  * Splits the text after "register " into either the plain email-only form
  * or the code+name+email form - returns { email } or { code, name, email },
  * or null if it matches neither shape.
@@ -895,6 +1038,12 @@ function doPost(e) {
     const registerMatch = /^register\s+(.+)$/i.exec(parsed.text.trim());
     if (registerMatch) {
       return handleRegisterKeyword_(parsed.phone, registerMatch[1].trim());
+    }
+
+    // "changeemail <newemail>" - see handleChangeEmailKeyword_.
+    const changeEmailMatch = /^changeemail\s+(.+)$/i.exec(parsed.text.trim());
+    if (changeEmailMatch) {
+      return handleChangeEmailKeyword_(parsed.phone, changeEmailMatch[1].trim());
     }
 
     return jsonOut_({ ok: true, note: 'message did not match any recognized keyword' });
