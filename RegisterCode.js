@@ -1105,15 +1105,37 @@ function getDesignationOptionsForSchool(schoolCode) {
 }
 
 /**
- * PUBLIC (google.script.run) endpoint - same per-school narrowed
- * Designation/Role list as getDesignationOptionsForSchool above, but with
- * ADMIN_DESIGNATION_OPTIONS_ (Super User, etc.) always unioned in too.
- * Used ONLY by the general-purpose "Show Designation"/"Show Roles"
- * selectors (refreshSelectedDesignationRoleForSchool_, Index.html) - NOT
- * "Finish Registering"'s own Q_DESIGNATION/Q_ROLE narrowing (still calls
- * getDesignationOptionsForSchool directly), since a self-registrant
- * picking a specific School genuinely isn't claiming a district-wide
- * administrative post there.
+ * "17-JBT" -> "JBT", "12-PTA" -> "PTA", "16-TGT (ART)" -> "TGT (ART)" - just
+ * the leading numeric Staff_Type code and its dash stripped, nothing else.
+ * Deliberately NOT translateStaffTypeToDesignation_ (no grouping multiple
+ * codes under one label, no category-5 Principal special case, no
+ * EXCLUDED_STAFF_TYPES_ filtering) - used only by the general-purpose
+ * "Show Designation"/"Show Roles" selectors below (2026-08-29), which want
+ * every raw code shown as its own distinct, literal option instead of
+ * translated/grouped/filtered the way "Finish Registering"'s own
+ * Q_DESIGNATION/Q_ROLE (getDesignationOptionsForSchool above,
+ * getStaffTypeDesignationOptions_ elsewhere) still are.
+ */
+function stripStaffTypeCode_(staffType) {
+  return String(staffType || '').trim().replace(/^\d+-/, '');
+}
+
+/**
+ * PUBLIC (google.script.run) endpoint - per-school Designation/Role list
+ * for the general-purpose "Show Designation"/"Show Roles" selectors
+ * (refreshSelectedDesignationRoleForSchool_, Index.html) - NOT "Finish
+ * Registering"'s own Q_DESIGNATION/Q_ROLE narrowing (that still calls
+ * getDesignationOptionsForSchool above, unchanged: translated, grouped,
+ * and excludes community/governance codes, since a self-registrant is
+ * claiming their own employed teaching post there). This one shows every
+ * raw code on the school's own Designations list as its own option
+ * (stripStaffTypeCode_ above) - no grouping, no filtering, no category-5
+ * Principal special case - plus ADMIN_DESIGNATION_OPTIONS_ (Super User)
+ * unioned in, same as before.
+ *
+ * Reads getSchoolInfo_ directly rather than reusing
+ * getDesignationOptionsForSchool, since that function's translate+filter
+ * behavior is exactly what this one deliberately skips.
  *
  * Needed because Location resolves (and narrows this dropdown) almost
  * immediately on page load - even for the "unfiltered, before a School is
@@ -1126,8 +1148,12 @@ function getDesignationOptionsForSchool(schoolCode) {
  * always proceeds rather than failing open and leaving a stale list.
  */
 function getSelectorDesignationOptionsForSchool(schoolCode) {
-  const base = getDesignationOptionsForSchool(schoolCode); // this file, above
-  const designations = (base.designations || []).slice();
+  const info = getSchoolInfo_(schoolCode); // Utilities.gs
+  const designations = [];
+  (info ? info.designations : []).forEach(staffType => {
+    const label = stripStaffTypeCode_(staffType);
+    if (label && !designations.includes(label)) designations.push(label);
+  });
   ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!designations.includes(label)) designations.push(label); });
   return { designations: designations };
 }
@@ -1145,25 +1171,24 @@ function getSelectorDesignationOptionsForSchool(schoolCode) {
 const ADMIN_DESIGNATION_OPTIONS_ = ['Super User'];
 
 /**
- * Union of every School's own translated Designations, plus
- * ADMIN_DESIGNATION_OPTIONS_ above - same per-school translate+filter logic
- * as getDesignationOptionsForSchool above, just run across EVERY school on
- * "Schools" and merged - the district-wide fallback for the general-purpose
- * "Show Designation"/"Show Roles" survey toggles (buildSurveyDefinition_,
- * SurveysCode.gs), shown before a specific School has narrowed it further.
+ * Union of every School's own raw Designations, code-stripped
+ * (stripStaffTypeCode_ above) - NOT translated/grouped, and NOT filtered
+ * through EXCLUDED_STAFF_TYPES_ (2026-08-29 - PTA/GVU(EGS)/SMC now show up
+ * here same as any other code) - plus ADMIN_DESIGNATION_OPTIONS_. Run
+ * across EVERY school on "Schools" and merged - the district-wide fallback
+ * for the general-purpose "Show Designation"/"Show Roles" survey toggles
+ * (buildSurveyDefinition_, SurveysCode.gs), shown before a specific School
+ * has narrowed it further (getSelectorDesignationOptionsForSchool above,
+ * same code-stripped convention).
  *
  * Deliberately reads from "Schools"'s own Designations column
  * (buildSchoolsCategoryData_-populated, getSchoolsData_ - Utilities.gs)
  * instead of re-scanning StaffTypeApprover directly
  * (getStaffTypeDesignationOptions_ above - still used elsewhere: Builder's
  * own "Who can access this survey" picker, and "Finish Registering"'s own
- * Q_DESIGNATION/Q_ROLE questions, neither of which this replaces). This way
- * the unfiltered list shown before picking a School and the narrowed list
- * shown after (getDesignationOptionsForSchool) are guaranteed consistent
- * with each other - both derived from the exact same Schools-sheet data,
- * rather than two independently-computed lists that could drift apart if
- * buildSchoolsCategoryData_ hasn't been re-run since StaffTypeApprover last
- * changed.
+ * Q_DESIGNATION/Q_ROLE questions, neither of which this replaces - both
+ * keep the translated/filtered/grouped form via getDesignationOptionsForSchool
+ * above, unchanged).
  */
 function getAllSchoolDesignationOptions_() {
   const data = getSchoolsData_(); // Utilities.gs - cached
@@ -1173,8 +1198,7 @@ function getAllSchoolDesignationOptions_() {
     const info = data.infoByCode[code];
     if (!info || !info.designations || !info.designations.length) return;
     info.designations.forEach(staffType => {
-      if (EXCLUDED_STAFF_TYPES_.has(staffType)) return;
-      const label = translateStaffTypeToDesignation_(staffType, info.categoryCode);
+      const label = stripStaffTypeCode_(staffType);
       if (label && !seen.has(label)) { seen.add(label); options.push(label); }
     });
   });
