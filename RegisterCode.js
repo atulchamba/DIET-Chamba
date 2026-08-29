@@ -1104,6 +1104,34 @@ function getDesignationOptionsForSchool(schoolCode) {
   return { designations: designations };
 }
 
+/**
+ * PUBLIC (google.script.run) endpoint - same per-school narrowed
+ * Designation/Role list as getDesignationOptionsForSchool above, but with
+ * ADMIN_DESIGNATION_OPTIONS_ (Super User, etc.) always unioned in too.
+ * Used ONLY by the general-purpose "Show Designation"/"Show Roles"
+ * selectors (refreshSelectedDesignationRoleForSchool_, Index.html) - NOT
+ * "Finish Registering"'s own Q_DESIGNATION/Q_ROLE narrowing (still calls
+ * getDesignationOptionsForSchool directly), since a self-registrant
+ * picking a specific School genuinely isn't claiming a district-wide
+ * administrative post there.
+ *
+ * Needed because Location resolves (and narrows this dropdown) almost
+ * immediately on page load - even for the "unfiltered, before a School is
+ * picked" case, the auto-cascade dispatches its first School selection
+ * synchronously (see populateSchools, LocationPicker.html) - so a plain
+ * ADMIN_DESIGNATION_OPTIONS_ addition to the UNFILTERED list alone
+ * (getAllSchoolDesignationOptions_) never actually stays visible: this
+ * narrowed list immediately overwrites it. Always returns non-empty
+ * (ADMIN_DESIGNATION_OPTIONS_ has at least one entry), so the narrowing
+ * always proceeds rather than failing open and leaving a stale list.
+ */
+function getSelectorDesignationOptionsForSchool(schoolCode) {
+  const base = getDesignationOptionsForSchool(schoolCode); // this file, above
+  const designations = (base.designations || []).slice();
+  ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!designations.includes(label)) designations.push(label); });
+  return { designations: designations };
+}
+
 // Administrative-tier Designations with no Staff_Type/School equivalent at
 // all (same "unfilled post, tolerated" category as DISTRICT_WIDE_DESIGNATIONS_
 // above, e.g. Deputy Director of Education - but that list serves a

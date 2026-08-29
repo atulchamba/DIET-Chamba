@@ -730,7 +730,7 @@
           });
         })
         .withFailureHandler(() => {}) // non-fatal - leaves every Staff_Type-derived Designation/Role selectable
-        .getDesignationOptionsForSchool(schoolCode);
+        .getSelectorDesignationOptionsForSchool(schoolCode); // RegisterCode.gs - same narrowed list getDesignationOptionsForSchool gives Register's own Q_DESIGNATION/Q_ROLE, but with ADMIN_DESIGNATION_OPTIONS_ (Super User, ...) always included too
     }
 
     /**
