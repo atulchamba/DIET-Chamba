@@ -1020,127 +1020,43 @@ function getStaffTypeDesignationOptions_() {
 
 /**
  * One-time/idempotent (Survey Engine > Add Category/Classes/Designations to
- * "Schools" Sheet) - enriches the "Schools" sheet (the raw UDISE+ export -
- * see getSchoolsData_, Utilities.gs) with three extra columns computed from
- * ITS OWN native School_Category_Code (already present straight from the
- * UDISE+ export - no Teachers join needed here at all):
- *   - School_Category_Label and Classes: looked up from the "Categories"
- *     sheet (getCategoryInfoMap_ above) by matching School_Category_Code -
- *     hand-maintained there, not hardcoded in this file.
- *   - Designations: getStaffTypesForCategory_(category), semicolon-joined -
- *     raw Staff_Type codes (still needs translateStaffTypeToDesignation_ +
- *     EXCLUDED_STAFF_TYPES_ filtering at read time - see
- *     getDesignationOptionsForSchool below), not display labels. Already
- *     hand-maintained on StaffTypeApprover rather than hardcoded, same as
- *     Categories now is - this was never a hardcoded dictionary.
- * Writes IN PLACE onto whichever school rows already exist (adding the
- * three columns at the end of the sheet the first time this runs, if
- * they're not already there) - every other column on "Schools" is left
- * completely untouched. This is what replaced the old separate
- * "SchoolInfoByCode" sheet: rather than a second per-school table derived
- * from Teachers, Category/Classes/Designations now live directly on the
- * same "Schools" rows the Location picker already reads, and
- * getSchoolsData_ (Utilities.gs) caches all of it together in one read.
- * Re-run whenever Categories or StaffTypeApprover changes, or after
- * "Schools" itself is refreshed with newer UDISE+ data.
- * Fill-blanks-only, never overwrite (2026-08-29): if a row's
- * School_Category_Label/Classes/Designations cell already holds a formula
- * or a hand-typed value - e.g. a School_Category_Code-driven formula
- * someone entered directly on "Schools" - that cell is left exactly as-is.
- * Only cells that are genuinely blank (new school rows added since the
- * last run) get this function's computed value.
+ * "Schools" Sheet) - ensures the "Schools" sheet (the raw UDISE+ export -
+ * see getSchoolsData_, Utilities.gs) has the three School_Category_Label /
+ * Classes / Designations header columns, adding whichever are missing at
+ * the end of the sheet.
+ * 2026-08-29: no longer writes any cell VALUE in these three columns -
+ * blank or filled, every data row is left completely untouched. These
+ * columns are now fully hand-maintained directly on "Schools" (formulas or
+ * typed values), so this command can never clobber them. Previously this
+ * also computed School_Category_Label/Classes from the "Categories" sheet
+ * (getCategoryInfoMap_ above) and Designations from StaffTypeApprover
+ * (getStaffTypesForCategory_) and filled in blank cells; that auto-fill
+ * behavior is gone. A newly added school row's Category
+ * Label/Classes/Designations must now be entered by hand (formula or
+ * value) same as every other row - there is no automatic fallback left.
  */
 function buildSchoolsCategoryData_() {
   const ui = SpreadsheetApp.getUi();
   const sheet = getSchoolsSheet_(); // Utilities.gs
   if (!sheet) { ui.alert('No "Schools" sheet found.'); return; }
 
-  const lastRow = sheet.getLastRow();
   const lastCol = sheet.getLastColumn();
   const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
-  const idxCategory = headers.indexOf('School_Category_Code');
-  if (idxCategory === -1) { ui.alert('Cannot Proceed', '"Schools" has no "School_Category_Code" column - expected straight from the UDISE+ export.', ui.ButtonSet.OK); return; }
-
-  // Add any of the three columns that don't already exist yet, at the end -
-  // idempotent, so re-running this after the first time reuses whichever
-  // columns are already there instead of duplicating them.
   const wantedCols = ['School_Category_Label', 'Classes', 'Designations'];
-  const colIdx = {};
+  const added = [];
   wantedCols.forEach(name => {
-    let i = headers.indexOf(name);
-    if (i === -1) {
-      i = sheet.getLastColumn(); // 0-based index of the new rightmost column
+    if (headers.indexOf(name) === -1) {
+      const i = sheet.getLastColumn(); // 0-based index of the new rightmost column
       sheet.getRange(1, i + 1).setValue(name);
       headers.push(name);
+      added.push(name);
     }
-    colIdx[name] = i + 1; // 1-based, for getRange
   });
 
-  if (lastRow < 2) { ui.alert('No school rows found on "Schools".'); return; }
-  const categoryValues = sheet.getRange(2, idxCategory + 1, lastRow - 1, 1).getValues();
-
-  // A school row may already carry its own hand-written formula (or a
-  // plain hand-typed value) in School_Category_Label/Classes/Designations -
-  // e.g. a formula keyed off School_Category_Code, entered directly on
-  // "Schools". Never blow that away: only a genuinely blank cell gets this
-  // function's computed value; every other cell is written back with its
-  // own existing formula/value unchanged (Range.setValues() below treats a
-  // leading "=" string as a formula, so a formula cell round-trips intact).
-  const existingFormulas = {}, existingValues = {};
-  wantedCols.forEach(name => {
-    const range = sheet.getRange(2, colIdx[name], lastRow - 1, 1);
-    existingFormulas[name] = range.getFormulas();
-    existingValues[name] = range.getValues();
-  });
-
-  // getStaffTypesForCategory_ re-reads/scans the whole StaffTypeApprover
-  // sheet on every call - fine for a single School Code lookup (what it's
-  // normally used for), but "Schools" can be thousands of rows, so calling
-  // it once PER ROW here turned this into thousands of redundant full
-  // StaffTypeApprover scans. There are only a handful of distinct Category
-  // Codes though, so compute each one's Designations list exactly once,
-  // keyed by category, and look it up per row instead.
-  const designationsByCategory_ = {};
-  const designationsFor_ = category => {
-    if (!Object.prototype.hasOwnProperty.call(designationsByCategory_, category)) {
-      designationsByCategory_[category] = getStaffTypesForCategory_(category).join(';');
-    }
-    return designationsByCategory_[category];
-  };
-
-  const categoryInfo = getCategoryInfoMap_(); // this file, above - reads the "Categories" sheet instead of a hardcoded dictionary
-  const out = { School_Category_Label: [], Classes: [], Designations: [] };
-  let filledCount = 0, keptCount = 0;
-  categoryValues.forEach((r, i) => {
-    const category = normalizeCode_(r[0]); // Markscode.gs
-    const info = categoryInfo[category];
-    const computed = {
-      School_Category_Label: info ? info.label : category, // unrecognized code -> fall back to the raw code itself, kept visible for review rather than blanked
-      Classes: info ? info.classes.join(';') : '',
-      Designations: designationsFor_(category)
-    };
-    let rowFilled = false;
-    wantedCols.forEach(name => {
-      const formula = existingFormulas[name][i][0];
-      const value = existingValues[name][i][0];
-      if (formula) {
-        out[name].push([formula]); // preserve the formula exactly
-      } else if (String(value || '').trim()) {
-        out[name].push([value]); // preserve a hand-typed value
-      } else {
-        out[name].push([computed[name]]);
-        rowFilled = true;
-      }
-    });
-    if (rowFilled) filledCount++; else keptCount++;
-  });
-
-  wantedCols.forEach(name => {
-    sheet.getRange(2, colIdx[name], out[name].length, 1).setValues(out[name]);
-  });
-
-  clearAllCaches(); // Utilities.gs
-  ui.alert('Done', 'Filled Category Label/Classes/Designations for ' + filledCount + ' school row(s) that were blank on "Schools"; left ' + keptCount + ' row(s) with their own existing formula/value untouched.', ui.ButtonSet.OK);
+  const msg = added.length
+    ? 'Added missing header column(s): ' + added.join(', ') + '. No cell values were changed - School_Category_Label/Classes/Designations are fully hand-maintained on "Schools".'
+    : 'No changes made - School_Category_Label/Classes/Designations are fully hand-maintained on "Schools"; this command never writes to them.';
+  ui.alert('Done', msg, ui.ButtonSet.OK);
 }
 
 /**
