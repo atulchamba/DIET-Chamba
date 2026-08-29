@@ -141,7 +141,7 @@
   // hint - so checking the box with no further typing already saves a
   // real, sensible label instead of needing resolveToggleLabel_'s
   // save-time fallback to kick in silently.
-  const TOGGLE_DEFAULT_LABEL_ = { Location: 'Block\\Cluster\\School', Designation: 'Designation', Roles: 'Assigned Roles', Classes: 'Classes' };
+  const TOGGLE_DEFAULT_LABEL_ = { Location: 'Block\\Cluster\\School', Designation: 'Designation', Roles: 'Assigned Roles', Classes: 'Assigned Classes' };
   const STATE = { email: '', emailToken: '', waToken: '', roles: [], editing: null };
   function isSuperUser_() {
     return STATE.roles.map(function (r) { return r.toLowerCase(); }).indexOf('super user') !== -1;
