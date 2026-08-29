@@ -582,21 +582,13 @@ function migrateTeachersSheetPrompt_() {
 }
 
 /**
- * Staff_Type (Teachers sheet) -> human-readable Designation string.
- * Deliberately maps onto the same Designation vocabulary Marks Collection's
- * ROLE_ALIASES (Markscode.gs) and Survey Designation gating already expect,
- * rather than storing the raw coded strings directly in Responders -
- * nothing about existing approved people's Designation/routing needs to
- * change to support this. "6-Principal" is handled separately (see
- * translateStaffTypeToDesignation_) since it depends on the school's
- * category, not a fixed 1:1 mapping.
- *
- * The subject-specialist entries (Language Teacher, Shastri, Drawing
- * Master, PET, DPE, IT Teacher, Art & Craft, Yoga Teacher, Home Science,
- * Music, Urdu/Punjabi Teacher, Special Educator, Other Teacher) have no
- * clean existing Hierarchy match - defaulted to the generic TGT tier so
- * routing at least lands on the right SENIORITY. Correct/refine freely;
- * nothing else in this file assumes this exact mapping.
+ * Staff_Type (Teachers sheet) raw codes this project recognizes.
+ * 2026-08-29: no longer used to TRANSLATE a Staff_Type into a display label
+ * (translateStaffTypeToDesignation_ below now just strips the code prefix,
+ * same for every Staff_Type, no grouping/mapping) - these values are dead
+ * for that purpose now. Still used as a plain set of recognized keys by
+ * normalizeToStaffType_ below (STAFF_TYPE_DESIGNATION_MAP_.hasOwnProperty(v)) -
+ * kept for that, not deleted.
  */
 const STAFF_TYPE_DESIGNATION_MAP_ = {
   // '6-Principal' at a category-5 school is special-cased to 'Principal
@@ -663,22 +655,25 @@ function isDistrictWideDesignation_(designationAnswer, roleAnswer) {
 }
 
 /**
- * "6-Principal" maps to the existing "Principal (School Cadre)" Designation
- * normally, but to "Principal (Cluster School)" (Role=Cluster Head - one
- * Hierarchy tier more senior, SSS seniority 3 instead of 4) when the
- * school's own School_Category_Code is 5 ("Government Senior Secondary
- * School" - GSSS/GGSSS) - every Principal at a category-5 school is also a
- * Cluster Head, per DIET Chamba's own confirmation. Everything else uses
- * the flat STAFF_TYPE_DESIGNATION_MAP_ lookup. Returns '' for an unmapped
- * Staff_Type (shouldn't happen for anything lookupTeacherByNationalCode_
- * already accepted, but leaves the Designation question blank rather than
- * guessing if it ever does).
+ * 2026-08-29: no longer translates/groups at all - every Staff_Type shows
+ * as its own literal, code-prefix-stripped value ("17-JBT" -> "JBT",
+ * "1-Head Teacher" -> "Head Teacher", every TGT variant keeps its own
+ * distinct label instead of collapsing into one "Trained Graduate Teacher
+ * (TGT)"), and nothing is excluded (community/governance codes like
+ * "12-PTA"/"13-GVU(EGS)"/"15-SMC" show up too, EXCLUDED_STAFF_TYPES_
+ * notwithstanding - that set still gates lookupTeacherByNationalCode_
+ * elsewhere, just not this). The old STAFF_TYPE_DESIGNATION_MAP_ lookup
+ * and the category-5 "6-Principal" -> "Principal (Cluster School)" special
+ * case are gone - schoolCategoryCode is accepted but unused now, kept only
+ * so every existing call site (many, across files) doesn't need updating.
+ * getStaffTypeLabel_ below (and everything that reads through it -
+ * getStaffTypeDesignationOptions_, normalizeToStaffType_,
+ * approver-designation resolution in VerifyCode.gs/Utilities.gs) inherits
+ * this same stripped-only behavior automatically, keeping the whole
+ * project's Designation vocabulary in one place.
  */
 function translateStaffTypeToDesignation_(staffType, schoolCategoryCode) {
-  if (String(staffType || '').trim() === '6-Principal' && String(schoolCategoryCode || '').trim() === '5') {
-    return 'Principal (Cluster School)';
-  }
-  return STAFF_TYPE_DESIGNATION_MAP_[String(staffType || '').trim()] || '';
+  return stripStaffTypeCode_(staffType); // this file, below
 }
 
 // ============================================================
@@ -855,17 +850,15 @@ function getStaffTypesForCategory_(schoolCategoryCode) {
 }
 
 /**
- * The display label for one Staff_Type - a Teachers-sheet-coded one (e.g.
- * "6-Principal") via translateStaffTypeToDesignation_ (category-dependent -
- * see its "6-Principal" special case); a non-coded administrative/
- * community-governance one (BEEO/BPO/Deputy Director of Education/Super
- * User, or the Teachers-sheet community codes EXCLUDED_STAFF_TYPES_ treats
- * as non-teaching - "13-GVU(EGS)"/"15-SMC"/"12-PTA") has no translation, so
- * it's used as-is minus any leading "N-" numeric code prefix. Single shared
- * source for this "coded -> translated, else prefix-stripped" convention -
- * used both to BUILD the Designation/Role vocabulary
- * (getStaffTypeDesignationOptions_) and to REVERSE it back to a Staff_Type
- * (normalizeToStaffType_) - keeping both directions in sync automatically.
+ * The display label for one Staff_Type - just translateStaffTypeToDesignation_
+ * above (2026-08-29: code-prefix-stripped only now, so this always
+ * succeeds for any non-blank input) - the `|| ...strip` fallback is dead
+ * code at this point (kept rather than restructured, since it's harmless
+ * and this function is referenced by name in several other files' comments).
+ * Single shared source for this convention - used both to BUILD the
+ * Designation/Role vocabulary (getStaffTypeDesignationOptions_) and to
+ * REVERSE it back to a Staff_Type (normalizeToStaffType_) - keeping both
+ * directions in sync automatically.
  */
 function getStaffTypeLabel_(staffType, schoolCategoryCode) {
   return translateStaffTypeToDesignation_(staffType, schoolCategoryCode) || String(staffType || '').replace(/^\d+-/, '');
@@ -893,13 +886,13 @@ function getStaffTypeLabel_(staffType, schoolCategoryCode) {
  * administrative-tier Designation like "Super User", which is never
  * recorded against a real School_Category_Code).
  *
- * Several Staff_Types can share one label (e.g. every TGT-tier post
- * translates to "Trained Graduate Teacher (TGT)") - picks whichever
- * matching Staff_Type getStaffTypesForCategory_ returns first. Harmless as
- * long as StaffTypeApprover gives every raw code sharing a label the same
- * Approver (true for every category set up so far); if a future edit ever
- * needs two same-label codes to route differently, this function can't
- * disambiguate between them and would need a different key than the label.
+ * Two Staff_Types could still share a label if their code-stripped suffix
+ * happens to be identical text (rare, but possible) - picks whichever
+ * matching Staff_Type getStaffTypesForCategory_ returns first in that case.
+ * Harmless as long as StaffTypeApprover gives every raw code sharing a
+ * label the same Approver; if a future edit ever needs two same-label
+ * codes to route differently, this function can't disambiguate between
+ * them and would need a different key than the label.
  */
 function normalizeToStaffType_(value, schoolCategoryCode) {
   const v = String(value || '').trim();
@@ -976,23 +969,17 @@ function checkStaffTypeApproverLabelCollisions() {
 }
 
 /**
- * Distinct human-readable Designation strings, derived from every distinct
- * (School_Category_Code, Staff_Type) row in "StaffTypeApprover". Teachers-
- * sheet-coded Staff_Types (e.g. "6-Principal") are translated via
- * translateStaffTypeToDesignation_ using EACH ROW's OWN category (the
- * translation is category-dependent - see its "6-Principal" special case);
- * an administrative Staff Type that isn't a recognized code at all (e.g.
- * "BEEO", "BPO", "Deputy Director of Education (Higher)", "Super User" -
- * StaffTypeApprover's reserved rows for posts above the school level) has
- * no translation, so it's used as-is, minus any leading "N-" numeric code
- * prefix (e.g. Teachers-sheet community/governance codes like
- * "13-GVU(EGS)"/"15-SMC"/"12-PTA", which EXCLUDED_STAFF_TYPES_ elsewhere
- * already treats as non-teaching - shown here as plain "GVU(EGS)"/"SMC"/
- * "PTA" rather than exposing that raw code to whoever's picking a
- * Designation). Replaces the retired getHierarchyFieldOptions_ as the source
- * of "Finish Registering"'s Designation AND Role choices (both now draw
- * from this same Staff_Type vocabulary, per DIET Chamba's own call), and
- * the "Log In As..." test dialog's (Auth.gs).
+ * Distinct Designation strings, derived from every distinct
+ * (School_Category_Code, Staff_Type) row in "StaffTypeApprover" - each one
+ * just code-prefix-stripped (getStaffTypeLabel_ -> translateStaffTypeToDesignation_
+ * -> stripStaffTypeCode_, 2026-08-29: no more translation/grouping, and
+ * community/governance codes like "12-PTA"/"13-GVU(EGS)"/"15-SMC" are no
+ * longer excluded here either - EXCLUDED_STAFF_TYPES_ still gates
+ * lookupTeacherByNationalCode_ elsewhere, just not this vocabulary).
+ * Replaces the retired getHierarchyFieldOptions_ as the source of "Finish
+ * Registering"'s Designation AND Role choices (both now draw from this
+ * same Staff_Type vocabulary, per DIET Chamba's own call) and Builder's own
+ * "Who can access this survey" audience picker (Buildercode.gs).
  */
 function getStaffTypeDesignationOptions_() {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
@@ -1080,9 +1067,11 @@ function getSchoolCategoryCode_(schoolCode) {
  * Reads this school's own Designations list straight off "Schools" (via
  * getSchoolInfo_, Utilities.gs - populated by buildSchoolsCategoryData_
  * above) instead of scanning StaffTypeApprover live on every request - raw
- * Staff_Type codes, so still translated to display labels
- * (translateStaffTypeToDesignation_) and still excludes the non-teaching
- * governance codes (EXCLUDED_STAFF_TYPES_) here, same as before. Returns
+ * Staff_Type codes, code-prefix-stripped only (stripStaffTypeCode_ below -
+ * "17-JBT" -> "JBT"), same convention as getSelectorDesignationOptionsForSchool/
+ * getAllSchoolDesignationOptions_ below. No longer translated/grouped
+ * (translateStaffTypeToDesignation_) or filtered (EXCLUDED_STAFF_TYPES_) as
+ * of 2026-08-29 - deliberately dropped, not just left over. Returns
  * { designations: [] } (client interprets this as "don't filter, show
  * every Designation as usual") if the school isn't found, or
  * buildSchoolsCategoryData_ hasn't been run yet - fails OPEN rather than
@@ -1096,8 +1085,7 @@ function getDesignationOptionsForSchool(schoolCode) {
 
   const designations = [];
   info.designations.forEach(staffType => {
-    if (EXCLUDED_STAFF_TYPES_.has(staffType)) return;
-    const designation = translateStaffTypeToDesignation_(staffType, info.categoryCode);
+    const designation = stripStaffTypeCode_(staffType); // this file, below - was translateStaffTypeToDesignation_ + EXCLUDED_STAFF_TYPES_ filtering (2026-08-29: no longer wanted here either)
     if (designation && !designations.includes(designation)) designations.push(designation);
   });
 
