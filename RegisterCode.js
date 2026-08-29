@@ -1043,6 +1043,12 @@ function getStaffTypeDesignationOptions_() {
  * getSchoolsData_ (Utilities.gs) caches all of it together in one read.
  * Re-run whenever Categories or StaffTypeApprover changes, or after
  * "Schools" itself is refreshed with newer UDISE+ data.
+ * Fill-blanks-only, never overwrite (2026-08-29): if a row's
+ * School_Category_Label/Classes/Designations cell already holds a formula
+ * or a hand-typed value - e.g. a School_Category_Code-driven formula
+ * someone entered directly on "Schools" - that cell is left exactly as-is.
+ * Only cells that are genuinely blank (new school rows added since the
+ * last run) get this function's computed value.
  */
 function buildSchoolsCategoryData_() {
   const ui = SpreadsheetApp.getUi();
@@ -1073,6 +1079,20 @@ function buildSchoolsCategoryData_() {
   if (lastRow < 2) { ui.alert('No school rows found on "Schools".'); return; }
   const categoryValues = sheet.getRange(2, idxCategory + 1, lastRow - 1, 1).getValues();
 
+  // A school row may already carry its own hand-written formula (or a
+  // plain hand-typed value) in School_Category_Label/Classes/Designations -
+  // e.g. a formula keyed off School_Category_Code, entered directly on
+  // "Schools". Never blow that away: only a genuinely blank cell gets this
+  // function's computed value; every other cell is written back with its
+  // own existing formula/value unchanged (Range.setValues() below treats a
+  // leading "=" string as a formula, so a formula cell round-trips intact).
+  const existingFormulas = {}, existingValues = {};
+  wantedCols.forEach(name => {
+    const range = sheet.getRange(2, colIdx[name], lastRow - 1, 1);
+    existingFormulas[name] = range.getFormulas();
+    existingValues[name] = range.getValues();
+  });
+
   // getStaffTypesForCategory_ re-reads/scans the whole StaffTypeApprover
   // sheet on every call - fine for a single School Code lookup (what it's
   // normally used for), but "Schools" can be thousands of rows, so calling
@@ -1089,21 +1109,38 @@ function buildSchoolsCategoryData_() {
   };
 
   const categoryInfo = getCategoryInfoMap_(); // this file, above - reads the "Categories" sheet instead of a hardcoded dictionary
-  const labelOut = [], classesOut = [], designationsOut = [];
-  categoryValues.forEach(r => {
+  const out = { School_Category_Label: [], Classes: [], Designations: [] };
+  let filledCount = 0, keptCount = 0;
+  categoryValues.forEach((r, i) => {
     const category = normalizeCode_(r[0]); // Markscode.gs
     const info = categoryInfo[category];
-    labelOut.push([info ? info.label : category]); // unrecognized code -> fall back to the raw code itself, kept visible for review rather than blanked
-    classesOut.push([info ? info.classes.join(';') : '']);
-    designationsOut.push([designationsFor_(category)]);
+    const computed = {
+      School_Category_Label: info ? info.label : category, // unrecognized code -> fall back to the raw code itself, kept visible for review rather than blanked
+      Classes: info ? info.classes.join(';') : '',
+      Designations: designationsFor_(category)
+    };
+    let rowFilled = false;
+    wantedCols.forEach(name => {
+      const formula = existingFormulas[name][i][0];
+      const value = existingValues[name][i][0];
+      if (formula) {
+        out[name].push([formula]); // preserve the formula exactly
+      } else if (String(value || '').trim()) {
+        out[name].push([value]); // preserve a hand-typed value
+      } else {
+        out[name].push([computed[name]]);
+        rowFilled = true;
+      }
+    });
+    if (rowFilled) filledCount++; else keptCount++;
   });
 
-  sheet.getRange(2, colIdx['School_Category_Label'], labelOut.length, 1).setValues(labelOut);
-  sheet.getRange(2, colIdx['Classes'], classesOut.length, 1).setValues(classesOut);
-  sheet.getRange(2, colIdx['Designations'], designationsOut.length, 1).setValues(designationsOut);
+  wantedCols.forEach(name => {
+    sheet.getRange(2, colIdx[name], out[name].length, 1).setValues(out[name]);
+  });
 
   clearAllCaches(); // Utilities.gs
-  ui.alert('Done', 'Updated Category Label/Classes/Designations for ' + labelOut.length + ' school row(s) on "Schools".', ui.ButtonSet.OK);
+  ui.alert('Done', 'Filled Category Label/Classes/Designations for ' + filledCount + ' school row(s) that were blank on "Schools"; left ' + keptCount + ' row(s) with their own existing formula/value untouched.', ui.ButtonSet.OK);
 }
 
 /**
