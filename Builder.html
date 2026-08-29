@@ -394,7 +394,8 @@
     html += '<input type="text" id="f-title" value="' + escapeXml_(survey.title) + '">';
     html += '<label for="f-instructions">Instructions</label>';
     html += '<textarea id="f-instructions">' + escapeXml_(survey.instructions) + '</textarea>';
-    html += '<label>Who can access this survey <span class="hint" style="display:inline;">(Designation/Role - blank = everyone)</span></label>';
+    html += '<h2 style="margin-top:22px;">Access Control</h2>';
+    html += '<label>Authorised Responders <span class="hint" style="display:inline;">(Designation/Role - blank = everyone)</span></label>';
     html += '<div id="f-designation" style="display:flex; flex-wrap:wrap; gap:4px 18px;">';
     const checkedDesignations = survey.designation.split(';').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
     (survey.designationOptions || []).forEach(function (d) {
@@ -410,11 +411,13 @@
     if (!canActivate && !survey.active) {
       html += '<p class="hint" style="margin:2px 0 0 26px;">New surveys stay Inactive until a Super User reviews and approves them.</p>';
     }
-    html += toggleFieldHtml_('Location', 'Collect Block/Cluster/School location', survey.locationHeading);
-    html += toggleFieldHtml_('Designation', 'Collect Designation', survey.designationLabel);
-    html += toggleFieldHtml_('Roles', 'Collect Role', survey.rolesLabel);
-    html += toggleFieldHtml_('Classes', 'Collect Classes', survey.classesLabel);
-    html += '<p class="hint" style="margin:2px 0 0 26px;">Designation/Role/Classes appear just after Location on the form, each as its own required question (labelled with whatever you type above), narrowed to the selected School\'s actual options once Location is also collected - same options "Finish Registering" uses.</p>';
+    html += '<h2 style="margin-top:22px;">Collected From Responder</h2>';
+    html += '<p class="hint" style="margin:0 0 10px;">Each one checked below appears right after Location on the form, as its own required question - labelled with whatever you type in its box, narrowed to the selected School\'s actual options once Location is also collected, same options "Finish Registering" uses.</p>';
+    html += toggleFieldHtml_('Location', 'Block\\Cluster\\School', survey.locationHeading);
+    html += toggleFieldHtml_('Designation', 'Designation', survey.designationLabel);
+    html += toggleFieldHtml_('Roles', 'Assigned Roles', survey.rolesLabel);
+    html += toggleFieldHtml_('Classes', 'Assigned Classes', survey.classesLabel);
+    html += '<h2 style="margin-top:22px;">Review</h2>';
     html += '<div class="checkbox-row"><input type="checkbox" id="f-requireVerification"' + (survey.requireVerification ? ' checked' : '') + '><label for="f-requireVerification">Require senior verification</label></div>';
     html += '<p class="hint" style="margin:2px 0 0 26px;">Each response must be reviewed and approved by the responder\'s designated approver (per the StaffTypeApprover sheet) before it counts as final.</p>';
     html += '<p class="hint" style="margin:2px 0 0 26px;">Pre-filled and locked for a responder with one school on file, a narrowed picker for one with several, full district picker as a fallback - same behaviour as Marks Collection.</p>';
