@@ -99,6 +99,7 @@
   <div id="identityStrip" class="identity-strip" style="display:none;"></div>
   <div id="pickerCard" class="card" style="display:none;">
     <h1 style="margin:0 0 20px;">Select a survey or exam to begin.</h1>
+    <div id="pickerAuthPendingNotice" style="display:none; margin-bottom:12px; font-size:12.5px; color:#6b7280;">Finishing verification, one moment&hellip;</div>
     <div id="pickerVerifiedRow" style="display:none; align-items:center; gap:8px; margin-bottom:8px; font-size:13px; color:#166534; font-weight:600;">
       <span>✓ Verified via WhatsApp - your Email and WhatsApp number are both confirmed. Pick a survey or exam below.</span>
     </div>
@@ -190,6 +191,15 @@
     // here no longer auto-carries into Marks Collection, since sessionStorage
     // and localStorage are separate storage areas even with the same key name.
     const DEVICE_TOKEN_STORAGE_KEY = 'dietChambaDeviceToken';
+    // True only while a CONTINUE_TOKEN is actually being consumed on the
+    // Picker page (tryContinueTokenLoginOnPicker_ below) - guards against a
+    // fast click into a survey/exam link landing there BEFORE the device
+    // token (sessionStorage) that survey page needs to auto-verify has
+    // actually been issued and stored yet, which would otherwise strand
+    // that click on a fresh WhatsApp verification prompt even though this
+    // continueToken link just verified them seconds earlier. See
+    // interceptPickerLinksWhilePending_/tryContinueTokenLoginOnPicker_.
+    let pickerContinuePending_ = !!CONTINUE_TOKEN;
 
     // "Finish Registering" only - mirrors DISTRICT_WIDE_DESIGNATIONS_
     // (RegisterCode.gs) exactly; keep both lists in sync. A registrant
@@ -880,18 +890,26 @@
      * CONTINUE_TOKEN arrives with no specific survey selected, which is
      * the normal case for "mydata" (that keyword doesn't say which
      * survey, so handleMyDataKeyword_ in Auth.gs always links to the base
-     * picker). Just shows a confirmation that the link worked - no
-     * device-remembering, no persistence past this page load. Picking a
-     * specific survey from here is a fresh page load with no verification
-     * state carried forward, so responding to a different survey requires
-     * messaging "mydata" again.
+     * picker). Shows a confirmation that the link worked AND remembers
+     * this device (sessionStorage, DEVICE_TOKEN_STORAGE_KEY above) so
+     * clicking into a specific survey/exam next - a fresh page load, with
+     * nothing else carried forward - auto-verifies there too, instead of
+     * needing a fresh "mydata" message per survey.
+     *
+     * Clears pickerContinuePending_ at every exit path (invalid/expired
+     * token, verifyContinueToken failure, or the device token actually
+     * landing in sessionStorage) - interceptPickerLinksWhilePending_ below
+     * holds off navigating into any survey/exam link until this settles,
+     * so a fast click can't race ahead of the device token actually being
+     * stored and land on a stale "please verify again" prompt.
      */
     function tryContinueTokenLoginOnPicker_() {
-      if (!CONTINUE_TOKEN) return;
+      if (!CONTINUE_TOKEN) return; // pickerContinuePending_ already false in this case
 
+      document.getElementById('pickerAuthPendingNotice').style.display = 'block';
       google.script.run
         .withSuccessHandler(res => {
-          if (!res.valid) return; // link already used, or expired - picker just loads normally
+          if (!res.valid) { markPickerContinueSettled_(); return; } // link already used, or expired - picker just loads normally
           document.getElementById('pickerVerifiedRow').style.display = 'flex';
           showIdentityStrip_(res.identity);
 
@@ -976,12 +994,46 @@
                   document.getElementById('pickerDeviceRememberedNotice').style.display = 'flex';
                 } catch (e) {}
               }
+              markPickerContinueSettled_();
             })
-            .withFailureHandler(() => {}) // non-fatal - just means this particular browser won't stay remembered
+            .withFailureHandler(markPickerContinueSettled_) // non-fatal - just means this particular browser won't stay remembered
             .issueDeviceToken(res.email, res.emailToken, res.waToken);
         })
-        .withFailureHandler(() => {}) // non-fatal - picker just loads normally
+        .withFailureHandler(markPickerContinueSettled_) // non-fatal - picker just loads normally
         .verifyContinueToken(CONTINUE_TOKEN);
+    }
+
+    /** Clears pickerContinuePending_ and releases any survey/exam link click interceptPickerLinksWhilePending_ below was holding, navigating it now. */
+    function markPickerContinueSettled_() {
+      pickerContinuePending_ = false;
+      document.getElementById('pickerAuthPendingNotice').style.display = 'none';
+      if (pendingPickerNavigationHref_) {
+        const href = pendingPickerNavigationHref_;
+        pendingPickerNavigationHref_ = null;
+        location.href = href;
+      }
+    }
+
+    /**
+     * Holds off navigating into a survey/exam link (renderPickerGroup
+     * below) while pickerContinuePending_ is true - see its own comment
+     * and tryContinueTokenLoginOnPicker_ above for why. Delegated to
+     * #pickerCard (present from initial page load, unlike the survey/exam
+     * links themselves, which render later) so it works regardless of
+     * when the list actually populates. Queues at most the LATEST click -
+     * clicking a different link while still pending simply replaces which
+     * one navigates once settled, same as a real link would only take you
+     * to wherever you last clicked.
+     */
+    let pendingPickerNavigationHref_ = null;
+    function interceptPickerLinksWhilePending_() {
+      document.getElementById('pickerCard').addEventListener('click', e => {
+        if (!pickerContinuePending_) return;
+        const a = e.target.closest('a.survey-link');
+        if (!a) return;
+        e.preventDefault();
+        pendingPickerNavigationHref_ = a.href;
+      });
     }
 
     /** Immediately clears the just-issued (or previously remembered) device token and reloads - shared by all three "forget this device" buttons (the return-visit one, and the two shown right at the moment of first verification, on the survey page and the picker). */
@@ -1007,6 +1059,7 @@
     }
 
     function loadPicker() {
+      interceptPickerLinksWhilePending_(); // holds off navigating into a survey/exam link until tryContinueTokenLoginOnPicker_ below actually finishes storing the device token, if there's a CONTINUE_TOKEN to wait on at all
       tryContinueTokenLoginOnPicker_(); // if this page was reached via a WhatsApp instant-verify email link, consume it and remember this device
       Promise.all([
         runScript('listActiveSurveys'),
