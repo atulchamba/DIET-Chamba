@@ -788,7 +788,7 @@ function getApproverForStaffType_(schoolCategoryCode, staffType) {
   const values = sheet.getDataRange().getValues();
   const headers = values[0] || [];
   const idxCat = findColumnIndexCI_(headers, 'School_Category_Code');
-  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type');
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // 2026-08-29: StaffTypeApprover's own header was renamed from "Staff Type" to "Staff_Type"
   const idxApprover = findColumnIndexCI_(headers, 'Approver');
   if (idxCat === -1 || idxStaffType === -1 || idxApprover === -1) return '';
 
@@ -816,7 +816,7 @@ function getApproverForStaffTypeAnyCategory_(staffType) {
   if (!sheet) return '';
   const values = sheet.getDataRange().getValues();
   const headers = values[0] || [];
-  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type');
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // 2026-08-29: StaffTypeApprover's own header was renamed from "Staff Type" to "Staff_Type"
   const idxApprover = findColumnIndexCI_(headers, 'Approver');
   if (idxStaffType === -1 || idxApprover === -1) return '';
 
@@ -833,7 +833,7 @@ function getStaffTypesForCategory_(schoolCategoryCode) {
   const values = sheet.getDataRange().getValues();
   const headers = values[0] || [];
   const idxCat = headers.indexOf('School_Category_Code');
-  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type'); // Markscode.gs - StaffTypeApprover's own header has a space, not an underscore
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // Markscode.gs - StaffTypeApprover's own header (renamed 2026-08-29 from "Staff Type" to "Staff_Type")
   if (idxCat === -1 || idxStaffType === -1) return [];
 
   const target = normalizeCode_(schoolCategoryCode); // Markscode.gs
@@ -926,7 +926,7 @@ function checkStaffTypeApproverLabelCollisions() {
   const values = sheet.getDataRange().getValues();
   const headers = values[0] || [];
   const idxCat = headers.indexOf('School_Category_Code');
-  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type'); // Markscode.gs
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // Markscode.gs
   const idxApprover = findColumnIndexCI_(headers, 'Approver');
   if (idxCat === -1 || idxStaffType === -1 || idxApprover === -1) {
     Logger.log('checkStaffTypeApproverLabelCollisions: missing one of School_Category_Code/Staff Type/Approver columns.');
@@ -987,7 +987,7 @@ function getStaffTypeDesignationOptions_() {
   const values = sheet.getDataRange().getValues();
   const headers = values[0] || [];
   const idxCat = findColumnIndexCI_(headers, 'School_Category_Code');
-  const idxStaffType = findColumnIndexCI_(headers, 'Staff Type');
+  const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // 2026-08-29: StaffTypeApprover's own header was renamed from "Staff Type" to "Staff_Type"
   if (idxCat === -1 || idxStaffType === -1) return [];
 
   const seen = new Set();
