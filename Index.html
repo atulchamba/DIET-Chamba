@@ -670,11 +670,16 @@
      * SurveysCode.gs). Designation and Role are SEPARATE lists (2026-08-29) -
      * Role also includes "Cluster Head"/"BPO" when a school has those flags
      * set (getAllSchoolRoleOptions_, RegisterCode.gs); Designation never
-     * does, since those are roles, not posts. Called once synchronously
-     * from renderSurvey (these don't need to wait on WhatsApp/device
-     * verification the way Location does - the option lists don't depend on
-     * who the responder is). Narrower per-School options (when Show
-     * Location is ALSO on) are applied afterwards by
+     * does, since those are roles, not posts. The field LABEL shown to
+     * responders is whatever the Survey Creator typed in Builder
+     * (def.designationLabel/rolesLabel/classesLabel - the Surveys sheet's
+     * "Designation"/"Assigned Roles"/"Assigned Classes" column value
+     * itself, 2026-08-29 - no more hardcoded "Designation *"/"Role *"/
+     * "Classes *" text). Called once synchronously from renderSurvey
+     * (these don't need to wait on WhatsApp/device verification the way
+     * Location does - the option lists don't depend on who the responder
+     * is). Narrower per-School options (when Show Location is ALSO on) are
+     * applied afterwards by
      * refreshSelectedDesignationRoleForSchool_/refreshSelectedClassesForSchool_
      * below, the same way "Finish Registering" already narrows its own
      * Designation/Role/Classes questions.
@@ -688,15 +693,15 @@
 
       let html = '';
       if (def.showDesignation) {
-        html += '<div class="q-block" data-sel="designation"><label>Designation *</label>' +
+        html += '<div class="q-block" data-sel="designation"><label>' + escapeHtml(def.designationLabel) + ' *</label>' +
           '<select class="ans-input" id="selDesignation" required><option value="">-- Select --</option>' + toOptionsHtml_(def.designationOptions) + '</select></div>';
       }
       if (def.showRoles) {
-        html += '<div class="q-block" data-sel="role"><label>Role *</label>' +
+        html += '<div class="q-block" data-sel="role"><label>' + escapeHtml(def.rolesLabel) + ' *</label>' +
           '<select class="ans-input" id="selRole" required><option value="">-- Select --</option>' + toOptionsHtml_(def.roleOptions) + '</select></div>';
       }
       if (def.showClasses) {
-        html += '<div class="q-block" data-sel="classes"><label>Classes *</label>' +
+        html += '<div class="q-block" data-sel="classes"><label>' + escapeHtml(def.classesLabel) + ' *</label>' +
           '<div class="checkbox-group" id="selClassesGroup">' +
           (def.classOptions || []).map(c => '<label class="radio-option"><input type="checkbox" value="' + escapeHtml(c) + '"> ' + escapeHtml(c) + '</label>').join('') +
           '</div></div>';
@@ -1142,7 +1147,7 @@
       // Questions in the markup the whole time.
       if (def.showLocation) {
         document.getElementById('locationBlock').innerHTML =
-          '<h2 style="margin-top:20px;">Location</h2><p class="sub">Looking up your school...</p>';
+          '<h2 style="margin-top:20px;">' + escapeHtml(def.locationHeading) + '</h2><p class="sub">Looking up your school...</p>';
       }
       renderSelectorsBlock_(def); // Designation/Role/Classes, just after Location - doesn't need to wait on verification the way Location does, so rendered synchronously here
       renderQuestions(def);

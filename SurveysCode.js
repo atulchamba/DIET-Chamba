@@ -287,23 +287,27 @@ function buildSurveyDefinition_(surveyId) {
   const headers = values[CONFIG.HEADER_ROW - 1];
   const idx = colIndexes_(headers, ['SurveyID', 'Survey Name', 'Active', 'Last Date']);
   const idxInstructions = headers.indexOf('Instructions');
-  const idxAudience = headers.indexOf('Designation'); // was "Audience" - column renamed to match Responders.Designation/Role terminology
+  const idxAudience = headers.indexOf('Authorised Responders'); // was "Designation" (itself renamed from "Audience" earlier) - 2026-08-29
   const idxTitle = headers.indexOf('Title');
-  const idxShowLocation = headers.indexOf('Show Location'); // optional column - Yes/No, blank/missing = No. Set via the Survey Builder's "Collect Block/Cluster/School Location" checkbox.
-  // Optional columns, same "Yes/No, blank/missing = No" convention as Show
-  // Location - add these column headers to Surveys yourself to enable them,
-  // same as Show Location itself. Rendered in Index.html just after the
-  // Location block (if shown), each collecting its OWN dedicated response
-  // column (Selected Designation/Role/Classes - see
-  // getOrCreateResponseTabInSpreadsheet_) - deliberately separate from the
-  // "Responder's Designation"/"Responder's Role" columns every response
-  // already has, which reflect the RESPONDER'S OWN real identity and are
-  // never user-editable; these three are an ordinary answer the responder
-  // picks, same as any other survey question, just rendered outside the
-  // normal Questions loop the way Location already is.
-  const idxShowDesignation = headers.indexOf('Show Designation');
-  const idxShowRoles = headers.indexOf('Show Roles');
-  const idxShowClasses = headers.indexOf('Show Classes');
+  // 2026-08-29: these four were Yes/No toggles ("Show Location"/"Show
+  // Designation"/"Show Roles"/"Show Classes") - renamed, and the cell
+  // value is now the label/heading text itself (blank/missing = off, any
+  // other text = on AND is what's shown to responders during survey data
+  // entry - e.g. "Location Heading" replaces the hardcoded "Location" <h2>,
+  // "Designation" replaces the hardcoded "Designation *" field label).
+  // Optional columns - add them to Surveys yourself to enable each one.
+  // Rendered in Index.html just after the Location block (if shown), each
+  // collecting its OWN dedicated response column (Selected Designation/
+  // Role/Classes - see getOrCreateResponseTabInSpreadsheet_) - deliberately
+  // separate from the "Responder's Designation"/"Responder's Role" columns
+  // every response already has, which reflect the RESPONDER'S OWN real
+  // identity and are never user-editable; these three are an ordinary
+  // answer the responder picks, same as any other survey question, just
+  // rendered outside the normal Questions loop the way Location already is.
+  const idxLocationHeading = headers.indexOf('Location Heading');
+  const idxDesignationLabel = headers.indexOf('Designation');
+  const idxRolesLabel = headers.indexOf('Assigned Roles');
+  const idxClassesLabel = headers.indexOf('Assigned Classes');
   const idxRequireVerification = headers.indexOf('Require Verification'); // optional column - Yes/No, blank/missing = No. Set via the Survey Builder's "Require senior verification" checkbox.
 
   const row = values.slice(CONFIG.HEADER_ROW).find(r => String(r[idx['SurveyID']]).trim() === surveyId);
@@ -316,10 +320,14 @@ function buildSurveyDefinition_(surveyId) {
   const closed = !active || (lastDate && stripTime_(lastDate) < stripTime_(new Date()));
   const instructions = idxInstructions !== -1 ? String(row[idxInstructions] || '').trim() : '';
   const audienceRoles = idxAudience !== -1 ? parseRoleList_(row[idxAudience]) : [];
-  const showLocation = idxShowLocation !== -1 ? parseYesNo_(row[idxShowLocation], false) : false;
-  const showDesignation = idxShowDesignation !== -1 ? parseYesNo_(row[idxShowDesignation], false) : false;
-  const showRoles = idxShowRoles !== -1 ? parseYesNo_(row[idxShowRoles], false) : false;
-  const showClasses = idxShowClasses !== -1 ? parseYesNo_(row[idxShowClasses], false) : false;
+  const locationHeading = idxLocationHeading !== -1 ? String(row[idxLocationHeading] || '').trim() : '';
+  const designationLabel = idxDesignationLabel !== -1 ? String(row[idxDesignationLabel] || '').trim() : '';
+  const rolesLabel = idxRolesLabel !== -1 ? String(row[idxRolesLabel] || '').trim() : '';
+  const classesLabel = idxClassesLabel !== -1 ? String(row[idxClassesLabel] || '').trim() : '';
+  const showLocation = !!locationHeading;
+  const showDesignation = !!designationLabel;
+  const showRoles = !!rolesLabel;
+  const showClasses = !!classesLabel;
   const requireVerification = idxRequireVerification !== -1 ? parseYesNo_(row[idxRequireVerification], false) : false;
 
   return {
@@ -334,6 +342,13 @@ function buildSurveyDefinition_(surveyId) {
     showDesignation: showDesignation,
     showRoles: showRoles,
     showClasses: showClasses,
+    // The actual label/heading text (blank when the corresponding showX is
+    // false) - Index.html/LocationPicker.html use these in place of the
+    // old hardcoded "Location"/"Designation *"/"Role *"/"Classes *" text.
+    locationHeading: locationHeading,
+    designationLabel: designationLabel,
+    rolesLabel: rolesLabel,
+    classesLabel: classesLabel,
     // District-wide fallback option lists for the three toggles above -
     // used as-is when Show Location is off (no School to narrow by yet);
     // narrowed client-side per the currently-selected School via the

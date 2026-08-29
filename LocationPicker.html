@@ -74,7 +74,7 @@
     locationResolving = true;
     setSubmitBlockedForLocation_(true, 'Looking up your school...');
     const wrap = document.getElementById('locationBlock');
-    wrap.innerHTML = '<h2 style="margin-top:20px;">Location</h2><p class="sub">Looking up your school...</p>';
+    wrap.innerHTML = '<h2 style="margin-top:20px;">' + escapeHtml(surveyDef.locationHeading) + '</h2><p class="sub">Looking up your school...</p>';
 
     google.script.run
       .withSuccessHandler(res => {
@@ -118,9 +118,9 @@
     }
   }
 
-  /** The shared row markup every mode renders into - three dropdowns side by side, same visual pattern as Marks Collection's Block/Cluster/School row. */
+  /** The shared row markup every mode renders into - three dropdowns side by side, same visual pattern as Marks Collection's Block/Cluster/School row. Heading text is whatever the Survey Creator typed in Builder (surveyDef.locationHeading - the Surveys sheet's "Location Heading" column, 2026-08-29 - no more hardcoded "Location"). */
   function buildLocationRowHtml_() {
-    return '<h2 style="margin-top:20px;">Location</h2>' +
+    return '<h2 style="margin-top:20px;">' + escapeHtml(surveyDef.locationHeading) + '</h2>' +
       '<div class="selector-bar">' +
         '<div class="field"><label for="locBlock">Block</label><select id="locBlock"></select></div>' +
         '<div class="field"><label for="locCluster">Cluster</label><select id="locCluster"></select></div>' +

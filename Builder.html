@@ -348,6 +348,24 @@
    * up server-assigned QuestionIDs for brand-new questions and any
    * Active-downgrade the server applied.
    */
+  /**
+   * A checkbox that, once checked, also asks for the text label that
+   * gets saved into that SAME Surveys sheet column (2026-08-29 - "Location
+   * Heading"/"Designation"/"Assigned Roles"/"Assigned Classes"; blank cell
+   * = off, any other text = on AND is the heading/label shown to
+   * responders during survey data entry, see buildSurveyDefinition_,
+   * SurveysCode.gs). currentLabel is that column's current value - checked
+   * state is derived from it being non-blank, there's no separate boolean.
+   */
+  function toggleFieldHtml_(key, checkboxLabel, currentLabel, placeholder) {
+    const checked = !!currentLabel;
+    return '<div class="checkbox-row"><input type="checkbox" id="f-show' + key + '"' + (checked ? ' checked' : '') + '><label for="f-show' + key + '">' + checkboxLabel + '</label></div>' +
+      '<div id="f-show' + key + 'LabelRow" style="display:' + (checked ? 'block' : 'none') + '; margin:0 0 10px 26px;">' +
+      '<label for="f-show' + key + 'Label" style="font-weight:400; font-size:12.5px;">Label shown to responders</label>' +
+      '<input type="text" id="f-show' + key + 'Label" value="' + escapeXml_(currentLabel) + '" placeholder="' + placeholder + '">' +
+      '</div>';
+  }
+
   function renderEditor(survey, confirmMsg) {
     document.getElementById('homeScreen').style.display = 'none';
     const screen = document.getElementById('editorScreen');
@@ -382,11 +400,11 @@
     if (!canActivate && !survey.active) {
       html += '<p class="hint" style="margin:2px 0 0 26px;">New surveys stay Inactive until a Super User reviews and approves them.</p>';
     }
-    html += '<div class="checkbox-row"><input type="checkbox" id="f-showLocation"' + (survey.showLocation ? ' checked' : '') + '><label for="f-showLocation">Collect Block/Cluster/School location</label></div>';
-    html += '<div class="checkbox-row"><input type="checkbox" id="f-showDesignation"' + (survey.showDesignation ? ' checked' : '') + '><label for="f-showDesignation">Collect Designation</label></div>';
-    html += '<div class="checkbox-row"><input type="checkbox" id="f-showRoles"' + (survey.showRoles ? ' checked' : '') + '><label for="f-showRoles">Collect Role</label></div>';
-    html += '<div class="checkbox-row"><input type="checkbox" id="f-showClasses"' + (survey.showClasses ? ' checked' : '') + '><label for="f-showClasses">Collect Classes</label></div>';
-    html += '<p class="hint" style="margin:2px 0 0 26px;">Designation/Role/Classes appear just after Location on the form, each as its own required question, narrowed to the selected School\'s actual options once Location is also collected - same options "Finish Registering" uses.</p>';
+    html += toggleFieldHtml_('Location', 'Collect Block/Cluster/School location', survey.locationHeading, 'Location');
+    html += toggleFieldHtml_('Designation', 'Collect Designation', survey.designationLabel, 'Designation');
+    html += toggleFieldHtml_('Roles', 'Collect Role', survey.rolesLabel, 'Role');
+    html += toggleFieldHtml_('Classes', 'Collect Classes', survey.classesLabel, 'Classes');
+    html += '<p class="hint" style="margin:2px 0 0 26px;">Designation/Role/Classes appear just after Location on the form, each as its own required question (labelled with whatever you type above), narrowed to the selected School\'s actual options once Location is also collected - same options "Finish Registering" uses.</p>';
     html += '<div class="checkbox-row"><input type="checkbox" id="f-requireVerification"' + (survey.requireVerification ? ' checked' : '') + '><label for="f-requireVerification">Require senior verification</label></div>';
     html += '<p class="hint" style="margin:2px 0 0 26px;">Each response must be reviewed and approved by the responder\'s designated approver (per the StaffTypeApprover sheet) before it counts as final.</p>';
     html += '<p class="hint" style="margin:2px 0 0 26px;">Pre-filled and locked for a responder with one school on file, a narrowed picker for one with several, full district picker as a fallback - same behaviour as Marks Collection.</p>';
@@ -408,6 +426,11 @@
 
     document.getElementById('addQuestionBtn').addEventListener('click', function () {
       renderQuestionCard({ questionId: '', question: '', type: 'TEXT', required: false, options: '', designation: '' }, false);
+    });
+    ['Location', 'Designation', 'Roles', 'Classes'].forEach(function (key) {
+      document.getElementById('f-show' + key).addEventListener('change', function () {
+        document.getElementById('f-show' + key + 'LabelRow').style.display = this.checked ? 'block' : 'none';
+      });
     });
     document.getElementById('backToListBtn').addEventListener('click', loadHome);
     document.getElementById('saveSurveyBtn').addEventListener('click', saveSurvey_);
@@ -492,6 +515,12 @@
     if (delBtn) delBtn.addEventListener('click', function () { card.remove(); });
   }
 
+  /** '' if the checkbox is unchecked (feature off); otherwise the typed label, falling back to `fallback` if left blank while checked - a checked-but-blank field would otherwise be indistinguishable from "off" once saved (blank cell = off, see toggleFieldHtml_ above). */
+  function resolveToggleLabel_(key, fallback) {
+    if (!document.getElementById('f-show' + key).checked) return '';
+    return document.getElementById('f-show' + key + 'Label').value.trim() || fallback;
+  }
+
   function saveSurvey_() {
     const cards = Array.from(document.querySelectorAll('#questionList .question-card'));
     if (!cards.length) {
@@ -506,10 +535,10 @@
       designation: Array.from(document.querySelectorAll('#f-designation input:checked')).map(function (c) { return c.value; }).join('; '),
       lastDate: document.getElementById('f-lastDate').value,
       active: document.getElementById('f-active').checked,
-      showLocation: document.getElementById('f-showLocation').checked,
-      showDesignation: document.getElementById('f-showDesignation').checked,
-      showRoles: document.getElementById('f-showRoles').checked,
-      showClasses: document.getElementById('f-showClasses').checked,
+      locationHeading: resolveToggleLabel_('Location', 'Location'),
+      designationLabel: resolveToggleLabel_('Designation', 'Designation'),
+      rolesLabel: resolveToggleLabel_('Roles', 'Role'),
+      classesLabel: resolveToggleLabel_('Classes', 'Classes'),
       requireVerification: document.getElementById('f-requireVerification').checked,
       questions: cards.map(function (card) {
         const type = card.querySelector('.q-type').value;

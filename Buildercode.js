@@ -139,8 +139,8 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
 
   if (!surveyId) {
     return {
-      surveyId: '', surveyName: '', title: '', instructions: '', designation: '', lastDate: '', active: false, showLocation: false,
-      showDesignation: false, showRoles: false, showClasses: false, requireVerification: false,
+      surveyId: '', surveyName: '', title: '', instructions: '', designation: '', lastDate: '', active: false, locationHeading: '',
+      designationLabel: '', rolesLabel: '', classesLabel: '', requireVerification: false,
       hasResponses: false, questions: [], designationOptions: getStaffTypeDesignationOptions_() // RegisterCode.gs
     };
   }
@@ -156,12 +156,17 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
   const headers = values[CONFIG.HEADER_ROW - 1];
   const idx = colIndexes_(headers, ['SurveyID', 'Survey Name', 'Active', 'Last Date']);
   const idxInstructions = headers.indexOf('Instructions');
-  const idxDesignation = headers.indexOf('Designation');
+  const idxDesignation = headers.indexOf('Authorised Responders'); // was "Designation" (itself renamed from "Audience" earlier) - 2026-08-29
   const idxTitle = headers.indexOf('Title');
-  const idxShowLocation = headers.indexOf('Show Location');
-  const idxShowDesignation = headers.indexOf('Show Designation');
-  const idxShowRoles = headers.indexOf('Show Roles');
-  const idxShowClasses = headers.indexOf('Show Classes');
+  // 2026-08-29: these four used to be Yes/No toggles ("Show Location"/
+  // "Show Designation"/"Show Roles"/"Show Classes") - renamed, and the
+  // CELL VALUE is now the label/heading text shown to responders instead
+  // of a plain Yes/No (blank = off, see buildSurveyDefinition_,
+  // SurveysCode.gs).
+  const idxLocationHeading = headers.indexOf('Location Heading');
+  const idxDesignationLabel = headers.indexOf('Designation');
+  const idxRolesLabel = headers.indexOf('Assigned Roles');
+  const idxClassesLabel = headers.indexOf('Assigned Classes');
   const idxRequireVerification = headers.indexOf('Require Verification');
 
   const row = values.slice(CONFIG.HEADER_ROW).find(r => String(r[idx['SurveyID']]).trim() === surveyId);
@@ -208,10 +213,10 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
     designation: idxDesignation !== -1 ? String(row[idxDesignation] || '').trim() : '',
     lastDate: lastDate ? Utilities.formatDate(lastDate, Session.getScriptTimeZone(), 'yyyy-MM-dd') : '',
     active: parseYesNo_(row[idx['Active']], false),
-    showLocation: idxShowLocation !== -1 ? parseYesNo_(row[idxShowLocation], false) : false,
-    showDesignation: idxShowDesignation !== -1 ? parseYesNo_(row[idxShowDesignation], false) : false,
-    showRoles: idxShowRoles !== -1 ? parseYesNo_(row[idxShowRoles], false) : false,
-    showClasses: idxShowClasses !== -1 ? parseYesNo_(row[idxShowClasses], false) : false,
+    locationHeading: idxLocationHeading !== -1 ? String(row[idxLocationHeading] || '').trim() : '',
+    designationLabel: idxDesignationLabel !== -1 ? String(row[idxDesignationLabel] || '').trim() : '',
+    rolesLabel: idxRolesLabel !== -1 ? String(row[idxRolesLabel] || '').trim() : '',
+    classesLabel: idxClassesLabel !== -1 ? String(row[idxClassesLabel] || '').trim() : '',
     requireVerification: idxRequireVerification !== -1 ? parseYesNo_(row[idxRequireVerification], false) : false,
     hasResponses: checkSurveyHasResponses_(surveyId),
     questions: questions,
@@ -269,12 +274,17 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   const headers = values[CONFIG.HEADER_ROW - 1];
   const idx = colIndexes_(headers, ['SurveyID', 'Survey Name', 'Active', 'Last Date']);
   const idxInstructions = headers.indexOf('Instructions');
-  const idxDesignation = headers.indexOf('Designation');
+  const idxDesignation = headers.indexOf('Authorised Responders'); // was "Designation" (itself renamed from "Audience" earlier) - 2026-08-29
   const idxTitle = headers.indexOf('Title');
-  const idxShowLocation = headers.indexOf('Show Location'); // optional - add this column to Surveys yourself if you want this checkbox to persist
-  const idxShowDesignation = headers.indexOf('Show Designation'); // optional - same convention as Show Location
-  const idxShowRoles = headers.indexOf('Show Roles'); // optional - same convention as Show Location
-  const idxShowClasses = headers.indexOf('Show Classes'); // optional - same convention as Show Location
+  // 2026-08-29: renamed from Yes/No toggles ("Show Location"/"Show
+  // Designation"/"Show Roles"/"Show Classes") - the cell value is now the
+  // label/heading text itself (blank = off), resolved client-side
+  // (resolveToggleLabel_, Builder.html) so payload.locationHeading etc.
+  // arrive here already blank-or-a-real-label, nothing left to resolve.
+  const idxLocationHeading = headers.indexOf('Location Heading'); // optional - add this column to Surveys yourself if you want this checkbox to persist
+  const idxDesignationLabel = headers.indexOf('Designation'); // optional - same convention as Location Heading
+  const idxRolesLabel = headers.indexOf('Assigned Roles'); // optional - same convention as Location Heading
+  const idxClassesLabel = headers.indexOf('Assigned Classes'); // optional - same convention as Location Heading
   const idxRequireVerification = headers.indexOf('Require Verification'); // optional - add this column to Surveys yourself if you want this checkbox to persist
   const idxCreatedBy = headers.indexOf('Created By'); // optional - add this column to Surveys yourself if you want the response spreadsheet auto-shared with its creator (see createExternalResponseSpreadsheet_, SurveysCode.gs)
 
@@ -297,10 +307,10 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   if (idxInstructions !== -1) surveyRow[idxInstructions] = payload.instructions || '';
   if (idxDesignation !== -1) surveyRow[idxDesignation] = payload.designation || '';
   if (idxTitle !== -1) surveyRow[idxTitle] = payload.title || '';
-  if (idxShowLocation !== -1) surveyRow[idxShowLocation] = payload.showLocation ? 'Yes' : 'No';
-  if (idxShowDesignation !== -1) surveyRow[idxShowDesignation] = payload.showDesignation ? 'Yes' : 'No';
-  if (idxShowRoles !== -1) surveyRow[idxShowRoles] = payload.showRoles ? 'Yes' : 'No';
-  if (idxShowClasses !== -1) surveyRow[idxShowClasses] = payload.showClasses ? 'Yes' : 'No';
+  if (idxLocationHeading !== -1) surveyRow[idxLocationHeading] = payload.locationHeading || '';
+  if (idxDesignationLabel !== -1) surveyRow[idxDesignationLabel] = payload.designationLabel || '';
+  if (idxRolesLabel !== -1) surveyRow[idxRolesLabel] = payload.rolesLabel || '';
+  if (idxClassesLabel !== -1) surveyRow[idxClassesLabel] = payload.classesLabel || '';
   if (idxRequireVerification !== -1) surveyRow[idxRequireVerification] = payload.requireVerification ? 'Yes' : 'No';
   // Only set on creation, never overwritten on later edits - if a
   // different Survey Creator or a Super User edits this survey later, the
