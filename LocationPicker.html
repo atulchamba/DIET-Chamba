@@ -87,6 +87,10 @@
           renderPickLocation_(res.options);
         } else {
           renderManualLocationPicker_(surveyDef.locationHierarchy || {});
+          // No School Code at all to narrow/prefill Designation/Role from
+          // (a district-wide post - Super User, Deputy Director, ...) -
+          // default them directly from res.identity instead (Index.html).
+          applyScopeIdentityDefault_(res.identity);
         }
       })
       .withFailureHandler(() => {

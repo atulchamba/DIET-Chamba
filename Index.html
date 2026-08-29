@@ -768,6 +768,31 @@
         .getClassOptionsForSchool(schoolCode);
     }
 
+    /**
+     * Defaults the general-purpose Designation/Role selectors directly from
+     * a district-wide responder's OWN scope-level Designation/Role
+     * (getResponderHomeLocation's `identity` for 'manual' mode -
+     * SurveysCode.gs/getRoleScope_'s designations/assignedRoles union,
+     * MarksCode.gs) - for a responder with NO School Code at all (a Super
+     * User, Deputy Director, etc.). These posts have no per-school row to
+     * narrow from, so refreshSelectedDesignationRoleForSchool_ above never
+     * fires for them (there's no School selection to trigger it) - this is
+     * the only place their Designation/Role ever gets defaulted. Only sets
+     * a value that's already a real option in the unfiltered list
+     * (def.designationRoleOptions - ADMIN_DESIGNATION_OPTIONS_/
+     * getAllSchoolDesignationOptions_, RegisterCode.gs, is what makes
+     * "Super User" one); does nothing otherwise. Still fully editable.
+     */
+    function applyScopeIdentityDefault_(identity) {
+      if (!identity) return;
+      const desigEl = document.getElementById('selDesignation');
+      const roleEl = document.getElementById('selRole');
+      [[desigEl, identity.designation], [roleEl, identity.role]].forEach(([el, ownValue]) => {
+        if (!el || !ownValue) return;
+        if (Array.from(el.options).some(o => o.value === ownValue)) el.value = ownValue;
+      });
+    }
+
     /** Mirrors readLocation() (LocationPicker.html) for the three general-purpose selectors above - {} for any control not shown on this survey. */
     function readSelectors_() {
       const desigEl = document.getElementById('selDesignation');

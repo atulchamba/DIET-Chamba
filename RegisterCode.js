@@ -1104,13 +1104,25 @@ function getDesignationOptionsForSchool(schoolCode) {
   return { designations: designations };
 }
 
+// Administrative-tier Designations with no Staff_Type/School equivalent at
+// all (same "unfilled post, tolerated" category as DISTRICT_WIDE_DESIGNATIONS_
+// above, e.g. Deputy Director of Education - but that list serves a
+// different purpose: bypassing "Finish Registering"'s Location requirement).
+// "Schools" has no row to derive these from - getAllSchoolDesignationOptions_
+// below would never surface them otherwise - so they're added to its output
+// explicitly instead, purely so a Super User (etc.) filling in ANY survey
+// with "Show Designation"/"Show Roles" on has themselves as an option at
+// all. Not tied to any school, so deliberately NOT added to the per-school
+// narrowed list (getDesignationOptionsForSchool above).
+const ADMIN_DESIGNATION_OPTIONS_ = ['Super User'];
+
 /**
- * Union of every School's own translated Designations - same per-school
- * translate+filter logic as getDesignationOptionsForSchool above, just run
- * across EVERY school on "Schools" and merged - the district-wide fallback
- * for the general-purpose "Show Designation"/"Show Roles" survey toggles
- * (buildSurveyDefinition_, SurveysCode.gs), shown before a specific School
- * has narrowed it further.
+ * Union of every School's own translated Designations, plus
+ * ADMIN_DESIGNATION_OPTIONS_ above - same per-school translate+filter logic
+ * as getDesignationOptionsForSchool above, just run across EVERY school on
+ * "Schools" and merged - the district-wide fallback for the general-purpose
+ * "Show Designation"/"Show Roles" survey toggles (buildSurveyDefinition_,
+ * SurveysCode.gs), shown before a specific School has narrowed it further.
  *
  * Deliberately reads from "Schools"'s own Designations column
  * (buildSchoolsCategoryData_-populated, getSchoolsData_ - Utilities.gs)
@@ -1138,6 +1150,7 @@ function getAllSchoolDesignationOptions_() {
       if (label && !seen.has(label)) { seen.add(label); options.push(label); }
     });
   });
+  ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!seen.has(label)) { seen.add(label); options.push(label); } });
   return options.sort((a, b) => a.localeCompare(b));
 }
 

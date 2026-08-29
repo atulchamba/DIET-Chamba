@@ -422,6 +422,16 @@ function readOptionsMap_() {
  * responder's real identity for whichever school ends up selected,
  * instead of a second, separate identity-only display next to them -
  * one dropdown per field, still fully editable, not a locked value.
+ *
+ * 'manual' mode (no School Code on file at all - e.g. a district-wide
+ * Super User/Deputy Director) has no per-school row to hang a
+ * designation/role off, so it instead carries a school-independent
+ * `identity` built from scope.designations/assignedRoles directly (the
+ * SAME union getRoleScope_ already computes for permission checks - just
+ * its first value each, matching the "one dropdown" shape everywhere
+ * else). Index.html applies this once, directly, since there's no School
+ * selection event to hang the usual per-school narrowing off for these
+ * roles - see applyScopeIdentityDefault_.
  */
 function getResponderHomeLocation(email, emailToken) {
   if (!isEmailVerified_(email, emailToken)) {
@@ -429,7 +439,10 @@ function getResponderHomeLocation(email, emailToken) {
   }
   const scope = getRoleScope_(email); // from MarksCode.gs - same Responders row lookup Marks Collection already relies on
   const assignments = scope ? scope.schoolAssignments : [];
-  if (assignments.length === 0) return { mode: 'manual' };
+  if (assignments.length === 0) {
+    const identity = scope ? { designation: (scope.designations || [])[0] || '', role: (scope.assignedRoles || [])[0] || '' } : {};
+    return { mode: 'manual', identity: identity };
+  }
 
   const options = assignments
     .map(a => {
