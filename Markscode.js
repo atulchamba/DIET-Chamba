@@ -185,9 +185,10 @@ const MARKS_CONFIG = {
  * scoped to (e.g. a Teacher covering two schools has two rows, same Email,
  * different School Code). This reads every matching row and returns:
  *   { email, roles, blocks, schoolAssignments }
- * schoolAssignments: [{ schoolCode, assignedClasses, assignedSubjects }, ...]
+ * schoolAssignments: [{ schoolCode, assignedClasses, assignedSubjects, designation, role }, ...]
  * - one entry per row that has a School Code, each carrying THAT row's own
- * Assigned Classes/Assigned Subjects. This is what lets a Teacher have
+ * Assigned Classes/Assigned Subjects (plus that row's own Designation/Role,
+ * added for getResponderHomeLocation's use - SurveysCode.gs). This is what lets a Teacher have
  * completely different class/subject restrictions at different schools
  * (e.g. Class 9 English at School A, Class 10 Maths at School B) - a single
  * comma-separated School Code column couldn't represent that, since
