@@ -255,11 +255,11 @@ function getRoleScope_(email) {
   const idxEmail = findColumnIndexCI_(headers, CONFIG.COL_EMAIL);
   const idxDesignation = findColumnIndexCI_(headers, CONFIG.COL_DESIGNATION); // formal job title
   const idxRole = findColumnIndexCI_(headers, CONFIG.COL_ROLE); // additional assigned duty - either is sufficient, see below
-  const idxSchool = findColumnIndexCI_(headers, 'School Code');
-  const idxBlock = findColumnIndexCI_(headers, 'Block'); // whitespace/case-tolerant - the actual Responders header has a leading space (" Block"), confirmed via debugWhatsAppMapBuild_
+  const idxSchool = findColumnIndexCI_(headers, 'UDISE_CODE');
+  const idxBlock = findColumnIndexCI_(headers, 'Block_Name_&_Code'); // whitespace/case-tolerant, matches the convention every other Responders reader uses for this column
   const idxClasses = findColumnIndexCI_(headers, 'Assigned Classes');
-  const idxName = findColumnIndexCI_(headers, 'Name');
-  const idxSubjects = findColumnIndexCI_(headers, 'Assigned Subjects');
+  const idxName = findColumnIndexCI_(headers, 'Teaching_Staff_Name');
+  const idxSubjects = findColumnIndexCI_(headers, 'Sub_Taught_1');
   const idxPendingApproval = findColumnIndexCI_(headers, CONFIG.COL_PENDING_APPROVAL);
   if (idxEmail === -1 || (idxDesignation === -1 && idxRole === -1)) return null;
 

@@ -1284,7 +1284,7 @@ function isNationalCodeAlreadyUsed_(nationalCode) {
   if (respondersSheet) {
     const values = respondersSheet.getDataRange().getValues();
     const headers = values[CONFIG.HEADER_ROW - 1];
-    const idxCode = headers.indexOf('National Code');
+    const idxCode = headers.indexOf('National_Code');
     if (idxCode !== -1) {
       const used = values.slice(CONFIG.HEADER_ROW).some(r => String(r[idxCode] || '').trim().toUpperCase() === normCode);
       if (used) return true;
@@ -1369,28 +1369,28 @@ function approveRegistration_(row, headers, verifierEmail, verifiedAt, finalDesi
     const idx = rHeaders.indexOf(colName);
     if (idx !== -1 && value) newRow[idx] = value;
   }
-  const idxBlockCI = findColumnIndexCI_(rHeaders, 'Block'); // whitespace-tolerant, matches getRoleScope_'s own convention for this column
+  const idxBlockCI = findColumnIndexCI_(rHeaders, 'Block_Name_&_Code'); // whitespace-tolerant, matches getRoleScope_'s own convention for this column
   const whatsapp = respVal_("Responder's WhatsApp");
   const block = String(respVal_("Responder's Block") || '').trim();
 
   newRow[idxRosterEmail] = email;
-  setIfPresent_('Name', answerFor_(REGISTER_SURVEY_CONFIG.Q_NAME));
+  setIfPresent_('Teaching_Staff_Name', answerFor_(REGISTER_SURVEY_CONFIG.Q_NAME));
   setIfPresent_(CONFIG.COL_DESIGNATION, finalDesignation);
   setIfPresent_(CONFIG.COL_ROLE, finalRole);
-  setIfPresent_('School Code', respVal_("Responder's School Code"));
+  setIfPresent_('UDISE_CODE', respVal_("Responder's School Code"));
   setIfPresent_('Cluster Name', respVal_("Responder's Cluster"));
-  setIfPresent_('SchoolName', respVal_("Responder's School Name"));
+  setIfPresent_('School_Name', respVal_("Responder's School Name"));
   setIfPresent_('WhatsAppNumber', whatsapp);
   setIfPresent_('Mobile Number', whatsapp); // this project only ever collects one phone number - the one verified over WhatsApp
-  setIfPresent_('Assigned Subjects', answerFor_(REGISTER_SURVEY_CONFIG.Q_SUBJECTS));
+  setIfPresent_('Sub_Taught_1', answerFor_(REGISTER_SURVEY_CONFIG.Q_SUBJECTS));
   setIfPresent_('Assigned Classes', answerFor_(REGISTER_SURVEY_CONFIG.Q_CLASSES));
-  // Optional column - add "National Code" to Responders yourself to enable
+  // Optional column - add "National_Code" to Responders yourself to enable
   // permanent single-use enforcement (isNationalCodeAlreadyUsed_ above) for
   // a code that's already been used in a PAST, already-approved
   // registration, not just a currently-pending one. Silently skipped if the
   // column doesn't exist, same convention as every other optional column
-  // here (Assigned Subjects/Classes, Pending Approval, ...).
-  setIfPresent_('National Code', respVal_(RESPONDER_STAFF_CODE_COLUMN_));
+  // here (Sub_Taught_1, Assigned Classes, Pending Approval, ...).
+  setIfPresent_('National_Code', respVal_(RESPONDER_STAFF_CODE_COLUMN_));
   if (idxBlockCI !== -1 && block) newRow[idxBlockCI] = block;
   setIfPresent_('Verification Status', 'Verified');
   setIfPresent_('Verified By', verifierEmail);

@@ -41,7 +41,7 @@ const CONFIG = {
   HEADER_ROW: 1,
 
   COL_EMAIL: 'Email',
-  COL_DESIGNATION: 'Designation', // person's formal job title (Principal, Teacher, Cluster Head, ...) - this column used to be named "Role"
+  COL_DESIGNATION: 'Staff_Type', // person's formal job title (Principal, Teacher, Cluster Head, ...) - this column used to be named "Designation", before that "Role". Values are unchanged (still human-readable labels like "Principal"/"JBT"), only the header text moved to match Teachers-sheet naming.
   COL_ROLE: 'Role', // NEW - an ADDITIONAL duty assigned to someone covering for another Designation-holder (e.g. a Teacher filling in for their Principal). Either Designation OR Role is sufficient for any access check below - see matchesRole_/getEmailRoleMap_.
   // Optional column. Every place that reads a Responders row's
   // Designation/Role (getEmailRoleMap_, getDesignationAndRoleForEmail_
@@ -554,11 +554,11 @@ function debugPersonAccessPrompt_() {
   const values = sheet.getDataRange().getValues();
   const headers = values[CONFIG.HEADER_ROW - 1];
   const idxEmail = headers.indexOf(CONFIG.COL_EMAIL);
-  const idxName = headers.indexOf('Name');
+  const idxName = headers.indexOf('Teaching_Staff_Name');
   const idxDesignation = headers.indexOf(CONFIG.COL_DESIGNATION);
   const idxRole = headers.indexOf(CONFIG.COL_ROLE);
-  const idxSchool = findColumnIndexCI_(headers, 'School Code');
-  const idxBlock = findColumnIndexCI_(headers, 'Block');
+  const idxSchool = findColumnIndexCI_(headers, 'UDISE_CODE');
+  const idxBlock = findColumnIndexCI_(headers, 'Block_Name_&_Code');
   const idxPending = headers.indexOf(CONFIG.COL_PENDING_APPROVAL);
 
   const matches = values.slice(CONFIG.HEADER_ROW).filter(r => {
@@ -848,8 +848,8 @@ function onEdit(e) {
     // subjects-per-exam, role scope) immediately rather than waiting out
     // MARKS_CONFIG.CACHE_SECONDS (15 min). Responders is already handled
     // above for the survey engine's own cache; it also needs the marks
-    // epoch bumped here since Assigned Classes/Assigned Subjects/School
-    // Code live on the same sheet.
+    // epoch bumped here since Assigned Classes/Sub_Taught_1/UDISE_CODE
+    // live on the same sheet.
     if (typeof MARKS_CONFIG !== 'undefined') {
       const marksWatchedSheets = [MARKS_CONFIG.STUDENTS_SHEET, MARKS_CONFIG.SUBJECTS_SHEET, CONFIG.RESPONDERS_SHEET_NAME];
       if (marksWatchedSheets.indexOf(sheetName) !== -1) {

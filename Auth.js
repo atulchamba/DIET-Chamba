@@ -179,7 +179,7 @@ function getWhatsAppNumberMap_() {
     const headers = values[CONFIG.HEADER_ROW - 1];
     const idxEmail = findColumnIndexCI_(headers, CONFIG.COL_EMAIL); // findColumnIndexCI_ is in MarksCode.gs
     const idxWhatsApp = findColumnIndexCI_(headers, 'WhatsAppNumber');
-    const idxSchool = findColumnIndexCI_(headers, 'School Code');
+    const idxSchool = findColumnIndexCI_(headers, 'UDISE_CODE');
     if (idxEmail !== -1 && idxWhatsApp !== -1) {
       values.slice(CONFIG.HEADER_ROW).forEach(r => {
         const phone = normalizePhone_(r[idxWhatsApp]);
@@ -1073,12 +1073,12 @@ function mintTestLogin(designation, role, classes, schoolCode, app, surveyId) {
 
   const headers = sheet.getDataRange().getValues()[CONFIG.HEADER_ROW - 1];
   const idxEmail = headers.indexOf(CONFIG.COL_EMAIL);
-  const idxName = headers.indexOf('Name');
+  const idxName = headers.indexOf('Teaching_Staff_Name');
   const idxDesignation = headers.indexOf(CONFIG.COL_DESIGNATION);
   const idxRole = headers.indexOf(CONFIG.COL_ROLE);
-  const idxSchoolCode = headers.indexOf('School Code');
+  const idxSchoolCode = headers.indexOf('UDISE_CODE');
   const idxClasses = headers.indexOf('Assigned Classes');
-  const idxBlock = findColumnIndexCI_(headers, 'Block'); // whitespace-tolerant, matches getRoleScope_'s own convention
+  const idxBlock = findColumnIndexCI_(headers, 'Block_Name_&_Code'); // whitespace-tolerant, matches getRoleScope_'s own convention
   if (idxEmail === -1 || (idxDesignation === -1 && idxRole === -1)) {
     throw new Error('Responders sheet is missing Email/Designation/Role columns.');
   }

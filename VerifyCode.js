@@ -154,11 +154,11 @@ function buildResponderRosterByEmail_() {
   const values = sheet.getDataRange().getValues();
   const headers = values[CONFIG.HEADER_ROW - 1];
   const idxEmail = headers.indexOf(CONFIG.COL_EMAIL);
-  const idxName = headers.indexOf('Name');
+  const idxName = headers.indexOf('Teaching_Staff_Name');
   const idxDesignation = headers.indexOf(CONFIG.COL_DESIGNATION);
   const idxRole = headers.indexOf(CONFIG.COL_ROLE);
-  const idxSchool = findColumnIndexCI_(headers, 'School Code');
-  const idxBlock = findColumnIndexCI_(headers, 'Block'); // whitespace-tolerant, matches getRoleScope_'s own convention
+  const idxSchool = findColumnIndexCI_(headers, 'UDISE_CODE');
+  const idxBlock = findColumnIndexCI_(headers, 'Block_Name_&_Code'); // whitespace-tolerant, matches getRoleScope_'s own convention
   const idxPendingApproval = headers.indexOf(CONFIG.COL_PENDING_APPROVAL);
   if (idxEmail === -1) return {};
 
