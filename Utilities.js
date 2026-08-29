@@ -239,9 +239,9 @@ function stripUdiseLeadingZero_(v) {
  * produces BOTH the Block -> Cluster -> School location tree AND a
  * per-School-Code index of Category/Classes/Designations - three columns
  * (School_Category_Label/Classes/Designations, alongside the UDISE+ export's
- * own native School_Category_Code) added directly onto Schools itself by
- * buildSchoolsCategoryData_ (RegisterCode.gs), rather than a second
- * near-duplicate "SchoolInfoByCode" sheet. getSchoolCategoryCode_/
+ * own native School_Category_Code) hand-maintained directly on Schools
+ * itself, rather than a second near-duplicate "SchoolInfoByCode" sheet.
+ * getSchoolCategoryCode_/
  * getClassOptionsForSchool/getDesignationOptionsForSchool (RegisterCode.gs)
  * all read infoByCode here instead of scanning StaffTypeApprover or a
  * separate table live on every request - one sheet read serves the
@@ -276,11 +276,11 @@ function getSchoolsData_() {
   const headers = values[CONFIG.HEADER_ROW - 1];
   const idx = colIndexes_(headers, ['UDISE_Code', 'School_Name', 'Block_Name_&_Code', 'CRC_Name_&_Code']);
   // Category/Classes/Designations are NOT part of the raw UDISE+ export -
-  // they're added on top by buildSchoolsCategoryData_ (RegisterCode.gs), so
-  // (unlike the columns above) they're looked up as OPTIONAL: a sheet that
-  // hasn't had that tool run yet still works fine for Location, just with
-  // an empty infoByCode (every Register lookup fails open, same convention
-  // as before).
+  // they're hand-maintained directly on "Schools" (formulas or typed
+  // values) instead, so (unlike the columns above) they're looked up as
+  // OPTIONAL: a sheet that doesn't have them yet still works fine for
+  // Location, just with an empty infoByCode (every Register lookup fails
+  // open, same convention as before).
   const idxCategoryCode = headers.indexOf('School_Category_Code');
   const idxCategoryLabel = headers.indexOf('School_Category_Label');
   const idxClasses = headers.indexOf('Classes');
@@ -501,60 +501,6 @@ function parseResponderRoleList_(v) {
   return String(v || '').split(';').map(s => s.trim()).filter(Boolean);
 }
 
-/**
- * One-time (idempotent - safe to re-run) migration for the CENTRAL
- * spreadsheet's own comma-separated multi-value columns over to this
- * project's current semicolon convention (see parseRoleList_'s comment):
- * Surveys.Designation, Questions.Designation, Exams.Designation, and
- * Subjects.Classes. A cell with no comma in it is left completely
- * untouched (not even re-written), so running this again after some rows
- * are already migrated - or on a sheet that never had any commas - is a
- * no-op for those rows. Run from Survey Engine > Migrate Comma-Separated
- * Columns to Semicolons after this code change ships, to bring existing
- * live data in line with what the parsers now expect.
- *
- * Deliberately does NOT touch Students.Subjects (electives) - that column
- * lives in each Block's own spreadsheet (see getDataSpreadsheetForSchool_,
- * MarksCode.gs), not this one, so migrating it means visiting every Block
- * spreadsheet individually rather than a single sheet here.
- */
-function migrateCommaSeparatedColumnsToSemicolons_() {
-  const ui = SpreadsheetApp.getUi();
-  const targets = [
-    { sheetName: CONFIG.SURVEYS_SHEET_NAME, column: 'Designation' },
-    { sheetName: CONFIG.QUESTIONS_SHEET_NAME, column: 'Designation' },
-    { sheetName: MARKS_CONFIG.EXAMS_SHEET, column: 'Designation' },
-    { sheetName: MARKS_CONFIG.SUBJECTS_SHEET, column: 'Classes' }
-  ];
-
-  const summary = targets.map(t => {
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(t.sheetName);
-    if (!sheet) return t.sheetName + '.' + t.column + ': sheet not found, skipped';
-
-    const values = sheet.getDataRange().getValues();
-    const headers = values[0];
-    const idx = headers.indexOf(t.column);
-    if (idx === -1) return t.sheetName + '.' + t.column + ': column not found, skipped';
-    if (values.length < 2) return t.sheetName + '.' + t.column + ': no data rows';
-
-    let changed = 0;
-    const newColumn = values.slice(1).map(r => {
-      const original = String(r[idx] || '');
-      if (!original.includes(',')) return [original]; // nothing to migrate - written back unchanged
-      changed++;
-      return [original.split(',').map(s => s.trim()).filter(Boolean).join('; ')];
-    });
-    if (changed > 0) sheet.getRange(2, idx + 1, newColumn.length, 1).setValues(newColumn);
-    return t.sheetName + '.' + t.column + ': ' + changed + ' of ' + newColumn.length + ' row(s) updated';
-  });
-
-  clearAllCaches();
-  clearMarksCaches(); // MarksCode.gs
-
-  ui.alert('Comma → Semicolon Migration', summary.join('\n') +
-    '\n\nStudents.Subjects (per-Block spreadsheets) was NOT touched - see this function\'s comment.', ui.ButtonSet.OK);
-}
-
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('Survey Engine')
@@ -573,11 +519,8 @@ function onOpen() {
     .addItem('Set Up "Finish Registering" Survey', 'setupRegisterSurvey_')
     .addItem('Show Pending Registrations', 'showPendingRegistrationsPrompt_')
     .addSeparator()
-    .addItem('Migrate Comma-Separated Columns to Semicolons', 'migrateCommaSeparatedColumnsToSemicolons_')
-    .addSeparator()
     .addItem('List Distinct Staff_Type Values (Teachers sheet)', 'listDistinctStaffTypesPrompt_')
     .addItem('Debug Person\'s Access', 'debugPersonAccessPrompt_')
-    .addItem('Add Category/Classes/Designations to "Schools" Sheet', 'buildSchoolsCategoryData_')
     .addItem('Move "Teachers" Sheet to Separate Spreadsheet', 'migrateTeachersSheetPrompt_')
     .addItem('Build "TeacherLookup" Sheet (fast register lookup)', 'buildTeacherLookupSheetPrompt_')
     .addItem('Move "Schools" Sheet to Separate Spreadsheet', 'migrateSchoolsSheetPrompt_')

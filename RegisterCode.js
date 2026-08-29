@@ -289,9 +289,9 @@ function syncRegisterCheckboxOptions_() {
   groups[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] = staffTypeDesignations;
   groups[REGISTER_SURVEY_CONFIG.Q_ROLE] = staffTypeDesignations;
   groups[REGISTER_SURVEY_CONFIG.Q_SUBJECTS] = getSubjectNameOptions_();
-  // ALL_CLASS_OPTIONS_ (Utilities.gs) - see the "Categories" sheet's
-  // Classes column (getCategoryInfoMap_ below) for what a specific school's
-  // Category actually offers once selected.
+  // ALL_CLASS_OPTIONS_ (Utilities.gs) - see "Schools"'s own hand-maintained
+  // Classes column (getClassOptionsForSchool below) for what a specific
+  // school actually offers once selected.
   groups[REGISTER_SURVEY_CONFIG.Q_CLASSES] = ALL_CLASS_OPTIONS_;
 
   const optionsSheet = mustGetSheet_(CONFIG.OPTIONS_SHEET_NAME);
@@ -427,8 +427,8 @@ function getTeacherLookupSheet_() {
  * the sheet exists and falls back to the full scan if not, so re-running
  * this any time Teachers data changes (new hires, corrected National
  * Codes, etc.) is exactly how you're meant to keep it in sync - there's no
- * automatic refresh, same as Schools's Category/Classes/Designations
- * columns (buildSchoolsCategoryData_)/StaffTypesBySchoolType.
+ * automatic refresh, same as Schools's own hand-maintained Category/
+ * Classes/Designations columns/StaffTypeApprover.
  */
 function buildTeacherLookupSheetPrompt_() {
   const ui = SpreadsheetApp.getUi();
@@ -698,80 +698,6 @@ function translateStaffTypeToDesignation_(staffType, schoolCategoryCode) {
 // for it here - arguably the safer failure mode anyway, since an
 // unconfigured post would have no approver either way.
 
-// UDISE code legend for the School_Category_Code column (present natively
-// on both Teachers and Schools, straight from the UDISE+ export), per DIET
-// Chamba's own data dictionary - hand-maintained on a "Categories" sheet
-// (School_Category_Code | School_Category_Label | Classes) in the SAME
-// spreadsheet "Schools" itself lives in (getSchoolsSheet_, Utilities.gs -
-// respects the Schools Data migration automatically, same as every other
-// Schools-adjacent lookup here), instead of hardcoded in this file - same
-// "sheet is the source of truth, code just reads it" convention as
-// StaffTypeApprover. Every internal comparison (the category-5 Cluster Head
-// rule in translateStaffTypeToDesignation_) keeps using the raw numeric
-// code unchanged, so relabeling a row here can't affect routing/seniority
-// logic - this only feeds the human-readable Label/Classes columns
-// buildSchoolsCategoryData_ below writes onto "Schools".
-const CATEGORIES_SHEET_NAME_ = 'Categories';
-
-// Auto-seeded onto a brand-new Categories sheet the first time
-// getCategoriesSheet_ is called and finds none - the same 5 categories this
-// project always had (previously hardcoded, now just this sheet's starting
-// data), so switching to a sheet-driven lookup is a like-for-like swap with
-// no behavior change until someone actually edits the sheet. Classes is
-// stored pre-joined, in the exact semicolon format buildSchoolsCategoryData_
-// writes onto each school's own Classes column - -3/-2/-1 are the
-// pre-primary Nursery/LKG/UKG levels some Primary schools run below Class 1.
-const CATEGORIES_SEED_ = [
-  ['1', 'Primary School (Classes 1-5)', '-3;-2;-1;1;2;3;4;5'],
-  ['2', 'Middle (1 to 8)', '1;2;3;4;5;6;7;8'],
-  ['4', 'Government Middle School (Classes 6 to 8)', '6;7;8'],
-  ['5', 'Government Senior Secondary School (Classes 6 to 12)', '6;7;8;9;10;11;12'],
-  ['7', 'Government High School (Classes 6 to 10)', '6;7;8;9;10']
-];
-
-/** Single point of access for the "Categories" sheet - creates it (with the header row and CATEGORIES_SEED_'s starting rows) the first time it's needed, in the same spreadsheet "Schools" lives in. */
-function getCategoriesSheet_() {
-  const ss = getSchoolsSheet_().getParent(); // Utilities.gs
-  let sheet = ss.getSheetByName(CATEGORIES_SHEET_NAME_);
-  if (!sheet) {
-    sheet = ss.insertSheet(CATEGORIES_SHEET_NAME_);
-    sheet.appendRow(['School_Category_Code', 'School_Category_Label', 'Classes']);
-    sheet.setFrozenRows(1);
-    CATEGORIES_SEED_.forEach(row => sheet.appendRow(row));
-  }
-  return sheet;
-}
-
-/**
- * School_Category_Code -> { label, classes: [...] }, read fresh from the
- * Categories sheet on every call - it's only ever a handful of rows (one
- * per School Category, not one per school), so this isn't worth caching the
- * way per-school-row lookups are elsewhere in this project. Used by
- * buildSchoolsCategoryData_ below; a code with no matching row here just
- * gets an empty classes list from the caller's own fallback (see there),
- * same "keep an unrecognized code visible for review rather than guessing"
- * convention this replaced.
- */
-function getCategoryInfoMap_() {
-  const sheet = getCategoriesSheet_();
-  const values = sheet.getDataRange().getValues();
-  const headers = values[0] || [];
-  const idxCode = headers.indexOf('School_Category_Code');
-  const idxLabel = headers.indexOf('School_Category_Label');
-  const idxClasses = headers.indexOf('Classes');
-  const map = {};
-  if (idxCode === -1) return map;
-  values.slice(1).forEach(r => {
-    const code = normalizeCode_(r[idxCode]); // Markscode.gs
-    if (!code) return;
-    map[code] = {
-      label: idxLabel !== -1 ? String(r[idxLabel] || '').trim() : '',
-      classes: idxClasses !== -1 ? String(r[idxClasses] || '').split(';').map(s => s.trim()).filter(Boolean) : []
-    };
-  });
-  return map;
-}
-
 const STAFF_TYPE_APPROVER_SHEET_ = 'StaffTypeApprover';
 
 /**
@@ -1006,47 +932,6 @@ function getStaffTypeDesignationOptions_() {
 }
 
 /**
- * One-time/idempotent (Survey Engine > Add Category/Classes/Designations to
- * "Schools" Sheet) - ensures the "Schools" sheet (the raw UDISE+ export -
- * see getSchoolsData_, Utilities.gs) has the three School_Category_Label /
- * Classes / Designations header columns, adding whichever are missing at
- * the end of the sheet.
- * 2026-08-29: no longer writes any cell VALUE in these three columns -
- * blank or filled, every data row is left completely untouched. These
- * columns are now fully hand-maintained directly on "Schools" (formulas or
- * typed values), so this command can never clobber them. Previously this
- * also computed School_Category_Label/Classes from the "Categories" sheet
- * (getCategoryInfoMap_ above) and Designations from StaffTypeApprover
- * (getStaffTypesForCategory_) and filled in blank cells; that auto-fill
- * behavior is gone. A newly added school row's Category
- * Label/Classes/Designations must now be entered by hand (formula or
- * value) same as every other row - there is no automatic fallback left.
- */
-function buildSchoolsCategoryData_() {
-  const ui = SpreadsheetApp.getUi();
-  const sheet = getSchoolsSheet_(); // Utilities.gs
-  if (!sheet) { ui.alert('No "Schools" sheet found.'); return; }
-
-  const lastCol = sheet.getLastColumn();
-  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
-  const wantedCols = ['School_Category_Label', 'Classes', 'Designations'];
-  const added = [];
-  wantedCols.forEach(name => {
-    if (headers.indexOf(name) === -1) {
-      const i = sheet.getLastColumn(); // 0-based index of the new rightmost column
-      sheet.getRange(1, i + 1).setValue(name);
-      headers.push(name);
-      added.push(name);
-    }
-  });
-
-  const msg = added.length
-    ? 'Added missing header column(s): ' + added.join(', ') + '. No cell values were changed - School_Category_Label/Classes/Designations are fully hand-maintained on "Schools".'
-    : 'No changes made - School_Category_Label/Classes/Designations are fully hand-maintained on "Schools"; this command never writes to them.';
-  ui.alert('Done', msg, ui.ButtonSet.OK);
-}
-
-/**
  * This School Code's raw School_Category_Code, straight off "Schools" (via
  * getSchoolInfo_, Utilities.gs - same cached read the Location picker
  * uses) - null if the school isn't found there at all. Used well beyond
@@ -1065,17 +950,17 @@ function getSchoolCategoryCode_(schoolCode) {
  * the Location picker's School selection changes on "Finish Registering",
  * to restrict the Designation dropdown to only what's plausible there.
  * Reads this school's own Designations list straight off "Schools" (via
- * getSchoolInfo_, Utilities.gs - populated by buildSchoolsCategoryData_
- * above) instead of scanning StaffTypeApprover live on every request - raw
- * Staff_Type codes, code-prefix-stripped only (stripStaffTypeCode_ below -
- * "17-JBT" -> "JBT"), same convention as getSelectorDesignationOptionsForSchool/
- * getAllSchoolDesignationOptions_ below. No longer translated/grouped
- * (translateStaffTypeToDesignation_) or filtered (EXCLUDED_STAFF_TYPES_) as
- * of 2026-08-29 - deliberately dropped, not just left over. Returns
- * { designations: [] } (client interprets this as "don't filter, show
- * every Designation as usual") if the school isn't found, or
- * buildSchoolsCategoryData_ hasn't been run yet - fails OPEN rather than
- * blocking registration over incomplete reference data (same
+ * getSchoolInfo_, Utilities.gs - hand-maintained directly on "Schools",
+ * see getSchoolsData_) instead of scanning StaffTypeApprover live on every
+ * request - raw Staff_Type codes, code-prefix-stripped only
+ * (stripStaffTypeCode_ below - "17-JBT" -> "JBT"), same convention as
+ * getSelectorDesignationOptionsForSchool/getAllSchoolDesignationOptions_
+ * below. No longer translated/grouped (translateStaffTypeToDesignation_)
+ * or filtered (EXCLUDED_STAFF_TYPES_) as of 2026-08-29 - deliberately
+ * dropped, not just left over. Returns { designations: [] } (client
+ * interprets this as "don't filter, show every Designation as usual") if
+ * the school isn't found, or that column is blank - fails OPEN rather
+ * than blocking registration over incomplete reference data (same
  * "blank/missing = no restriction" convention used throughout this
  * project).
  */
@@ -1223,9 +1108,9 @@ const ADMIN_ROLE_OPTIONS_ = ['Super User'];
  * (getSelectorDesignationOptionsForSchool above, same code-stripped
  * convention).
  *
- * Deliberately reads from "Schools"'s own Designations column
- * (buildSchoolsCategoryData_-populated, getSchoolsData_ - Utilities.gs)
- * instead of re-scanning StaffTypeApprover directly
+ * Deliberately reads from "Schools"'s own hand-maintained Designations
+ * column (getSchoolsData_ - Utilities.gs) instead of re-scanning
+ * StaffTypeApprover directly
  * (getStaffTypeDesignationOptions_ above - still used elsewhere: Builder's
  * own "Who can access this survey" picker, and "Finish Registering"'s own
  * Q_DESIGNATION/Q_ROLE questions, neither of which this replaces - both
@@ -1282,8 +1167,8 @@ function getAllSchoolRoleOptions_() {
  * to restrict the "Classes You Teach" checkboxes to only the classes that
  * actually exist at the selected school (e.g. a Primary school shouldn't
  * offer Class 9). Reads this school's own Classes list straight off
- * "Schools" (via getSchoolInfo_, Utilities.gs - populated by
- * buildSchoolsCategoryData_ above) instead of a live Category lookup.
+ * "Schools" (via getSchoolInfo_, Utilities.gs - hand-maintained directly
+ * on "Schools", see getSchoolsData_) instead of a live Category lookup.
  * Returns { classes: [] } (client interprets this as "don't filter, show
  * every class 1-12 as usual") if the school isn't found, or that column is
  * blank - fails OPEN, same convention as getDesignationOptionsForSchool.
