@@ -259,7 +259,7 @@ function getRoleScope_(email) {
   const idxBlock = findColumnIndexCI_(headers, 'Block_Name_&_Code'); // whitespace/case-tolerant, matches the convention every other Responders reader uses for this column
   const idxClasses = findColumnIndexCI_(headers, 'Assigned Classes');
   const idxName = findColumnIndexCI_(headers, 'Teaching_Staff_Name');
-  const idxSubjects = findColumnIndexCI_(headers, 'Sub_Taught_1');
+  const idxSubjects = findColumnIndexCI_(headers, 'Sub_Taught');
   const idxPendingApproval = findColumnIndexCI_(headers, CONFIG.COL_PENDING_APPROVAL);
   if (idxEmail === -1 || (idxDesignation === -1 && idxRole === -1)) return null;
 

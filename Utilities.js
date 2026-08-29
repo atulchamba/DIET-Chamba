@@ -848,7 +848,7 @@ function onEdit(e) {
     // subjects-per-exam, role scope) immediately rather than waiting out
     // MARKS_CONFIG.CACHE_SECONDS (15 min). Responders is already handled
     // above for the survey engine's own cache; it also needs the marks
-    // epoch bumped here since Assigned Classes/Sub_Taught_1/UDISE_CODE
+    // epoch bumped here since Assigned Classes/Sub_Taught/UDISE_CODE
     // live on the same sheet.
     if (typeof MARKS_CONFIG !== 'undefined') {
       const marksWatchedSheets = [MARKS_CONFIG.STUDENTS_SHEET, MARKS_CONFIG.SUBJECTS_SHEET, CONFIG.RESPONDERS_SHEET_NAME];

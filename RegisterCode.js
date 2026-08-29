@@ -1382,14 +1382,14 @@ function approveRegistration_(row, headers, verifierEmail, verifiedAt, finalDesi
   setIfPresent_('School_Name', respVal_("Responder's School Name"));
   setIfPresent_('WhatsAppNumber', whatsapp);
   setIfPresent_('Mobile Number', whatsapp); // this project only ever collects one phone number - the one verified over WhatsApp
-  setIfPresent_('Sub_Taught_1', answerFor_(REGISTER_SURVEY_CONFIG.Q_SUBJECTS));
+  setIfPresent_('Sub_Taught', answerFor_(REGISTER_SURVEY_CONFIG.Q_SUBJECTS));
   setIfPresent_('Assigned Classes', answerFor_(REGISTER_SURVEY_CONFIG.Q_CLASSES));
   // Optional column - add "National_Code" to Responders yourself to enable
   // permanent single-use enforcement (isNationalCodeAlreadyUsed_ above) for
   // a code that's already been used in a PAST, already-approved
   // registration, not just a currently-pending one. Silently skipped if the
   // column doesn't exist, same convention as every other optional column
-  // here (Sub_Taught_1, Assigned Classes, Pending Approval, ...).
+  // here (Sub_Taught, Assigned Classes, Pending Approval, ...).
   setIfPresent_('National_Code', respVal_(RESPONDER_STAFF_CODE_COLUMN_));
   if (idxBlockCI !== -1 && block) newRow[idxBlockCI] = block;
   setIfPresent_('Verification Status', 'Verified');
