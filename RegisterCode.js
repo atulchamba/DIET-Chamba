@@ -1268,6 +1268,27 @@ function ensureResponderStaffCodeColumn_(sheet) {
 }
 
 /**
+ * True if this email already has a row in the Responders roster - each
+ * email is restricted to at most one row/school (2026-08-29), so a second
+ * "Finish Registering" submission for an already-registered email is
+ * rejected here (submitSurveyResponse, SurveysCode.gs) instead of silently
+ * no-op'ing later at approval time (see approveRegistration_'s own
+ * belt-and-suspenders duplicate check, which stays in place as a backstop
+ * for rows added/edited by hand).
+ */
+function isEmailAlreadyRegistered_(email) {
+  const addr = String(email || '').trim().toLowerCase();
+  if (!addr) return false;
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.RESPONDERS_SHEET_NAME);
+  if (!sheet) return false;
+  const values = sheet.getDataRange().getValues();
+  const headers = values[CONFIG.HEADER_ROW - 1];
+  const idxEmail = headers.indexOf(CONFIG.COL_EMAIL);
+  if (idxEmail === -1) return false;
+  return values.slice(CONFIG.HEADER_ROW).some(r => String(r[idxEmail] || '').trim().toLowerCase() === addr);
+}
+
+/**
  * True if this National_Code has already been used for a registration -
  * either a still-pending "Finish Registering" response (Responses_Register,
  * via RESPONDER_STAFF_CODE_COLUMN_) or an already-approved Responders row

@@ -702,6 +702,16 @@ function submitSurveyResponse(payload) {
       return { status: 'error', message: 'That teacher code has already been used for a registration. If that wasn\'t you, contact Atul Mahajan, DIET Chamba @ 78762 48058.' };
     }
 
+    // Each email is restricted to at most one Responders row/school
+    // (2026-08-29) - checked here, at submission time, so a person
+    // re-registering (deliberately or by mistake) gets an immediate,
+    // clear rejection instead of submitting, waiting for a senior's
+    // approval, and having it silently vanish at approveRegistration_'s
+    // own duplicate check (RegisterCode.gs).
+    if (payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID && isEmailAlreadyRegistered_(email)) { // RegisterCode.gs
+      return { status: 'error', message: 'This email is already registered as a Responder. If you need to be added at a different school, contact Atul Mahajan, DIET Chamba @ 78762 48058.' };
+    }
+
     const mobile = payload.responder.mobile || '';
 
     // The Designation/Role portion is matched to whichever layout THIS
