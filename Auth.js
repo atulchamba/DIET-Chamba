@@ -971,20 +971,43 @@ const PRODUCTION_WEBAPP_URL_ = 'https://script.google.com/macros/s/AKfycbwxrR99x
 /**
  * Menu helper (Survey Engine > Log In As... (Test Any Role)) - opens a
  * small dialog (TestLogin.html) with cascading Block/Cluster/School
- * dropdowns (same tree as the real Location picker) plus Designation/Role
- * dropdowns (sourced from StaffTypeApprover, same as "Finish Registering"'s
- * own choices), so a role/location combination can be picked instead of
- * typed. Clicking Log In in that dialog calls mintTestLogin below.
+ * dropdowns (same tree as the real Location picker) plus Designation/Role/
+ * Classes selectors, so a role/location/classes combination can be picked
+ * instead of typed. Clicking Log In in that dialog calls mintTestLogin
+ * below.
+ * 2026-08-29 redesign: Designation/Role/Classes now come from the exact
+ * SAME functions the real general-purpose survey selectors use
+ * (getDesignationRoleOptionsForDialog below now wraps
+ * getAllSchoolDesignationOptions_/RegisterCode.gs instead of
+ * StaffTypeApprover-direct getStaffTypeDesignationOptions_, and the dialog
+ * narrows via getSelectorDesignationOptionsForSchool/getClassOptionsForSchool
+ * once a School is picked, same as Index.html's selDesignation/selRole/
+ * selClassesGroup) - so a minted test identity is only ever one an actual
+ * responder could really end up with, and this dialog can't silently drift
+ * out of sync with the real dropdowns again.
  */
 function showTestLoginDialog_() {
   const html = HtmlService.createTemplateFromFile('TestLogin').evaluate()
-    .setWidth(480).setHeight(560);
+    .setWidth(480).setHeight(620);
   SpreadsheetApp.getUi().showModalDialog(html, 'Log In As...');
 }
 
-/** PUBLIC (google.script.run) - feeds TestLogin.html's Designation/Role dropdowns from StaffTypeApprover, same source "Finish Registering"'s own choices are synced from (see getStaffTypeDesignationOptions_, RegisterCode.gs). */
+/**
+ * PUBLIC (google.script.run) - feeds TestLogin.html's Designation/Role
+ * dropdowns BEFORE a School is picked. Sourced from
+ * getAllSchoolDesignationOptions_ (RegisterCode.gs) - the SAME district-
+ * wide fallback the real general-purpose "Show Designation"/"Show Roles"
+ * survey selectors use (buildSurveyDefinition_, SurveysCode.gs), so this
+ * dialog offers exactly what a real responder could actually end up with,
+ * "Super User" (ADMIN_DESIGNATION_OPTIONS_) included. Used to source
+ * StaffTypeApprover directly (getStaffTypeDesignationOptions_) - switched
+ * 2026-08-29 so this dialog can't drift out of sync with the real
+ * dropdowns again. Once a School is picked, TestLogin.html instead calls
+ * getSelectorDesignationOptionsForSchool (RegisterCode.gs) directly to
+ * narrow - same function the real selectors' School-change narrowing uses.
+ */
 function getDesignationRoleOptionsForDialog() {
-  const options = getStaffTypeDesignationOptions_(); // RegisterCode.gs - both Designation and Role draw from the same Staff_Type vocabulary
+  const options = getAllSchoolDesignationOptions_(); // RegisterCode.gs - both Designation and Role draw from the same vocabulary
   return {
     designations: options,
     roles: options
@@ -996,9 +1019,14 @@ function getLocationHierarchyForDialog() {
   return getLocationHierarchy_(); // Utilities.gs
 }
 
+/** PUBLIC (google.script.run) - feeds TestLogin.html's Classes checkboxes BEFORE a School is picked, same ALL_CLASS_OPTIONS_ (Utilities.gs) the real Show Classes selector starts from. Once a School is picked, TestLogin.html instead calls getClassOptionsForSchool (RegisterCode.gs) directly to narrow, same as the real selector. */
+function getAllClassOptionsForDialog() {
+  return { classes: ALL_CLASS_OPTIONS_ }; // Utilities.gs
+}
+
 /**
  * PUBLIC (google.script.run) - called by TestLogin.html's "Log In" button.
- * Lets you instantly authenticate as ANY Designation/Role/School
+ * Lets you instantly authenticate as ANY Designation/Role/School/Classes
  * combination for testing (Super User, Survey Creator, Cluster Head,
  * Principal, Head Master, Head Teacher, CHT, HT, Teacher, ...) without
  * touching WhatsApp or email at all. Reuses the EXACT SAME one-time
@@ -1032,9 +1060,10 @@ function mintTestLoginEmail_() {
   return 'test.login+' + Utilities.getUuid().split('-')[0] + '@test.invalid';
 }
 
-function mintTestLogin(designation, role, schoolCode, app, surveyId) {
+function mintTestLogin(designation, role, classes, schoolCode, app, surveyId) {
   designation = String(designation || '').trim();
   role = String(role || '').trim();
+  classes = Array.isArray(classes) ? classes.map(c => String(c).trim()).filter(Boolean) : []; // written to Assigned Classes below - lets a minted test identity exercise the new per-school Classes identity-default too (a005d7f)
   schoolCode = String(schoolCode || '').trim();
   app = String(app || '').trim(); // '', 'marks', 'verify', or 'builder' - which app the minted link should land in, see doGet's app= routing (SurveysCode.gs)
   surveyId = String(surveyId || '').trim(); // only meaningful when app is '' (the plain picker path) - deep-links straight into this survey instead of landing on the picker, same &survey= param a real "register"/direct survey link uses
@@ -1049,6 +1078,7 @@ function mintTestLogin(designation, role, schoolCode, app, surveyId) {
   const idxDesignation = headers.indexOf(CONFIG.COL_DESIGNATION);
   const idxRole = headers.indexOf(CONFIG.COL_ROLE);
   const idxSchoolCode = headers.indexOf('School Code');
+  const idxClasses = headers.indexOf('Assigned Classes');
   const idxBlock = findColumnIndexCI_(headers, 'Block'); // whitespace-tolerant, matches getRoleScope_'s own convention
   if (idxEmail === -1 || (idxDesignation === -1 && idxRole === -1)) {
     throw new Error('Responders sheet is missing Email/Designation/Role columns.');
@@ -1069,6 +1099,7 @@ function mintTestLogin(designation, role, schoolCode, app, surveyId) {
   setCell_(idxDesignation, designation);
   setCell_(idxRole, role);
   setCell_(idxSchoolCode, schoolCode);
+  setCell_(idxClasses, classes.join(';')); // same semicolon convention parseResponderRoleList_ (Utilities.gs) expects
   if (idxBlock !== -1) sheet.getRange(rowNum, idxBlock + 1).setValue(block);
 
   clearAllCaches(); // Utilities.gs

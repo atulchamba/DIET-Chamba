@@ -1,12 +1,23 @@
 <!--
   TestLogin.html - dialog for "Survey Engine > Log In As... (Test Any
   Role)" (showTestLoginDialog_, Auth.gs). Lets an admin pick a
-  Designation/Role and a Block/Cluster/School from dropdowns instead of
-  typing them, then mints a one-time login link (mintTestLogin, Auth.gs) -
-  the exact same continueToken mechanism a real "register"/"mydata" email
-  already uses, just generated here instead of sent anywhere. Only
-  reachable via the Sheets menu (edit access to this project already
-  required to see that menu at all).
+  Designation/Role/Classes and a Block/Cluster/School from dropdowns
+  instead of typing them, then mints a one-time login link (mintTestLogin,
+  Auth.gs) - the exact same continueToken mechanism a real "register"/
+  "mydata" email already uses, just generated here instead of sent
+  anywhere. Only reachable via the Sheets menu (edit access to this
+  project already required to see that menu at all).
+
+  2026-08-29 redesign: Designation/Role/Classes now come from the exact
+  SAME source and narrowing functions the real general-purpose survey
+  selectors use (getDesignationRoleOptionsForDialog/getAllClassOptionsForDialog
+  for the unfiltered lists before a School is picked, then
+  getSelectorDesignationOptionsForSchool/getClassOptionsForSchool -
+  RegisterCode.gs - to narrow once one is, same as Index.html's
+  selDesignation/selRole/selClassesGroup) - so this dialog can never mint
+  a test identity a real responder couldn't actually end up with, and
+  can't quietly drift out of sync with the real dropdowns the way the old
+  StaffTypeApprover-direct source did.
 -->
 <!DOCTYPE html>
 <html>
@@ -25,6 +36,9 @@
     #status { margin-top: 8px; font-size: 12.5px; color: #b91c1c; }
     #result { display: none; margin-top: 14px; padding: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; word-break: break-all; font-size: 12.5px; }
     #result a { display: inline-block; margin-bottom: 6px; font-weight: 600; }
+    .checkbox-group { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+    .checkbox-group label { display: inline-flex; align-items: center; gap: 4px; font-weight: 400; margin: 0; }
+    .checkbox-group input { margin: 0; }
   </style>
 </head>
 <body>
@@ -35,6 +49,17 @@
   <label for="role">Additional Role</label>
   <select id="role"><option value="">-- None --</option></select>
   <div class="hint">Pick at least a Designation or a Role. "Survey Creator" (as Role or Designation) grants Survey Builder access.</div>
+
+  <label>Location <span class="hint" style="display:inline; margin:0;">(only needed for a School Level role - Principal/HT/CHT/Teacher/etc; leave at "-- Block --" for District/Block/Cluster-level roles like Super User, DDE, BPO, Cluster Head)</span></label>
+  <div class="row">
+    <div><select id="block"><option value="">-- Block --</option></select></div>
+    <div><select id="cluster"><option value="">-- Cluster --</option></select></div>
+    <div><select id="school"><option value="">-- School --</option></select></div>
+  </div>
+  <div class="hint">Picking a School narrows Designation/Role/Classes above and below to what's actually plausible there - same narrowing the real survey selectors use.</div>
+
+  <label>Assigned Classes <span class="hint" style="display:inline; margin:0;">(optional - only matters for testing a Teacher-tier role's Classes)</span></label>
+  <div class="checkbox-group" id="classesGroup"></div>
 
   <label for="app">App</label>
   <select id="app">
@@ -49,13 +74,6 @@
     <select id="survey"><option value="">-- None --</option></select>
   </div>
 
-  <label>Location <span class="hint" style="display:inline; margin:0;">(only needed for a School Level role - Principal/HT/CHT/Teacher/etc; leave at "-- Block --" for District/Block/Cluster-level roles like Super User, DDE, BPO, Cluster Head)</span></label>
-  <div class="row">
-    <div><select id="block"><option value="">-- Block --</option></select></div>
-    <div><select id="cluster"><option value="">-- Cluster --</option></select></div>
-    <div><select id="school"><option value="">-- School --</option></select></div>
-  </div>
-
   <button id="loginBtn" type="button">Log In</button>
   <div id="status"></div>
   <div id="result"></div>
@@ -68,6 +86,18 @@
         options.map(o => '<option value="' + o.replace(/"/g, '&quot;') + '">' + o + '</option>').join('');
     }
 
+    /** Same shape as Index.html's Classes checkbox rendering - one label+checkbox per class, checked state preserved by class value across a re-render (narrowing calls this again with a smaller list). */
+    function populateClasses_(options, checkedValues) {
+      const group = document.getElementById('classesGroup');
+      const checked = new Set(checkedValues || []);
+      group.innerHTML = (options || []).map(c =>
+        '<label><input type="checkbox" value="' + c.replace(/"/g, '&quot;') + '"' + (checked.has(c) ? ' checked' : '') + '> ' + c + '</label>'
+      ).join('');
+    }
+    function checkedClasses_() {
+      return Array.from(document.querySelectorAll('#classesGroup input:checked')).map(cb => cb.value);
+    }
+
     google.script.run
       .withSuccessHandler(opts => {
         populateSelect_(document.getElementById('designation'), opts.designations || [], '-- None --');
@@ -75,6 +105,11 @@
       })
       .withFailureHandler(err => { document.getElementById('status').textContent = 'Could not load Designation/Role options: ' + err.message; })
       .getDesignationRoleOptionsForDialog();
+
+    google.script.run
+      .withSuccessHandler(opts => populateClasses_(opts.classes || []))
+      .withFailureHandler(err => { document.getElementById('status').textContent = 'Could not load Class options: ' + err.message; })
+      .getAllClassOptionsForDialog();
 
     google.script.run
       .withSuccessHandler(h => {
@@ -126,9 +161,49 @@
     document.getElementById('block').addEventListener('change', populateClusters_);
     document.getElementById('cluster').addEventListener('change', populateSchools_);
 
+    /**
+     * Narrows Designation/Role/Classes to what's actually plausible at the
+     * picked School, using the EXACT SAME endpoints Index.html's
+     * refreshSelectedDesignationRoleForSchool_/refreshSelectedClassesForSchool_
+     * call for the real general-purpose selectors - so this dialog can only
+     * ever mint an identity a real responder could really end up with.
+     * Preserves the current Designation/Role selection if it's still a
+     * valid option; preserves currently-checked Classes the same way.
+     * Fails open (leaves the unfiltered lists as-is) on any error, same
+     * convention as the real selectors' narrowing.
+     */
+    let SCHOOL_SEQ_ = 0;
+    function refreshForSchool_(schoolCode) {
+      if (!schoolCode) return;
+      const seq = ++SCHOOL_SEQ_;
+      const desigEl = document.getElementById('designation');
+      const roleEl = document.getElementById('role');
+      google.script.run
+        .withSuccessHandler(res => {
+          if (seq !== SCHOOL_SEQ_ || !res.designations || !res.designations.length) return;
+          [desigEl, roleEl].forEach(el => {
+            const current = el.value;
+            populateSelect_(el, res.designations, '-- None --');
+            el.value = res.designations.includes(current) ? current : '';
+          });
+        })
+        .withFailureHandler(() => {}) // non-fatal - leaves the unfiltered Designation/Role list as-is
+        .getSelectorDesignationOptionsForSchool(schoolCode); // RegisterCode.gs
+
+      google.script.run
+        .withSuccessHandler(res => {
+          if (seq !== SCHOOL_SEQ_ || !res.classes || !res.classes.length) return;
+          populateClasses_(res.classes, checkedClasses_());
+        })
+        .withFailureHandler(() => {}) // non-fatal - leaves every class showing
+        .getClassOptionsForSchool(schoolCode); // RegisterCode.gs
+    }
+    document.getElementById('school').addEventListener('change', e => refreshForSchool_(e.target.value));
+
     document.getElementById('loginBtn').addEventListener('click', () => {
       const designation = document.getElementById('designation').value;
       const role = document.getElementById('role').value;
+      const classes = checkedClasses_();
       const schoolCode = document.getElementById('school').value;
       const app = document.getElementById('app').value;
       const surveyId = app === '' ? document.getElementById('survey').value : '';
@@ -150,14 +225,14 @@
           resultEl.style.display = 'block';
           resultEl.innerHTML =
             '<a href="' + res.link + '" target="_blank">Open in a new tab &rarr;</a><br>' +
-            'Valid ~2 hours, reusable as many times as you want. Pick a different Designation/Role and click Log In again any time to switch identities.<br><br>' +
+            'Valid ~2 hours, reusable as many times as you want. Pick a different Designation/Role/Classes and click Log In again any time to switch identities.<br><br>' +
             '<span style="user-select:all;">' + res.link + '</span>';
         })
         .withFailureHandler(err => {
           document.getElementById('loginBtn').disabled = false;
           statusEl.textContent = 'Error: ' + err.message;
         })
-        .mintTestLogin(designation, role, schoolCode, app, surveyId);
+        .mintTestLogin(designation, role, classes, schoolCode, app, surveyId);
     });
   </script>
 </body>
