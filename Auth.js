@@ -995,22 +995,21 @@ function showTestLoginDialog_() {
 /**
  * PUBLIC (google.script.run) - feeds TestLogin.html's Designation/Role
  * dropdowns BEFORE a School is picked. Sourced from
- * getAllSchoolDesignationOptions_ (RegisterCode.gs) - the SAME district-
- * wide fallback the real general-purpose "Show Designation"/"Show Roles"
- * survey selectors use (buildSurveyDefinition_, SurveysCode.gs), so this
- * dialog offers exactly what a real responder could actually end up with,
- * "Super User" (ADMIN_DESIGNATION_OPTIONS_) included. Used to source
- * StaffTypeApprover directly (getStaffTypeDesignationOptions_) - switched
- * 2026-08-29 so this dialog can't drift out of sync with the real
- * dropdowns again. Once a School is picked, TestLogin.html instead calls
- * getSelectorDesignationOptionsForSchool (RegisterCode.gs) directly to
- * narrow - same function the real selectors' School-change narrowing uses.
+ * getAllSchoolDesignationOptions_/getAllSchoolRoleOptions_ (RegisterCode.gs) -
+ * the SAME district-wide fallback lists the real general-purpose "Show
+ * Designation"/"Show Roles" survey selectors use (buildSurveyDefinition_,
+ * SurveysCode.gs), so this dialog offers exactly what a real responder
+ * could actually end up with - "Super User" on both, "Cluster Head"/"BPO"
+ * on Role only (2026-08-29 - those are roles, not posts, so never appear
+ * as a Designation option). Once a School is picked, TestLogin.html instead
+ * calls getSelectorDesignationOptionsForSchool/getSelectorRoleOptionsForSchool
+ * (RegisterCode.gs) directly to narrow each independently - same functions
+ * the real selectors' School-change narrowing uses.
  */
 function getDesignationRoleOptionsForDialog() {
-  const options = getAllSchoolDesignationOptions_(); // RegisterCode.gs - both Designation and Role draw from the same vocabulary
   return {
-    designations: options,
-    roles: options
+    designations: getAllSchoolDesignationOptions_(), // RegisterCode.gs
+    roles: getAllSchoolRoleOptions_() // RegisterCode.gs
   };
 }
 

@@ -656,11 +656,15 @@
      * Registering") - renders the three selector controls into
      * #selectorsBlock, right after Location, using the district-wide
      * option lists buildSurveyDefinition_ already resolved server-side
-     * (def.designationRoleOptions/def.classOptions - see SurveysCode.gs).
-     * Called once synchronously from renderSurvey (these don't need to wait
-     * on WhatsApp/device verification the way Location does - the option
-     * lists don't depend on who the responder is). Narrower per-School
-     * options (when Show Location is ALSO on) are applied afterwards by
+     * (def.designationOptions/def.roleOptions/def.classOptions - see
+     * SurveysCode.gs). Designation and Role are SEPARATE lists (2026-08-29) -
+     * Role also includes "Cluster Head"/"BPO" when a school has those flags
+     * set (getAllSchoolRoleOptions_, RegisterCode.gs); Designation never
+     * does, since those are roles, not posts. Called once synchronously
+     * from renderSurvey (these don't need to wait on WhatsApp/device
+     * verification the way Location does - the option lists don't depend on
+     * who the responder is). Narrower per-School options (when Show
+     * Location is ALSO on) are applied afterwards by
      * refreshSelectedDesignationRoleForSchool_/refreshSelectedClassesForSchool_
      * below, the same way "Finish Registering" already narrows its own
      * Designation/Role/Classes questions.
@@ -670,17 +674,16 @@
       if (!block) return;
       if (!def.showDesignation && !def.showRoles && !def.showClasses) { block.innerHTML = ''; return; }
 
-      const optionsHtml = (def.designationRoleOptions || [])
-        .map(o => '<option value="' + escapeHtml(o) + '">' + escapeHtml(o) + '</option>').join('');
+      const toOptionsHtml_ = list => (list || []).map(o => '<option value="' + escapeHtml(o) + '">' + escapeHtml(o) + '</option>').join('');
 
       let html = '';
       if (def.showDesignation) {
         html += '<div class="q-block" data-sel="designation"><label>Designation *</label>' +
-          '<select class="ans-input" id="selDesignation" required><option value="">-- Select --</option>' + optionsHtml + '</select></div>';
+          '<select class="ans-input" id="selDesignation" required><option value="">-- Select --</option>' + toOptionsHtml_(def.designationOptions) + '</select></div>';
       }
       if (def.showRoles) {
         html += '<div class="q-block" data-sel="role"><label>Role *</label>' +
-          '<select class="ans-input" id="selRole" required><option value="">-- Select --</option>' + optionsHtml + '</select></div>';
+          '<select class="ans-input" id="selRole" required><option value="">-- Select --</option>' + toOptionsHtml_(def.roleOptions) + '</select></div>';
       }
       if (def.showClasses) {
         html += '<div class="q-block" data-sel="classes"><label>Classes *</label>' +
@@ -694,8 +697,12 @@
     /**
      * Same narrow-on-School-change idea as refreshDesignationOptionsForSchool_,
      * generalized to selDesignation/selRole instead of the Register-specific
-     * Q_DESIGNATION/Q_ROLE question elements. Fails OPEN, same as the
-     * Register version.
+     * Q_DESIGNATION/Q_ROLE question elements. Designation and Role are
+     * narrowed via SEPARATE endpoints/lists now (2026-08-29,
+     * getSelectorDesignationOptionsForSchool vs. getSelectorRoleOptionsForSchool,
+     * RegisterCode.gs) - Role's list also includes "Cluster Head"/"BPO"
+     * when this school has those flags, Designation's never does. Each
+     * fails OPEN independently, same as the Register version.
      *
      * Also defaults each dropdown to this responder's OWN Designation/Role
      * at the now-selected school (RESPONDER_IDENTITY_[schoolCode], built in
@@ -708,29 +715,41 @@
      * either way - this only sets the DEFAULT, never disables the control.
      */
     let SEL_DESIG_SEQ_ = 0;
+    let SEL_ROLE_SEQ_ = 0;
+    function narrowSelectorField_(el, ownValue, options) {
+      if (!el) return;
+      const current = el.value;
+      el.innerHTML = '<option value="">-- Select --</option>' +
+        options.map(o => '<option value="' + escapeHtml(o) + '">' + escapeHtml(o) + '</option>').join('');
+      el.value = ownValue && options.includes(ownValue) ? ownValue
+        : (options.includes(current) ? current : '');
+    }
     function refreshSelectedDesignationRoleForSchool_(schoolCode) {
       if (!schoolCode) return;
       const desigEl = document.getElementById('selDesignation');
       const roleEl = document.getElementById('selRole');
-      if (!desigEl && !roleEl) return;
-      const seq = ++SEL_DESIG_SEQ_;
       const identity = RESPONDER_IDENTITY_[schoolCode] || {};
-      google.script.run
-        .withSuccessHandler(res => {
-          if (seq !== SEL_DESIG_SEQ_) return; // a newer request has since been made for a different school - this result is stale
-          if (!res.designations || res.designations.length === 0) return;
-          const optHtml = '<option value="">-- Select --</option>' +
-            res.designations.map(d => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('');
-          [[desigEl, identity.designation], [roleEl, identity.role]].forEach(([el, ownValue]) => {
-            if (!el) return;
-            const current = el.value;
-            el.innerHTML = optHtml;
-            el.value = ownValue && res.designations.includes(ownValue) ? ownValue
-              : (res.designations.includes(current) ? current : '');
-          });
-        })
-        .withFailureHandler(() => {}) // non-fatal - leaves every Staff_Type-derived Designation/Role selectable
-        .getSelectorDesignationOptionsForSchool(schoolCode); // RegisterCode.gs - same narrowed list getDesignationOptionsForSchool gives Register's own Q_DESIGNATION/Q_ROLE, but with ADMIN_DESIGNATION_OPTIONS_ (Super User, ...) always included too
+
+      if (desigEl) {
+        const seq = ++SEL_DESIG_SEQ_;
+        google.script.run
+          .withSuccessHandler(res => {
+            if (seq !== SEL_DESIG_SEQ_ || !res.designations || !res.designations.length) return;
+            narrowSelectorField_(desigEl, identity.designation, res.designations);
+          })
+          .withFailureHandler(() => {}) // non-fatal - leaves every Staff_Type-derived Designation selectable
+          .getSelectorDesignationOptionsForSchool(schoolCode); // RegisterCode.gs
+      }
+      if (roleEl) {
+        const seq = ++SEL_ROLE_SEQ_;
+        google.script.run
+          .withSuccessHandler(res => {
+            if (seq !== SEL_ROLE_SEQ_ || !res.roles || !res.roles.length) return;
+            narrowSelectorField_(roleEl, identity.role, res.roles);
+          })
+          .withFailureHandler(() => {}) // non-fatal - leaves every Role option selectable
+          .getSelectorRoleOptionsForSchool(schoolCode); // RegisterCode.gs - includes Cluster Head/BPO when this school has those flags
+      }
     }
 
     /**
@@ -779,9 +798,10 @@
      * fires for them (there's no School selection to trigger it) - this is
      * the only place their Designation/Role ever gets defaulted. Only sets
      * a value that's already a real option in the unfiltered list
-     * (def.designationRoleOptions - ADMIN_DESIGNATION_OPTIONS_/
-     * getAllSchoolDesignationOptions_, RegisterCode.gs, is what makes
-     * "Super User" one); does nothing otherwise. Still fully editable.
+     * (def.designationOptions/def.roleOptions - ADMIN_DESIGNATION_OPTIONS_/
+     * getAllSchoolDesignationOptions_/getAllSchoolRoleOptions_, RegisterCode.gs,
+     * is what makes "Super User" one on both); does nothing otherwise.
+     * Still fully editable.
      */
     function applyScopeIdentityDefault_(identity) {
       if (!identity) return;

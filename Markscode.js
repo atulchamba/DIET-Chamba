@@ -109,22 +109,32 @@ const MARKS_CONFIG = {
   // than renaming SCHOOL_HEAD outright, so either spelling keeps working.
   // Add more aliases here if other role-name variants show up.
   // Every Designation string the self-register flow's translateStaffTypeToDesignation_
-  // (RegisterCode.gs, driven by STAFF_TYPE_DESIGNATION_MAP_) can actually
-  // produce needs an entry here, or that person silently gets ZERO Marks
-  // Collection access for their own school - scopeHasRole_ only does exact
-  // (case-insensitive) matches, no substring/fuzzy matching. Found via two
-  // separate live bugs this session ('Principal (Cluster School)' then
-  // 'Trained Graduate Teacher (TGT)') - listed exhaustively below instead
-  // of patched one string at a time as each one surfaces.
+  // (RegisterCode.gs) can actually produce needs an entry here, or that
+  // person silently gets ZERO Marks Collection access for their own school -
+  // scopeHasRole_ only does exact (case-insensitive) matches, no substring/
+  // fuzzy matching. 2026-08-29: translateStaffTypeToDesignation_ stopped
+  // translating/grouping (now just strips the raw Staff_Type's leading
+  // "<code>-" - "17-JBT" -> "JBT", not "JBT (Junior Basic Teacher)"; every
+  // TGT variant keeps its own distinct code-stripped label instead of
+  // collapsing into one "Trained Graduate Teacher (TGT)"; "6-Principal"
+  // strips to plain "Principal" regardless of School Category now, the old
+  // category-5 "Principal (Cluster School)" special case is gone) - updated
+  // below to match. Listed exhaustively rather than patched one string at a
+  // time as each one surfaces (found via two separate live bugs already
+  // this project: 'Principal (Cluster School)' then 'Trained Graduate
+  // Teacher (TGT)').
   ROLE_ALIASES: {
     // Whole-school access, same as an actual Principal - covers every
-    // "heads this school (or cluster)" post STAFF_TYPE_DESIGNATION_MAP_
-    // can produce (Vice-Principal included - deputy head, same scope).
-    'School Head': ['Principal', 'Principal (Cluster School)', 'Principal (School Cadre)', 'Vice-Principal', 'Head Teacher (HT)', 'Headmaster', 'Centre Head Teacher (CHT)'],
+    // "heads this school (or cluster)" post (Vice-Principal included -
+    // deputy head, same scope).
+    'School Head': ['Principal', 'Vice-Principal', 'Head Teacher', 'Head Master', 'Centre Head Teacher'],
     // Restricted to own School+Class+Subject, same as an actual Teacher -
-    // every subject/classroom teaching post STAFF_TYPE_DESIGNATION_MAP_
-    // can produce.
-    'Teacher': ['Trained Graduate Teacher (TGT)', 'Lecturers (School Cadre)', 'JBT (Junior Basic Teacher)'],
+    // every subject/classroom teaching post code-stripped Staff_Type can
+    // produce (every "N-<name>" Teachers-sheet code except Head Teacher/
+    // Vice-Principal/Head Master/Centre Head Teacher/Principal above).
+    'Teacher': ['TGT (ART)', 'TGT (M)', 'TGT (NM)', 'Language Teacher', 'Shastri', 'Drawing Master', 'PET', 'DPE',
+      'IT Teacher', 'Art & Craft', 'Yoga Teacher', 'Home Science', 'Music', 'Urdu Teacher', 'Punjabi Teacher',
+      'Special Educator', 'Other Teacher', 'Lecturer', 'Lecturer (School New)', 'JBT', 'NTT'],
     'Block Officer': ['BPO'],
     // District-wide academic/administrative posts (DISTRICT_WIDE_DESIGNATIONS_,
     // RegisterCode.gs) - not tied to any single School Code/Block, so
@@ -140,6 +150,13 @@ const MARKS_CONFIG = {
       'DIET Lecturer',
       'DIET Principal'
     ]
+    // Deliberately NOT mapped here (get zero Marks Collection scope on
+    // their own, unless the SAME person also holds one of the above): the
+    // new "Cluster Head" Role (schools' own "Cluster Head" Yes column,
+    // RegisterCode.gs getSchoolRoleExtras_) and the community/governance
+    // codes now included in the Designation vocabulary too (PTA, GVU(EGS),
+    // SMC) - none of these were ever given a Marks Collection access scope,
+    // and nothing said one was wanted; flag if that's wrong.
   }
 };
 

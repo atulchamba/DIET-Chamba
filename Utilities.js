@@ -246,7 +246,10 @@ function stripUdiseLeadingZero_(v) {
  * all read infoByCode here instead of scanning StaffTypeApprover or a
  * separate table live on every request - one sheet read serves the
  * Location picker AND all three Register-specific lookups, cached together
- * so adding the latter didn't cost a second full scan.
+ * so adding the latter didn't cost a second full scan. Also carries
+ * isClusterHead/isBPO (from "Schools"'s own hand-maintained "Cluster Head"/
+ * "BPO" Yes/blank columns, 2026-08-29) - fed to getSelectorRoleOptionsForSchool/
+ * getAllSchoolRoleOptions_ (RegisterCode.gs) only, never the Designation side.
  */
 function getSchoolsData_() {
   const cache = CacheService.getScriptCache();
@@ -282,6 +285,21 @@ function getSchoolsData_() {
   const idxCategoryLabel = headers.indexOf('School_Category_Label');
   const idxClasses = headers.indexOf('Classes');
   const idxDesignations = headers.indexOf('Designations');
+  // "Cluster Head"/"BPO" (Yes/blank) - hand-maintained directly on "Schools"
+  // alongside Category/Classes/Designations (2026-08-29), same optional-
+  // column convention: a sheet without these columns yet just treats every
+  // school as neither. These are ROLES a person AT this school may ALSO
+  // hold - not a Staff_Type/Designation (no Teachers-sheet code backs
+  // them) - so they feed getSelectorRoleOptionsForSchool/
+  // getAllSchoolRoleOptions_ (RegisterCode.gs) only, never the Designation
+  // side. Replaces the old "category-5 school -> every Principal there is
+  // also a Cluster Head" assumption baked into translateStaffTypeToDesignation_
+  // (retired 2026-08-29) - now it's a per-school fact hand-set here instead
+  // of inferred from Category, and doesn't imply anything about who
+  // specifically holds it (any responder at this school can pick it as an
+  // Additional Role, not just the Principal).
+  const idxClusterHead = headers.indexOf('Cluster Head');
+  const idxBPO = headers.indexOf('BPO');
 
   const tree = {};
   const infoByCode = {};
@@ -315,7 +333,9 @@ function getSchoolsData_() {
         categoryCode: idxCategoryCode !== -1 ? normalizeCode_(r[idxCategoryCode]) : '', // Markscode.gs
         categoryLabel: idxCategoryLabel !== -1 ? String(r[idxCategoryLabel] || '').trim() : '',
         classes: idxClasses !== -1 ? String(r[idxClasses] || '').split(';').map(s => s.trim()).filter(Boolean) : [],
-        designations: idxDesignations !== -1 ? String(r[idxDesignations] || '').split(';').map(s => s.trim()).filter(Boolean) : []
+        designations: idxDesignations !== -1 ? String(r[idxDesignations] || '').split(';').map(s => s.trim()).filter(Boolean) : [],
+        isClusterHead: idxClusterHead !== -1 ? parseYesNo_(r[idxClusterHead], false) : false, // Markscode.gs
+        isBPO: idxBPO !== -1 ? parseYesNo_(r[idxBPO], false) : false // Markscode.gs
       };
     }
   });

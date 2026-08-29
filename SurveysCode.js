@@ -337,11 +337,17 @@ function buildSurveyDefinition_(surveyId) {
     // District-wide fallback option lists for the three toggles above -
     // used as-is when Show Location is off (no School to narrow by yet);
     // narrowed client-side per the currently-selected School via the
-    // existing public getDesignationOptionsForSchool/getClassOptionsForSchool
-    // endpoints (RegisterCode.gs) whenever Show Location is ALSO on, same
+    // existing public getSelectorDesignationOptionsForSchool/
+    // getSelectorRoleOptionsForSchool/getClassOptionsForSchool endpoints
+    // (RegisterCode.gs) whenever Show Location is ALSO on, same
     // re-narrow-on-change wiring "Finish Registering" already has, just
     // generalized to any survey instead of being Register-specific.
-    designationRoleOptions: (showDesignation || showRoles) ? getAllSchoolDesignationOptions_() : [], // RegisterCode.gs - Schools-sheet-derived, consistent with the per-school narrowed list
+    // Designation and Role are separate lists (2026-08-29) - Role also
+    // includes "Cluster Head"/"BPO" when a school has those flags set,
+    // Designation never does (those are roles, not posts, per DIET
+    // Chamba's own clarification).
+    designationOptions: showDesignation ? getAllSchoolDesignationOptions_() : [], // RegisterCode.gs - Schools-sheet-derived, consistent with the per-school narrowed list
+    roleOptions: showRoles ? getAllSchoolRoleOptions_() : [], // RegisterCode.gs
     classOptions: showClasses ? ALL_CLASS_OPTIONS_ : [], // Utilities.gs
     requireVerification: requireVerification,
     locationHierarchy: getLocationHierarchy_(),

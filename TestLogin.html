@@ -167,12 +167,19 @@
      * refreshSelectedDesignationRoleForSchool_/refreshSelectedClassesForSchool_
      * call for the real general-purpose selectors - so this dialog can only
      * ever mint an identity a real responder could really end up with.
-     * Preserves the current Designation/Role selection if it's still a
-     * valid option; preserves currently-checked Classes the same way.
-     * Fails open (leaves the unfiltered lists as-is) on any error, same
-     * convention as the real selectors' narrowing.
+     * Designation and Role narrow via separate endpoints/lists (2026-08-29) -
+     * Role's also includes "Cluster Head"/"BPO" when this school has those
+     * flags, Designation's never does. Preserves the current Designation/
+     * Role selection if it's still a valid option; preserves currently-
+     * checked Classes the same way. Fails open (leaves the unfiltered lists
+     * as-is) on any error, same convention as the real selectors' narrowing.
      */
     let SCHOOL_SEQ_ = 0;
+    function narrowDropdown_(el, options) {
+      const current = el.value;
+      populateSelect_(el, options, '-- None --');
+      el.value = options.includes(current) ? current : '';
+    }
     function refreshForSchool_(schoolCode) {
       if (!schoolCode) return;
       const seq = ++SCHOOL_SEQ_;
@@ -181,14 +188,18 @@
       google.script.run
         .withSuccessHandler(res => {
           if (seq !== SCHOOL_SEQ_ || !res.designations || !res.designations.length) return;
-          [desigEl, roleEl].forEach(el => {
-            const current = el.value;
-            populateSelect_(el, res.designations, '-- None --');
-            el.value = res.designations.includes(current) ? current : '';
-          });
+          narrowDropdown_(desigEl, res.designations);
         })
-        .withFailureHandler(() => {}) // non-fatal - leaves the unfiltered Designation/Role list as-is
+        .withFailureHandler(() => {}) // non-fatal - leaves the unfiltered Designation list as-is
         .getSelectorDesignationOptionsForSchool(schoolCode); // RegisterCode.gs
+
+      google.script.run
+        .withSuccessHandler(res => {
+          if (seq !== SCHOOL_SEQ_ || !res.roles || !res.roles.length) return;
+          narrowDropdown_(roleEl, res.roles);
+        })
+        .withFailureHandler(() => {}) // non-fatal - leaves the unfiltered Role list as-is
+        .getSelectorRoleOptionsForSchool(schoolCode); // RegisterCode.gs - includes Cluster Head/BPO when this school has those flags
 
       google.script.run
         .withSuccessHandler(res => {

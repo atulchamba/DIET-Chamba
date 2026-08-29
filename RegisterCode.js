@@ -1146,6 +1146,46 @@ function getSelectorDesignationOptionsForSchool(schoolCode) {
   return { designations: designations };
 }
 
+/**
+ * "Cluster Head"/"BPO" as ROLE options for this school - not Staff_Type-
+ * backed like everything else in this file, just a straight read of
+ * "Schools"'s own hand-maintained "Cluster Head"/"BPO" Yes/blank columns
+ * (getSchoolsData_, Utilities.gs). Deliberately not a Designation: these
+ * are roles ANY responder at a flagged school may additionally hold, not a
+ * post someone is appointed to (2026-08-29 - replaces the old "category-5
+ * school -> every Principal there is also a Cluster Head" assumption that
+ * used to live in translateStaffTypeToDesignation_, since that conflated a
+ * ROLE with the Principal POST specifically and only that one Category).
+ */
+function getSchoolRoleExtras_(info) {
+  const extras = [];
+  if (info && info.isClusterHead) extras.push('Cluster Head');
+  if (info && info.isBPO) extras.push('BPO');
+  return extras;
+}
+
+/**
+ * PUBLIC (google.script.run) endpoint - per-school ROLE list for the
+ * general-purpose "Show Roles" selector (refreshSelectedDesignationRoleForSchool_,
+ * Index.html) - same code-stripped Staff_Type vocabulary as
+ * getSelectorDesignationOptionsForSchool above (a Role can be anything a
+ * Designation can be - Marks Collection's own Responders sheet already
+ * treats Designation/Role as the same vocabulary, just two separate
+ * columns), PLUS getSchoolRoleExtras_ above (Cluster Head/BPO, role-only -
+ * deliberately NOT added to getSelectorDesignationOptionsForSchool's list).
+ */
+function getSelectorRoleOptionsForSchool(schoolCode) {
+  const info = getSchoolInfo_(schoolCode); // Utilities.gs
+  const roles = [];
+  (info ? info.designations : []).forEach(staffType => {
+    const label = stripStaffTypeCode_(staffType);
+    if (label && !roles.includes(label)) roles.push(label);
+  });
+  getSchoolRoleExtras_(info).forEach(label => { if (!roles.includes(label)) roles.push(label); });
+  ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!roles.includes(label)) roles.push(label); });
+  return { roles: roles };
+}
+
 // Administrative-tier Designations with no Staff_Type/School equivalent at
 // all (same "unfilled post, tolerated" category as DISTRICT_WIDE_DESIGNATIONS_
 // above, e.g. Deputy Director of Education - but that list serves a
@@ -1189,6 +1229,34 @@ function getAllSchoolDesignationOptions_() {
       const label = stripStaffTypeCode_(staffType);
       if (label && !seen.has(label)) { seen.add(label); options.push(label); }
     });
+  });
+  ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!seen.has(label)) { seen.add(label); options.push(label); } });
+  return options.sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Union of every School's own raw Designations (code-stripped, same as
+ * getAllSchoolDesignationOptions_ above) PLUS getSchoolRoleExtras_ (Cluster
+ * Head/BPO) from ANY school that has either flag set, PLUS
+ * ADMIN_DESIGNATION_OPTIONS_ - the district-wide ROLE fallback for the
+ * general-purpose "Show Roles" survey toggle, shown before a specific
+ * School has narrowed it further (getSelectorRoleOptionsForSchool above).
+ * Deliberately a separate function/list from getAllSchoolDesignationOptions_
+ * rather than just adding Cluster Head/BPO there too - those two are roles,
+ * not Designations, per DIET Chamba's own clarification (2026-08-29).
+ */
+function getAllSchoolRoleOptions_() {
+  const data = getSchoolsData_(); // Utilities.gs - cached
+  const seen = new Set();
+  const options = [];
+  Object.keys(data.infoByCode || {}).forEach(code => {
+    const info = data.infoByCode[code];
+    if (!info) return;
+    (info.designations || []).forEach(staffType => {
+      const label = stripStaffTypeCode_(staffType);
+      if (label && !seen.has(label)) { seen.add(label); options.push(label); }
+    });
+    getSchoolRoleExtras_(info).forEach(label => { if (!seen.has(label)) { seen.add(label); options.push(label); } });
   });
   ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!seen.has(label)) { seen.add(label); options.push(label); } });
   return options.sort((a, b) => a.localeCompare(b));
