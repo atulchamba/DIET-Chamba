@@ -1092,20 +1092,28 @@ function getDesignationOptionsForSchool(schoolCode) {
   return { designations: designations };
 }
 
+// A handful of stripped Staff_Type labels read ambiguously on their own
+// (a bare "Music" or "PTA" doesn't obviously mean a teaching/community post
+// at a school) - " Teacher" appended for exactly these five, nothing else
+// (2026-08-29, explicit list, not a pattern-based rule). Note PTA/SMC get
+// it too despite being community/governance posts, not actual teaching
+// staff - that's the ask, not an oversight.
+const STAFF_TYPE_SUFFIX_TEACHER_ = new Set(['Art & Craft', 'Home Science', 'Music', 'PTA', 'SMC']);
+
 /**
- * "17-JBT" -> "JBT", "12-PTA" -> "PTA", "16-TGT (ART)" -> "TGT (ART)" - just
- * the leading numeric Staff_Type code and its dash stripped, nothing else.
- * Deliberately NOT translateStaffTypeToDesignation_ (no grouping multiple
+ * "17-JBT" -> "JBT", "16-TGT (ART)" -> "TGT (ART)" - the leading numeric
+ * Staff_Type code and its dash stripped, nothing else, EXCEPT the five
+ * entries in STAFF_TYPE_SUFFIX_TEACHER_ above, which also get " Teacher"
+ * appended ("31-Music" -> "Music Teacher", "12-PTA" -> "PTA Teacher").
+ * Sole implementation behind translateStaffTypeToDesignation_ above (which
+ * every Designation/Role vocabulary path in the project reads through -
+ * this is no longer selector-only) - deliberately no grouping multiple
  * codes under one label, no category-5 Principal special case, no
- * EXCLUDED_STAFF_TYPES_ filtering) - used only by the general-purpose
- * "Show Designation"/"Show Roles" selectors below (2026-08-29), which want
- * every raw code shown as its own distinct, literal option instead of
- * translated/grouped/filtered the way "Finish Registering"'s own
- * Q_DESIGNATION/Q_ROLE (getDesignationOptionsForSchool above,
- * getStaffTypeDesignationOptions_ elsewhere) still are.
+ * EXCLUDED_STAFF_TYPES_ filtering.
  */
 function stripStaffTypeCode_(staffType) {
-  return String(staffType || '').trim().replace(/^\d+-/, '');
+  const stripped = String(staffType || '').trim().replace(/^\d+-/, '');
+  return STAFF_TYPE_SUFFIX_TEACHER_.has(stripped) ? stripped + ' Teacher' : stripped;
 }
 
 /**

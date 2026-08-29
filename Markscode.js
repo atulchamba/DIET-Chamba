@@ -132,8 +132,12 @@ const MARKS_CONFIG = {
     // every subject/classroom teaching post code-stripped Staff_Type can
     // produce (every "N-<name>" Teachers-sheet code except Head Teacher/
     // Vice-Principal/Head Master/Centre Head Teacher/Principal above).
+    // Art & Craft/Home Science/Music get a " Teacher" suffix from
+    // stripStaffTypeCode_ (RegisterCode.gs, 2026-08-29) - listed here with
+    // that suffix already applied, same as PTA/SMC's own suffix wouldn't
+    // change their (deliberately absent) entry below.
     'Teacher': ['TGT (ART)', 'TGT (M)', 'TGT (NM)', 'Language Teacher', 'Shastri', 'Drawing Master', 'PET', 'DPE',
-      'IT Teacher', 'Art & Craft', 'Yoga Teacher', 'Home Science', 'Music', 'Urdu Teacher', 'Punjabi Teacher',
+      'IT Teacher', 'Art & Craft Teacher', 'Yoga Teacher', 'Home Science Teacher', 'Music Teacher', 'Urdu Teacher', 'Punjabi Teacher',
       'Special Educator', 'Other Teacher', 'Lecturer', 'Lecturer (School New)', 'JBT', 'NTT'],
     'Block Officer': ['BPO'],
     // District-wide academic/administrative posts (DISTRICT_WIDE_DESIGNATIONS_,
@@ -154,9 +158,12 @@ const MARKS_CONFIG = {
     // their own, unless the SAME person also holds one of the above): the
     // new "Cluster Head" Role (schools' own "Cluster Head" Yes column,
     // RegisterCode.gs getSchoolRoleExtras_) and the community/governance
-    // codes now included in the Designation vocabulary too (PTA, GVU(EGS),
-    // SMC) - none of these were ever given a Marks Collection access scope,
-    // and nothing said one was wanted; flag if that's wrong.
+    // codes now included in the Designation vocabulary too (PTA Teacher,
+    // GVU(EGS), SMC Teacher - PTA/SMC get stripStaffTypeCode_'s " Teacher"
+    // suffix same as Art & Craft/Home Science/Music, despite not being
+    // actual teaching staff) - none of these were ever given a Marks
+    // Collection access scope, and nothing said one was wanted; flag if
+    // that's wrong.
   }
 };
 
