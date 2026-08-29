@@ -413,6 +413,15 @@ function readOptionsMap_() {
  *   - None on file (or no Responders row for this email at all) ->
  *     'manual': falls back to the full district-wide Block/Cluster/
  *     School cascade, since there's no identity to auto-derive from.
+ *
+ * Each returned school option also carries this responder's OWN
+ * designation/role/classes at that school (straight off their
+ * schoolAssignments row) - LocationPicker.html forwards these to
+ * Index.html so the general-purpose "Show Designation"/"Show Roles"/
+ * "Show Classes" selectors (renderSelectorsBlock_) can default to the
+ * responder's real identity for whichever school ends up selected,
+ * instead of a second, separate identity-only display next to them -
+ * one dropdown per field, still fully editable, not a locked value.
  */
 function getResponderHomeLocation(email, emailToken) {
   if (!isEmailVerified_(email, emailToken)) {
@@ -425,7 +434,10 @@ function getResponderHomeLocation(email, emailToken) {
   const options = assignments
     .map(a => {
       const meta = getSchoolMeta_(a.schoolCode); // from MarksCode.gs - shared Block/Cluster/School Name lookup
-      return meta.name ? { code: a.schoolCode, name: meta.name, block: meta.block, cluster: meta.cluster } : null;
+      return meta.name ? {
+        code: a.schoolCode, name: meta.name, block: meta.block, cluster: meta.cluster,
+        designation: a.designation, role: a.role, classes: a.assignedClasses
+      } : null;
     })
     .filter(Boolean);
 

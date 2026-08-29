@@ -691,7 +691,22 @@
       block.innerHTML = html;
     }
 
-    /** Same narrow-on-School-change idea as refreshDesignationOptionsForSchool_, generalized to selDesignation/selRole instead of the Register-specific Q_DESIGNATION/Q_ROLE question elements. Fails OPEN, same as the Register version. */
+    /**
+     * Same narrow-on-School-change idea as refreshDesignationOptionsForSchool_,
+     * generalized to selDesignation/selRole instead of the Register-specific
+     * Q_DESIGNATION/Q_ROLE question elements. Fails OPEN, same as the
+     * Register version.
+     *
+     * Also defaults each dropdown to this responder's OWN Designation/Role
+     * at the now-selected school (RESPONDER_IDENTITY_[schoolCode], built in
+     * LocationPicker.html from getResponderHomeLocation) when it's one of
+     * the narrowed options - the whole point of merging these into one
+     * dropdown rather than a separate locked identity display. Falls back
+     * to whatever was already selected (only relevant for a responder with
+     * no identity at this school - 'manual' mode, or a school outside their
+     * own assignments), same as before this existed. Still fully editable
+     * either way - this only sets the DEFAULT, never disables the control.
+     */
     let SEL_DESIG_SEQ_ = 0;
     function refreshSelectedDesignationRoleForSchool_(schoolCode) {
       if (!schoolCode) return;
@@ -699,30 +714,45 @@
       const roleEl = document.getElementById('selRole');
       if (!desigEl && !roleEl) return;
       const seq = ++SEL_DESIG_SEQ_;
+      const identity = RESPONDER_IDENTITY_[schoolCode] || {};
       google.script.run
         .withSuccessHandler(res => {
           if (seq !== SEL_DESIG_SEQ_) return; // a newer request has since been made for a different school - this result is stale
           if (!res.designations || res.designations.length === 0) return;
           const optHtml = '<option value="">-- Select --</option>' +
             res.designations.map(d => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('');
-          [desigEl, roleEl].forEach(el => {
+          [[desigEl, identity.designation], [roleEl, identity.role]].forEach(([el, ownValue]) => {
             if (!el) return;
             const current = el.value;
             el.innerHTML = optHtml;
-            el.value = res.designations.includes(current) ? current : '';
+            el.value = ownValue && res.designations.includes(ownValue) ? ownValue
+              : (res.designations.includes(current) ? current : '');
           });
         })
         .withFailureHandler(() => {}) // non-fatal - leaves every Staff_Type-derived Designation/Role selectable
         .getDesignationOptionsForSchool(schoolCode);
     }
 
-    /** Same narrow-on-School-change idea as refreshClassOptionsForSchool_, generalized to #selClassesGroup instead of the Register-specific Q_CLASSES question element. Fails OPEN, same as the Register version. */
+    /**
+     * Same narrow-on-School-change idea as refreshClassOptionsForSchool_,
+     * generalized to #selClassesGroup instead of the Register-specific
+     * Q_CLASSES question element. Fails OPEN, same as the Register version.
+     *
+     * Also pre-checks this responder's OWN Assigned Classes at the now-
+     * selected school (RESPONDER_IDENTITY_[schoolCode].classes) among
+     * whichever boxes are still visible after narrowing - same "default,
+     * don't lock" reasoning as refreshSelectedDesignationRoleForSchool_
+     * above. A responder with no identity at this school (empty
+     * ownClasses - 'manual' mode) just leaves every visible box unchecked,
+     * exactly as before this existed.
+     */
     let SEL_CLASSES_SEQ_ = 0;
     function refreshSelectedClassesForSchool_(schoolCode) {
       if (!schoolCode) return;
       const group = document.getElementById('selClassesGroup');
       if (!group) return;
       const seq = ++SEL_CLASSES_SEQ_;
+      const ownClasses = new Set((RESPONDER_IDENTITY_[schoolCode] || {}).classes || []);
       google.script.run
         .withSuccessHandler(res => {
           if (seq !== SEL_CLASSES_SEQ_) return; // a newer request has since been made for a different school - this result is stale
@@ -731,7 +761,7 @@
           group.querySelectorAll('input[type="checkbox"]').forEach(cb => {
             const show = allowed.has(cb.value);
             cb.closest('label').style.display = show ? '' : 'none';
-            if (!show) cb.checked = false;
+            cb.checked = show && ownClasses.has(cb.value);
           });
         })
         .withFailureHandler(() => {}) // non-fatal - leaves every class showing

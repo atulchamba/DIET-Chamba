@@ -284,7 +284,18 @@ function getRoleScope_(email) {
       schoolAssignments.push({
         schoolCode: schoolCode,
         assignedClasses: idxClasses !== -1 ? parseResponderRoleList_(row[idxClasses]).map(normalizeClassNum_) : [],
-        assignedSubjects: idxSubjects !== -1 ? parseResponderRoleList_(row[idxSubjects]) : []
+        assignedSubjects: idxSubjects !== -1 ? parseResponderRoleList_(row[idxSubjects]) : [],
+        // This row's OWN Designation/Role (not the scope-wide `designations`/
+        // `assignedRoles` union above) - a multi-school responder has one row
+        // per school, and their title can differ per school (e.g. Teacher at
+        // one, covering Principal at another), so getResponderHomeLocation
+        // (SurveysCode.gs) needs the per-school value to default the general-
+        // purpose Designation/Role selectors correctly for whichever school
+        // is actually selected. First value only, same "one dropdown" shape
+        // as those selectors - a row with genuinely multiple Designation
+        // values has no single right default anyway.
+        designation: designationValues[0] || '',
+        role: roleValues[0] || ''
       });
     }
   });

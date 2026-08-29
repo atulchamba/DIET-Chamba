@@ -52,6 +52,24 @@
 <script>
   let locationResolving = false; // true only while the async lookup is actually in flight - guards against submitting in the gap between verification succeeding and this finishing
 
+  // schoolCode -> { designation, role, classes } - this responder's OWN
+  // Designation/Role/Assigned Classes at that school, from
+  // getResponderHomeLocation (empty for 'manual' mode - no identity to
+  // derive from there). Read by Index.html's
+  // refreshSelectedDesignationRoleForSchool_/refreshSelectedClassesForSchool_
+  // to default (not lock) the general-purpose selectors to the responder's
+  // real identity for whichever school is currently selected.
+  let RESPONDER_IDENTITY_ = {};
+
+  function buildResponderIdentityMap_(res) {
+    const entries = res.mode === 'auto' ? [res.location] : (res.mode === 'pick' ? res.options : []);
+    const map = {};
+    (entries || []).forEach(o => {
+      if (o && o.code) map[o.code] = { designation: o.designation || '', role: o.role || '', classes: o.classes || [] };
+    });
+    return map;
+  }
+
   function resolveLocationForResponder_() {
     locationResolving = true;
     setSubmitBlockedForLocation_(true, 'Looking up your school...');
@@ -62,6 +80,7 @@
       .withSuccessHandler(res => {
         locationResolving = false;
         setSubmitBlockedForLocation_(false);
+        RESPONDER_IDENTITY_ = buildResponderIdentityMap_(res);
         if (res.mode === 'auto') {
           renderAutoLocation_(res.location);
         } else if (res.mode === 'pick') {
