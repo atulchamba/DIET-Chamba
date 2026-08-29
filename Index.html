@@ -797,11 +797,14 @@
      * narrow from, so refreshSelectedDesignationRoleForSchool_ above never
      * fires for them (there's no School selection to trigger it) - this is
      * the only place their Designation/Role ever gets defaulted. Only sets
-     * a value that's already a real option in the unfiltered list
-     * (def.designationOptions/def.roleOptions - ADMIN_DESIGNATION_OPTIONS_/
-     * getAllSchoolDesignationOptions_/getAllSchoolRoleOptions_, RegisterCode.gs,
-     * is what makes "Super User" one on both); does nothing otherwise.
-     * Still fully editable.
+     * a value that's already a real option in the unfiltered list for that
+     * field (def.designationOptions/def.roleOptions - RegisterCode.gs).
+     * "Super User" is a Role, not a Designation (2026-08-29), so
+     * ADMIN_ROLE_OPTIONS_/getAllSchoolRoleOptions_ only make it a valid
+     * option on the Role side - a responder whose own identity.designation
+     * happens to BE "Super User" (old data, typed into the Designation
+     * column) simply won't match anything here and that field stays
+     * unset, same as any other unrecognized value. Still fully editable.
      */
     function applyScopeIdentityDefault_(identity) {
       if (!identity) return;

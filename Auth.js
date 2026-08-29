@@ -999,9 +999,9 @@ function showTestLoginDialog_() {
  * the SAME district-wide fallback lists the real general-purpose "Show
  * Designation"/"Show Roles" survey selectors use (buildSurveyDefinition_,
  * SurveysCode.gs), so this dialog offers exactly what a real responder
- * could actually end up with - "Super User" on both, "Cluster Head"/"BPO"
- * on Role only (2026-08-29 - those are roles, not posts, so never appear
- * as a Designation option). Once a School is picked, TestLogin.html instead
+ * could actually end up with - "Super User"/"Cluster Head"/"BPO" all Role
+ * only (2026-08-29 - roles, not posts, so none of the three ever appear as
+ * a Designation option). Once a School is picked, TestLogin.html instead
  * calls getSelectorDesignationOptionsForSchool/getSelectorRoleOptionsForSchool
  * (RegisterCode.gs) directly to narrow each independently - same functions
  * the real selectors' School-change narrowing uses.

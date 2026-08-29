@@ -1117,31 +1117,19 @@ function stripStaffTypeCode_(staffType) {
 }
 
 /**
- * PUBLIC (google.script.run) endpoint - per-school Designation/Role list
- * for the general-purpose "Show Designation"/"Show Roles" selectors
+ * PUBLIC (google.script.run) endpoint - per-school Designation list for the
+ * general-purpose "Show Designation" selector
  * (refreshSelectedDesignationRoleForSchool_, Index.html) - NOT "Finish
- * Registering"'s own Q_DESIGNATION/Q_ROLE narrowing (that still calls
+ * Registering"'s own Q_DESIGNATION narrowing (that still calls
  * getDesignationOptionsForSchool above, unchanged: translated, grouped,
  * and excludes community/governance codes, since a self-registrant is
  * claiming their own employed teaching post there). This one shows every
  * raw code on the school's own Designations list as its own option
  * (stripStaffTypeCode_ above) - no grouping, no filtering, no category-5
- * Principal special case - plus ADMIN_DESIGNATION_OPTIONS_ (Super User)
- * unioned in, same as before.
- *
- * Reads getSchoolInfo_ directly rather than reusing
- * getDesignationOptionsForSchool, since that function's translate+filter
- * behavior is exactly what this one deliberately skips.
- *
- * Needed because Location resolves (and narrows this dropdown) almost
- * immediately on page load - even for the "unfiltered, before a School is
- * picked" case, the auto-cascade dispatches its first School selection
- * synchronously (see populateSchools, LocationPicker.html) - so a plain
- * ADMIN_DESIGNATION_OPTIONS_ addition to the UNFILTERED list alone
- * (getAllSchoolDesignationOptions_) never actually stays visible: this
- * narrowed list immediately overwrites it. Always returns non-empty
- * (ADMIN_DESIGNATION_OPTIONS_ has at least one entry), so the narrowing
- * always proceeds rather than failing open and leaving a stale list.
+ * Principal special case. "Super User" is deliberately NOT added here
+ * (2026-08-29 - it's a Role, not a Designation, per DIET Chamba's own
+ * clarification; see ADMIN_ROLE_OPTIONS_/getSelectorRoleOptionsForSchool
+ * below instead).
  */
 function getSelectorDesignationOptionsForSchool(schoolCode) {
   const info = getSchoolInfo_(schoolCode); // Utilities.gs
@@ -1150,7 +1138,6 @@ function getSelectorDesignationOptionsForSchool(schoolCode) {
     const label = stripStaffTypeCode_(staffType);
     if (label && !designations.includes(label)) designations.push(label);
   });
-  ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!designations.includes(label)) designations.push(label); });
   return { designations: designations };
 }
 
@@ -1179,8 +1166,20 @@ function getSchoolRoleExtras_(info) {
  * getSelectorDesignationOptionsForSchool above (a Role can be anything a
  * Designation can be - Marks Collection's own Responders sheet already
  * treats Designation/Role as the same vocabulary, just two separate
- * columns), PLUS getSchoolRoleExtras_ above (Cluster Head/BPO, role-only -
- * deliberately NOT added to getSelectorDesignationOptionsForSchool's list).
+ * columns), PLUS getSchoolRoleExtras_ above (Cluster Head/BPO) PLUS
+ * ADMIN_ROLE_OPTIONS_ below (Super User) - neither of which is ever added
+ * to getSelectorDesignationOptionsForSchool's list, since neither is a
+ * Designation.
+ *
+ * Needed because Location resolves (and narrows this dropdown) almost
+ * immediately on page load - even for the "unfiltered, before a School is
+ * picked" case, the auto-cascade dispatches its first School selection
+ * synchronously (see populateSchools, LocationPicker.html) - so a plain
+ * ADMIN_ROLE_OPTIONS_ addition to the UNFILTERED list alone
+ * (getAllSchoolRoleOptions_) never actually stays visible: this narrowed
+ * list immediately overwrites it. Always returns non-empty
+ * (ADMIN_ROLE_OPTIONS_ has at least one entry), so the narrowing always
+ * proceeds rather than failing open and leaving a stale list.
  */
 function getSelectorRoleOptionsForSchool(schoolCode) {
   const info = getSchoolInfo_(schoolCode); // Utilities.gs
@@ -1190,32 +1189,39 @@ function getSelectorRoleOptionsForSchool(schoolCode) {
     if (label && !roles.includes(label)) roles.push(label);
   });
   getSchoolRoleExtras_(info).forEach(label => { if (!roles.includes(label)) roles.push(label); });
-  ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!roles.includes(label)) roles.push(label); });
+  ADMIN_ROLE_OPTIONS_.forEach(label => { if (!roles.includes(label)) roles.push(label); });
   return { roles: roles };
 }
 
-// Administrative-tier Designations with no Staff_Type/School equivalent at
-// all (same "unfilled post, tolerated" category as DISTRICT_WIDE_DESIGNATIONS_
+// Administrative-tier ROLES with no Staff_Type/School equivalent at all
+// (same "unfilled post, tolerated" category as DISTRICT_WIDE_DESIGNATIONS_
 // above, e.g. Deputy Director of Education - but that list serves a
 // different purpose: bypassing "Finish Registering"'s Location requirement).
-// "Schools" has no row to derive these from - getAllSchoolDesignationOptions_
-// below would never surface them otherwise - so they're added to its output
-// explicitly instead, purely so a Super User (etc.) filling in ANY survey
-// with "Show Designation"/"Show Roles" on has themselves as an option at
-// all. Not tied to any school, so deliberately NOT added to the per-school
-// narrowed list (getDesignationOptionsForSchool above).
-const ADMIN_DESIGNATION_OPTIONS_ = ['Super User'];
+// "Super User" is a Role, not a Designation (2026-08-29, per DIET Chamba's
+// own clarification - same reasoning as Cluster Head/BPO above) - added
+// only to the Role-only lists below (getSelectorRoleOptionsForSchool
+// above, getAllSchoolRoleOptions_ below), never to
+// getSelectorDesignationOptionsForSchool/getAllSchoolDesignationOptions_.
+// "Schools" has no row to derive it from - getAllSchoolRoleOptions_ below
+// would never surface it otherwise - so it's added to that output
+// explicitly instead, purely so a Super User filling in ANY survey with
+// "Show Roles" on has themselves as an option at all. Not tied to any
+// school, so deliberately NOT added to the per-school narrowed
+// Designation list either.
+const ADMIN_ROLE_OPTIONS_ = ['Super User'];
 
 /**
  * Union of every School's own raw Designations, code-stripped
  * (stripStaffTypeCode_ above) - NOT translated/grouped, and NOT filtered
  * through EXCLUDED_STAFF_TYPES_ (2026-08-29 - PTA/GVU(EGS)/SMC now show up
- * here same as any other code) - plus ADMIN_DESIGNATION_OPTIONS_. Run
- * across EVERY school on "Schools" and merged - the district-wide fallback
- * for the general-purpose "Show Designation"/"Show Roles" survey toggles
- * (buildSurveyDefinition_, SurveysCode.gs), shown before a specific School
- * has narrowed it further (getSelectorDesignationOptionsForSchool above,
- * same code-stripped convention).
+ * here same as any other code). No admin-tier additions here (Super User
+ * is a Role, not a Designation - see ADMIN_ROLE_OPTIONS_/
+ * getAllSchoolRoleOptions_ below instead). Run across EVERY school on
+ * "Schools" and merged - the district-wide fallback for the general-
+ * purpose "Show Designation" survey toggle (buildSurveyDefinition_,
+ * SurveysCode.gs), shown before a specific School has narrowed it further
+ * (getSelectorDesignationOptionsForSchool above, same code-stripped
+ * convention).
  *
  * Deliberately reads from "Schools"'s own Designations column
  * (buildSchoolsCategoryData_-populated, getSchoolsData_ - Utilities.gs)
@@ -1238,7 +1244,6 @@ function getAllSchoolDesignationOptions_() {
       if (label && !seen.has(label)) { seen.add(label); options.push(label); }
     });
   });
-  ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!seen.has(label)) { seen.add(label); options.push(label); } });
   return options.sort((a, b) => a.localeCompare(b));
 }
 
@@ -1246,12 +1251,13 @@ function getAllSchoolDesignationOptions_() {
  * Union of every School's own raw Designations (code-stripped, same as
  * getAllSchoolDesignationOptions_ above) PLUS getSchoolRoleExtras_ (Cluster
  * Head/BPO) from ANY school that has either flag set, PLUS
- * ADMIN_DESIGNATION_OPTIONS_ - the district-wide ROLE fallback for the
- * general-purpose "Show Roles" survey toggle, shown before a specific
+ * ADMIN_ROLE_OPTIONS_ (Super User) - the district-wide ROLE fallback for
+ * the general-purpose "Show Roles" survey toggle, shown before a specific
  * School has narrowed it further (getSelectorRoleOptionsForSchool above).
  * Deliberately a separate function/list from getAllSchoolDesignationOptions_
- * rather than just adding Cluster Head/BPO there too - those two are roles,
- * not Designations, per DIET Chamba's own clarification (2026-08-29).
+ * rather than just adding these there too - Cluster Head/BPO/Super User
+ * are roles, not Designations, per DIET Chamba's own clarification
+ * (2026-08-29).
  */
 function getAllSchoolRoleOptions_() {
   const data = getSchoolsData_(); // Utilities.gs - cached
@@ -1266,7 +1272,7 @@ function getAllSchoolRoleOptions_() {
     });
     getSchoolRoleExtras_(info).forEach(label => { if (!seen.has(label)) { seen.add(label); options.push(label); } });
   });
-  ADMIN_DESIGNATION_OPTIONS_.forEach(label => { if (!seen.has(label)) { seen.add(label); options.push(label); } });
+  ADMIN_ROLE_OPTIONS_.forEach(label => { if (!seen.has(label)) { seen.add(label); options.push(label); } });
   return options.sort((a, b) => a.localeCompare(b));
 }
 
