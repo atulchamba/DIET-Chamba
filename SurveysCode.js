@@ -304,7 +304,7 @@ function buildSurveyDefinition_(surveyId) {
   // identity and are never user-editable; these three are an ordinary
   // answer the responder picks, same as any other survey question, just
   // rendered outside the normal Questions loop the way Location already is.
-  const idxLocationHeading = headers.indexOf('Location Heading');
+  const idxLocationHeading = headers.indexOf('Block\\Cluster\\School'); // was "Location Heading" (itself renamed from "Show Location") - 2026-08-29
   const idxDesignationLabel = headers.indexOf('Designation');
   const idxRolesLabel = headers.indexOf('Assigned Roles');
   const idxClassesLabel = headers.indexOf('Assigned Classes');

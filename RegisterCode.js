@@ -126,7 +126,7 @@ function setupRegisterSurvey_() {
     const idx = colIndexes_(sHeaders, ['SurveyID', 'Survey Name', 'Active', 'Last Date']);
     const idxTitle = sHeaders.indexOf('Title');
     const idxInstructions = sHeaders.indexOf('Instructions');
-    const idxLocationHeading = sHeaders.indexOf('Location Heading'); // was "Show Location" (Yes/No) - now the heading text itself, 2026-08-29
+    const idxLocationHeading = sHeaders.indexOf('Block\\Cluster\\School'); // was "Show Location" (Yes/No), then "Location Heading" - now the heading text itself, 2026-08-29
     const idxRequireVerification = sHeaders.indexOf('Require Verification');
     const row = new Array(sHeaders.length).fill('');
     row[idx['SurveyID']] = REGISTER_SURVEY_CONFIG.SURVEY_ID;
@@ -134,7 +134,7 @@ function setupRegisterSurvey_() {
     row[idx['Active']] = 'TRUE';
     if (idxTitle !== -1) row[idxTitle] = 'Finish Registering';
     if (idxInstructions !== -1) row[idxInstructions] = 'A few details to finish setting up your account. Your concerned senior will review and approve it.';
-    if (idxLocationHeading !== -1) row[idxLocationHeading] = 'Location';
+    if (idxLocationHeading !== -1) row[idxLocationHeading] = 'Block\\Cluster\\School';
     if (idxRequireVerification !== -1) row[idxRequireVerification] = 'Yes';
     surveysSheet.appendRow(row);
   }

@@ -135,6 +135,13 @@
   const DIRECT_SURVEY_ID = <?!= JSON.stringify(surveyId || '') ?>;
   const DEVICE_TOKEN_STORAGE_KEY = 'dietChambaDeviceToken';
   const BUILDER_QUESTION_TYPES = ['TEXT', 'TEXTAREA', 'NUMBER', 'DATE', 'DROPDOWN', 'RADIO', 'CHECKBOX', 'PICTURE'];
+  // Single source for each toggle's default label - used both as the
+  // label input's placeholder text AND (2026-08-29) to actually PREFILL
+  // that input the moment its checkbox is checked, not just show a grey
+  // hint - so checking the box with no further typing already saves a
+  // real, sensible label instead of needing resolveToggleLabel_'s
+  // save-time fallback to kick in silently.
+  const TOGGLE_DEFAULT_LABEL_ = { Location: 'Block\\Cluster\\School', Designation: 'Designation', Roles: 'Assigned Roles', Classes: 'Classes' };
   const STATE = { email: '', emailToken: '', waToken: '', roles: [], editing: null };
   function isSuperUser_() {
     return STATE.roles.map(function (r) { return r.toLowerCase(); }).indexOf('super user') !== -1;
@@ -350,19 +357,22 @@
    */
   /**
    * A checkbox that, once checked, also asks for the text label that
-   * gets saved into that SAME Surveys sheet column (2026-08-29 - "Location
-   * Heading"/"Designation"/"Assigned Roles"/"Assigned Classes"; blank cell
-   * = off, any other text = on AND is the heading/label shown to
-   * responders during survey data entry, see buildSurveyDefinition_,
-   * SurveysCode.gs). currentLabel is that column's current value - checked
-   * state is derived from it being non-blank, there's no separate boolean.
+   * gets saved into that SAME Surveys sheet column (2026-08-29 - "Block\
+   * Cluster\School" (was "Location Heading")/"Designation"/"Assigned
+   * Roles"/"Assigned Classes"; blank cell = off, any other text = on AND
+   * is the heading/label shown to responders during survey data entry,
+   * see buildSurveyDefinition_, SurveysCode.gs). currentLabel is that
+   * column's current value - checked state is derived from it being
+   * non-blank, there's no separate boolean. Placeholder text (and the
+   * actual prefill once checked - see the 'change' listener below) both
+   * come from TOGGLE_DEFAULT_LABEL_[key].
    */
-  function toggleFieldHtml_(key, checkboxLabel, currentLabel, placeholder) {
+  function toggleFieldHtml_(key, checkboxLabel, currentLabel) {
     const checked = !!currentLabel;
     return '<div class="checkbox-row"><input type="checkbox" id="f-show' + key + '"' + (checked ? ' checked' : '') + '><label for="f-show' + key + '">' + checkboxLabel + '</label></div>' +
       '<div id="f-show' + key + 'LabelRow" style="display:' + (checked ? 'block' : 'none') + '; margin:0 0 10px 26px;">' +
       '<label for="f-show' + key + 'Label" style="font-weight:400; font-size:12.5px;">Label shown to responders</label>' +
-      '<input type="text" id="f-show' + key + 'Label" value="' + escapeXml_(currentLabel) + '" placeholder="' + placeholder + '">' +
+      '<input type="text" id="f-show' + key + 'Label" value="' + escapeXml_(currentLabel) + '" placeholder="' + TOGGLE_DEFAULT_LABEL_[key] + '">' +
       '</div>';
   }
 
@@ -400,10 +410,10 @@
     if (!canActivate && !survey.active) {
       html += '<p class="hint" style="margin:2px 0 0 26px;">New surveys stay Inactive until a Super User reviews and approves them.</p>';
     }
-    html += toggleFieldHtml_('Location', 'Collect Block/Cluster/School location', survey.locationHeading, 'Location');
-    html += toggleFieldHtml_('Designation', 'Collect Designation', survey.designationLabel, 'Designation');
-    html += toggleFieldHtml_('Roles', 'Collect Role', survey.rolesLabel, 'Role');
-    html += toggleFieldHtml_('Classes', 'Collect Classes', survey.classesLabel, 'Classes');
+    html += toggleFieldHtml_('Location', 'Collect Block/Cluster/School location', survey.locationHeading);
+    html += toggleFieldHtml_('Designation', 'Collect Designation', survey.designationLabel);
+    html += toggleFieldHtml_('Roles', 'Collect Role', survey.rolesLabel);
+    html += toggleFieldHtml_('Classes', 'Collect Classes', survey.classesLabel);
     html += '<p class="hint" style="margin:2px 0 0 26px;">Designation/Role/Classes appear just after Location on the form, each as its own required question (labelled with whatever you type above), narrowed to the selected School\'s actual options once Location is also collected - same options "Finish Registering" uses.</p>';
     html += '<div class="checkbox-row"><input type="checkbox" id="f-requireVerification"' + (survey.requireVerification ? ' checked' : '') + '><label for="f-requireVerification">Require senior verification</label></div>';
     html += '<p class="hint" style="margin:2px 0 0 26px;">Each response must be reviewed and approved by the responder\'s designated approver (per the StaffTypeApprover sheet) before it counts as final.</p>';
@@ -430,6 +440,15 @@
     ['Location', 'Designation', 'Roles', 'Classes'].forEach(function (key) {
       document.getElementById('f-show' + key).addEventListener('change', function () {
         document.getElementById('f-show' + key + 'LabelRow').style.display = this.checked ? 'block' : 'none';
+        // Prefill (not just placeholder-hint) the moment this gets checked,
+        // if the label is still empty - lets a Survey Creator accept the
+        // sensible default with zero typing, while still leaving it fully
+        // editable. Never overwrites an already-typed label (e.g.
+        // unchecking then re-checking keeps whatever was there).
+        if (this.checked) {
+          const labelInput = document.getElementById('f-show' + key + 'Label');
+          if (!labelInput.value.trim()) labelInput.value = TOGGLE_DEFAULT_LABEL_[key];
+        }
       });
     });
     document.getElementById('backToListBtn').addEventListener('click', loadHome);
@@ -515,10 +534,10 @@
     if (delBtn) delBtn.addEventListener('click', function () { card.remove(); });
   }
 
-  /** '' if the checkbox is unchecked (feature off); otherwise the typed label, falling back to `fallback` if left blank while checked - a checked-but-blank field would otherwise be indistinguishable from "off" once saved (blank cell = off, see toggleFieldHtml_ above). */
-  function resolveToggleLabel_(key, fallback) {
+  /** '' if the checkbox is unchecked (feature off); otherwise the typed label, falling back to TOGGLE_DEFAULT_LABEL_[key] if somehow still blank while checked (shouldn't normally happen - the 'change' listener above already prefills it the moment it's checked) - a checked-but-blank field would otherwise be indistinguishable from "off" once saved (blank cell = off, see toggleFieldHtml_ above). */
+  function resolveToggleLabel_(key) {
     if (!document.getElementById('f-show' + key).checked) return '';
-    return document.getElementById('f-show' + key + 'Label').value.trim() || fallback;
+    return document.getElementById('f-show' + key + 'Label').value.trim() || TOGGLE_DEFAULT_LABEL_[key];
   }
 
   function saveSurvey_() {
@@ -535,10 +554,10 @@
       designation: Array.from(document.querySelectorAll('#f-designation input:checked')).map(function (c) { return c.value; }).join('; '),
       lastDate: document.getElementById('f-lastDate').value,
       active: document.getElementById('f-active').checked,
-      locationHeading: resolveToggleLabel_('Location', 'Location'),
-      designationLabel: resolveToggleLabel_('Designation', 'Designation'),
-      rolesLabel: resolveToggleLabel_('Roles', 'Role'),
-      classesLabel: resolveToggleLabel_('Classes', 'Classes'),
+      locationHeading: resolveToggleLabel_('Location'),
+      designationLabel: resolveToggleLabel_('Designation'),
+      rolesLabel: resolveToggleLabel_('Roles'),
+      classesLabel: resolveToggleLabel_('Classes'),
       requireVerification: document.getElementById('f-requireVerification').checked,
       questions: cards.map(function (card) {
         const type = card.querySelector('.q-type').value;

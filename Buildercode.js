@@ -163,7 +163,7 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
   // CELL VALUE is now the label/heading text shown to responders instead
   // of a plain Yes/No (blank = off, see buildSurveyDefinition_,
   // SurveysCode.gs).
-  const idxLocationHeading = headers.indexOf('Location Heading');
+  const idxLocationHeading = headers.indexOf('Block\\Cluster\\School'); // was "Location Heading" (itself renamed from "Show Location") - 2026-08-29
   const idxDesignationLabel = headers.indexOf('Designation');
   const idxRolesLabel = headers.indexOf('Assigned Roles');
   const idxClassesLabel = headers.indexOf('Assigned Classes');
@@ -281,10 +281,10 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   // label/heading text itself (blank = off), resolved client-side
   // (resolveToggleLabel_, Builder.html) so payload.locationHeading etc.
   // arrive here already blank-or-a-real-label, nothing left to resolve.
-  const idxLocationHeading = headers.indexOf('Location Heading'); // optional - add this column to Surveys yourself if you want this checkbox to persist
-  const idxDesignationLabel = headers.indexOf('Designation'); // optional - same convention as Location Heading
-  const idxRolesLabel = headers.indexOf('Assigned Roles'); // optional - same convention as Location Heading
-  const idxClassesLabel = headers.indexOf('Assigned Classes'); // optional - same convention as Location Heading
+  const idxLocationHeading = headers.indexOf('Block\\Cluster\\School'); // was "Location Heading" (itself renamed from "Show Location") - 2026-08-29 - optional, add this column to Surveys yourself if you want this checkbox to persist
+  const idxDesignationLabel = headers.indexOf('Designation'); // optional - same convention as Block\Cluster\School
+  const idxRolesLabel = headers.indexOf('Assigned Roles'); // optional - same convention as Block\Cluster\School
+  const idxClassesLabel = headers.indexOf('Assigned Classes'); // optional - same convention as Block\Cluster\School
   const idxRequireVerification = headers.indexOf('Require Verification'); // optional - add this column to Surveys yourself if you want this checkbox to persist
   const idxCreatedBy = headers.indexOf('Created By'); // optional - add this column to Surveys yourself if you want the response spreadsheet auto-shared with its creator (see createExternalResponseSpreadsheet_, SurveysCode.gs)
 
