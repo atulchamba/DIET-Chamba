@@ -352,8 +352,6 @@
     prepareWhatsAppLink_();
   }
 
-  tryDeviceLogin_();
-
   /**
    * "Open WhatsApp" convenience link - a plain wa.me link with "mydata"
    * pre-filled, purely a one-tap shortcut for a responder on the SAME
@@ -421,7 +419,23 @@
     }).withFailureHandler(function () {}) // non-fatal - normal login flow just proceeds
       .verifyContinueToken(CONTINUE_TOKEN);
   }
-  tryContinueTokenLogin_();
+  // A CONTINUE_TOKEN always wins over a remembered device (2026-08-30 fix,
+  // ported from Index.html's own tryContinueTokenLoginOnPicker_ comment) -
+  // running both unconditionally let whichever one resolved SECOND
+  // overwrite the shared per-email "email_verified_" cache slot that the
+  // OTHER one's already-in-flight server calls depended on, since
+  // verifyDeviceToken/verifyContinueToken both mint a fresh token
+  // unconditionally, even when the client-side callback goes on to ignore
+  // it. That's exactly what produced "Please verify your Email ID first"
+  // for a responder who already had a remembered device AND tapped a fresh
+  // WhatsApp link in the same browser tab - both were genuinely valid, but
+  // running them in parallel meant one silently invalidated the other's
+  // in-flight request.
+  if (CONTINUE_TOKEN) {
+    tryContinueTokenLogin_();
+  } else {
+    tryDeviceLogin_();
+  }
 
   document.getElementById('forgetDeviceBtn').addEventListener('click', forgetThisDevice_);
   document.getElementById('forgetDeviceNowBtn').addEventListener('click', forgetThisDevice_);
@@ -503,7 +517,7 @@
 
   /**
    * Checks one { included, excluded } restriction (from getActiveExams -
-   * see Markscode.gs's parseExamRestrictionColumn_/checkExamRestriction_,
+   * see Markscode.gs's buildRestrictionPair_/checkExamRestriction_,
    * which this mirrors exactly) against a single current value. excluded
    * wins if a value matches both. Returns '' if allowed, or a ready-to-show
    * message if blocked - pass '' for either label to skip that check

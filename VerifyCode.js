@@ -312,7 +312,7 @@ function notifyAdminOfUnroutableResponse_(surveyId, email, designationOrRole, sc
     MailApp.sendEmail({
       to: notifyEmail,
       subject: 'Unroutable response - no eligible approver (' + CONFIG.APP_TITLE + ')',
-      body: 'A response to survey "' + surveyId + '" has no eligible approver and will sit Pending indefinitely unless someone reviews it by hand:\n\n' +
+      body: 'A response to data collection "' + surveyId + '" has no eligible approver and will sit Pending indefinitely unless someone reviews it by hand:\n\n' +
         'Email: ' + email + '\nDesignation/Role: ' + (designationOrRole || '(none)') + '\nSchool Code: ' + (schoolCode || '(none given)') + '\n\n' +
         'This usually means either a blank/wrong School Code on this responder, or nobody in Responders currently holds ' +
         'the Designation StaffTypeApprover routes this to within their location coverage - check the Executions log for a ' +
@@ -521,7 +521,7 @@ function loadAndCheckPendingResponse_(email, surveyId, rowNumber) {
   const idxVerifiedBy = headers.indexOf('Verified By');
   const idxVerifiedAt = headers.indexOf('Verified At');
   const idxComment = headers.indexOf('Verification Comment');
-  if (idxStatus === -1) return { ok: false, message: 'This survey is not set up for verification.' };
+  if (idxStatus === -1) return { ok: false, message: 'This data collection is not set up for verification.' };
   if (String(row[idxStatus] || '').trim()) return { ok: false, message: 'This response has already been actioned.' };
 
   const designations = String(row[idxDesignation] || '').split(';').map(s => s.trim()).filter(Boolean);
@@ -604,8 +604,25 @@ function saveVerification(email, emailToken, whatsappSessionToken, surveyId, row
       // always contains every field on screen (see Verify.html's save
       // handler), so these are populated whether or not the approver
       // actually touched them.
-      approveRegistration_(check.row, check.headers, email, now,
-        editedAnswers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION], editedAnswers[REGISTER_SURVEY_CONFIG.Q_ROLE]); // RegisterCode.gs
+      //
+      // "Edit My Profile" (2026-08-30) - a response row from that flow looks
+      // exactly like an ordinary "Finish Registering" response (same
+      // SurveyID, same columns; see handleEditProfileTap_/
+      // applyProfileEditSafeFields_, Auth.gs/RegisterCode.gs), so the ONLY
+      // way to tell them apart here is whether a Responders row for this
+      // email already exists - which is also exactly the condition that
+      // determines the right action: approveRegistration_ REFUSES to touch
+      // a row that already exists (by design, so it can never accidentally
+      // double-run this branch), so an edit needs its own UPDATE path
+      // instead of that INSERT one.
+      const registrantEmail = String((check.headers.indexOf("Responder's Email") !== -1 ? check.row[check.headers.indexOf("Responder's Email")] : '') || '').trim().toLowerCase();
+      if (isEmailAlreadyRegistered_(registrantEmail)) { // RegisterCode.gs
+        applyProfileEditApproval_(check.row, check.headers, email, now,
+          editedAnswers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION], editedAnswers[REGISTER_SURVEY_CONFIG.Q_ROLE]); // RegisterCode.gs
+      } else {
+        approveRegistration_(check.row, check.headers, email, now,
+          editedAnswers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION], editedAnswers[REGISTER_SURVEY_CONFIG.Q_ROLE]); // RegisterCode.gs
+      }
     }
 
     return { status: 'success' };

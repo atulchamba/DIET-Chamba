@@ -170,7 +170,7 @@ function doGet(e) {
     // see Builder.html.
     builderTemplate.surveyId = (e && e.parameter && e.parameter.survey) ? String(e.parameter.survey).trim() : '';
     return builderTemplate.evaluate()
-      .setTitle('Survey Builder')
+      .setTitle('Exam/Form Creator')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1')
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
@@ -178,9 +178,16 @@ function doGet(e) {
   if (app === 'changeemail') {
     const token = (e && e.parameter && e.parameter.continue) ? String(e.parameter.continue).trim() : '';
     const result = confirmEmailChange_(token); // Auth.gs
+    // Same org header every survey/exam page shows (Index.html/MarksIndex.html/
+    // Builder.html/Verify.html's .org-header/.org-name/.org-location), reproduced
+    // inline here since this standalone confirmation page doesn't share their
+    // <style> block - was previously just CONFIG.APP_TITLE ("Survey Forms").
     return HtmlService.createHtmlOutput(
       '<html><body style="font-family:sans-serif;max-width:480px;margin:60px auto;text-align:center;padding:0 20px;">' +
-      '<h2>' + escapeHtmlServer_(CONFIG.APP_TITLE) + '</h2>' + // Utilities.gs
+      '<div style="max-width:420px;margin:0 auto 18px;padding:4px 0 16px;border-bottom:3px solid #15803d;">' +
+      '<div style="font-size:23px;font-weight:800;color:#14532d;letter-spacing:0.3px;line-height:1.35;">District Institute of Education and Training</div>' +
+      '<div style="font-size:13px;font-weight:700;color:#4b5563;text-transform:uppercase;letter-spacing:2px;margin-top:6px;">Chamba &middot; Himachal Pradesh</div>' +
+      '</div>' +
       '<p>' + escapeHtmlServer_(result.message) + '</p>' +
       '</body></html>'
     ).setTitle(CONFIG.APP_TITLE);
@@ -255,6 +262,7 @@ function listActiveSurveys() {
   const headers = values[CONFIG.HEADER_ROW - 1];
   const idx = colIndexes_(headers, ['SurveyID', 'Survey Name', 'Active', 'Last Date']);
   const idxTitle = headers.indexOf('Title');
+  const idxAudience = headers.indexOf('Authorised Responders'); // read here too (2026-08-31) so handleSurveyMenuTap_ (Auth.gs) can filter its "Submit Data" WhatsApp list off this single sheet read, instead of calling getSurveyDefinition/buildSurveyDefinition_ (a full separate Surveys-sheet read) once PER active survey just to get this one field
 
   const today = stripTime_(new Date());
   return values.slice(CONFIG.HEADER_ROW)
@@ -266,11 +274,12 @@ function listActiveSurveys() {
         surveyId: String(r[idx['SurveyID']]).trim(),
         name: title || surveyName, // Title shown to responders; falls back to Survey Name if blank
         active: parseYesNo_(r[idx['Active']], false), // accepts TRUE/Yes (case-insensitive); blank/FALSE/No = not active
-        lastDate: r[idx['Last Date']] ? new Date(r[idx['Last Date']]) : null
+        lastDate: r[idx['Last Date']] ? new Date(r[idx['Last Date']]) : null,
+        audienceRoles: idxAudience !== -1 ? parseRoleList_(r[idxAudience]) : []
       };
     })
     .filter(s => s.active && (!s.lastDate || stripTime_(s.lastDate) >= today))
-    .map(s => ({ surveyId: s.surveyId, name: s.name, lastDate: s.lastDate ? formatDate_(s.lastDate) : '' }));
+    .map(s => ({ surveyId: s.surveyId, name: s.name, lastDate: s.lastDate ? formatDate_(s.lastDate) : '', audienceRoles: s.audienceRoles }));
 }
 
 /**
@@ -320,6 +329,23 @@ function buildSurveyDefinition_(surveyId) {
   const idxRolesLabel = headers.indexOf('Assigned Roles');
   const idxClassesLabel = headers.indexOf('Assigned Classes');
   const idxRequireVerification = headers.indexOf('Require Verification'); // optional column - Yes/No, blank/missing = No. Set via the Survey Builder's "Require senior verification" checkbox.
+  // Where this data collection is being COLLECTED - Blocks/Clusters/
+  // Schools/School Categories/Classes, each an optional Allowed/Restricted
+  // column pair (Data Collection Builder, Buildercode.gs) - same shape and
+  // parsing as Exams' own 5 location dimensions (getActiveExams,
+  // Markscode.gs; buildRestrictionPair_ is generic, shared here as-is).
+  // Enforced in submitSurveyResponse via checkSurveyRestrictions_ below,
+  // mirroring examLocationEligible_.
+  const idxSchoolsAllowed = headers.indexOf('Schools Allowed');
+  const idxSchoolsRestricted = headers.indexOf('Schools Restricted');
+  const idxBlocksAllowed = headers.indexOf('Blocks Allowed');
+  const idxBlocksRestricted = headers.indexOf('Blocks Restricted');
+  const idxClustersAllowed = headers.indexOf('Clusters Allowed');
+  const idxClustersRestricted = headers.indexOf('Clusters Restricted');
+  const idxClassesAllowed = headers.indexOf('Classes Allowed');
+  const idxClassesRestricted = headers.indexOf('Classes Restricted');
+  const idxSchoolCategoriesAllowed = headers.indexOf('School Categories Allowed');
+  const idxSchoolCategoriesRestricted = headers.indexOf('School Categories Restricted');
 
   const row = values.slice(CONFIG.HEADER_ROW).find(r => String(r[idx['SurveyID']]).trim() === surveyId);
   if (!row) return { found: false };
@@ -340,6 +366,32 @@ function buildSurveyDefinition_(surveyId) {
   const showRoles = !!rolesLabel;
   const showClasses = !!classesLabel;
   const requireVerification = idxRequireVerification !== -1 ? parseYesNo_(row[idxRequireVerification], false) : false;
+
+  const schoolCategoriesRestriction = buildRestrictionPair_(
+    idxSchoolCategoriesAllowed !== -1 ? parseRoleList_(row[idxSchoolCategoriesAllowed]) : [],
+    idxSchoolCategoriesRestricted !== -1 ? parseRoleList_(row[idxSchoolCategoriesRestricted]) : [],
+    normalizeCode_);
+  // School Code -> School_Category_Code, for whichever school the
+  // responder ends up picking in Location (readLocation's schoolCode -
+  // LocationPicker.html) - lets updateSurveyRestrictionGate_ (Index.html)
+  // check the restriction above reactively against ANY school in the
+  // district, not just the responder's own (identity.categoryCode already
+  // covers that, for the earlier identity-only denyIfOutOfScope_ check).
+  // Only built when this survey actually HAS a School Categories
+  // restriction (2026-08-31 perf fix) - getSchoolsData_() itself is
+  // cached, but iterating every school into a fresh map on every single
+  // buildSurveyDefinition_ call added real latency to handleSurveyMenuTap_
+  // (Auth.gs), which calls this once PER active survey to build the
+  // "Submit Data" WhatsApp list - paid on every one of them regardless of
+  // whether that survey even used this dimension.
+  const schoolCategoryByCode = (schoolCategoriesRestriction.included.length || schoolCategoriesRestriction.excluded.length)
+    ? (function () {
+        const infoByCode = getSchoolsData_().infoByCode; // Utilities.gs
+        const map = {};
+        Object.keys(infoByCode).forEach(code => { map[code] = infoByCode[code].categoryCode || ''; });
+        return map;
+      })()
+    : {};
 
   return {
     found: true,
@@ -377,8 +429,121 @@ function buildSurveyDefinition_(surveyId) {
     classOptions: showClasses ? ALL_CLASS_OPTIONS_ : [], // Utilities.gs
     requireVerification: requireVerification,
     locationHierarchy: getLocationHierarchy_(),
-    questions: readQuestions_(surveyId)
+    questions: readQuestions_(surveyId),
+    // Where this data collection is being collected - see the comment
+    // above idxSchoolsAllowed. buildRestrictionPair_/normalizeCode_ are
+    // defined in Markscode.gs but generic (used as-is for Exams too) -
+    // Apps Script shares one global namespace across every .gs file, so
+    // no import needed. Enforced by checkSurveyRestrictions_ below.
+    schools: buildRestrictionPair_(
+      idxSchoolsAllowed !== -1 ? parseRoleList_(row[idxSchoolsAllowed]) : [],
+      idxSchoolsRestricted !== -1 ? parseRoleList_(row[idxSchoolsRestricted]) : [],
+      normalizeCode_),
+    blocks: buildRestrictionPair_(
+      idxBlocksAllowed !== -1 ? parseRoleList_(row[idxBlocksAllowed]) : [],
+      idxBlocksRestricted !== -1 ? parseRoleList_(row[idxBlocksRestricted]) : []),
+    clusters: buildRestrictionPair_(
+      idxClustersAllowed !== -1 ? parseRoleList_(row[idxClustersAllowed]) : [],
+      idxClustersRestricted !== -1 ? parseRoleList_(row[idxClustersRestricted]) : []),
+    classes: buildRestrictionPair_(
+      idxClassesAllowed !== -1 ? parseRoleList_(row[idxClassesAllowed]) : [],
+      idxClassesRestricted !== -1 ? parseRoleList_(row[idxClassesRestricted]) : []),
+    schoolCategories: schoolCategoriesRestriction,
+    schoolCategoryByCode: schoolCategoryByCode
   };
+}
+
+/**
+ * true if this data collection is even being collected at this
+ * responder's location/classes at all, per def.schools/blocks/clusters/
+ * schoolCategories/classes (buildSurveyDefinition_ above) - mirrors
+ * examLocationEligible_ (Markscode.gs) exactly, just resolving WHICH
+ * school/class to check differently: Marks Collection always has a
+ * currently-SELECTED school (a dropdown, checked at grid-load time), but a
+ * data collection form has no such step, so this resolves it from
+ * whichever of these is available:
+ *   1. The self-reported Location this submission actually carries (`loc` -
+ *      only present when this survey's own "Show Location" is on and the
+ *      responder picked one) - the same value the response row itself
+ *      gets stored against, so checking against anything else would be
+ *      incoherent.
+ *   2. Otherwise, the responder's own registered school(s) on file
+ *      (scope.schoolAssignments, getRoleScope_/Markscode.gs) - passes if
+ *      ANY one of them qualifies (a multi-school Teacher only needs one
+ *      eligible school to legitimately submit).
+ * A responder with neither (no self-reported Location AND no registered
+ * School Code at all - a genuine district-wide post: Super User, BEEO,
+ * BPO, DIET staff, etc.) has nothing to check location against, so these
+ * restrictions can't apply to them - same "district-wide by default"
+ * carve-out canView_ (Markscode.gs) already uses for an ordinary Viewer
+ * with no School Code/Block on file.
+ *
+ * Classes is checked as an OVERLAP, not a single-value match (a response
+ * can legitimately span several classes) - against `selectedClasses` (this
+ * survey's own "Show Classes" answer) if given, else whichever school's
+ * Assigned Classes is being checked. No classes to check on either side
+ * means nothing to check the restriction against - open, same "no data on
+ * file = no restriction" convention subjectMatchesAssigned_ already uses.
+ */
+function checkSurveyRestrictions_(def, scope, loc, selectedClasses) {
+  const dims = ['schools', 'blocks', 'clusters', 'schoolCategories', 'classes'];
+  const noRestrictions = dims.every(d => def[d].included.length === 0 && def[d].excluded.length === 0);
+  if (noRestrictions) return { ok: true, message: '' };
+
+  let candidates;
+  if (loc && loc.school) {
+    candidates = [{ schoolCode: loc.school, assignedClasses: null }];
+  } else if (scope && scope.schoolAssignments && scope.schoolAssignments.length) {
+    candidates = scope.schoolAssignments;
+  } else {
+    return { ok: true, message: '' }; // no location info at all - district-wide, nothing to restrict against
+  }
+
+  let lastMessage = '';
+  const anyPasses = candidates.some(c => {
+    const result = checkSurveyLocationOne_(def, c.schoolCode, (selectedClasses && selectedClasses.length) ? selectedClasses : c.assignedClasses);
+    if (!result.ok) lastMessage = result.message;
+    return result.ok;
+  });
+  return anyPasses ? { ok: true, message: '' } : { ok: false, message: lastMessage };
+}
+
+/** One candidate school's full check against all 5 dimensions - see checkSurveyRestrictions_ above. checkExamRestriction_/getSchoolMeta_ (Markscode.gs) and getSchoolCategoryCode_ (RegisterCode.gs) are generic, reused as-is. */
+function checkSurveyLocationOne_(def, schoolCode, classesToCheck) {
+  const meta = getSchoolMeta_(schoolCode); // Markscode.gs
+
+  let msg = checkExamRestriction_(def.blocks, meta.block,
+    'This data collection is not being collected in Block: ' + meta.block + '.',
+    'This data collection is only being collected in Block(s): ' + def.blocks.included.join(', ') + '.');
+  if (msg) return { ok: false, message: msg };
+
+  msg = checkExamRestriction_(def.clusters, meta.cluster,
+    'This data collection is not being collected in Cluster: ' + meta.cluster + '.',
+    'This data collection is only being collected in Cluster(s): ' + def.clusters.included.join(', ') + '.');
+  if (msg) return { ok: false, message: msg };
+
+  msg = checkExamRestriction_(def.schools, normalizeCode_(schoolCode),
+    'This data collection is not being collected at this school.',
+    'This data collection is only being collected at specific schools - not this one.');
+  if (msg) return { ok: false, message: msg };
+
+  const categoryCode = getSchoolCategoryCode_(schoolCode); // RegisterCode.gs
+  msg = checkExamRestriction_(def.schoolCategories, categoryCode,
+    'This data collection is not being collected at this School Category.',
+    'This data collection is only being collected at School Categories: ' + def.schoolCategories.included.join(', ') + '.');
+  if (msg) return { ok: false, message: msg };
+
+  if (def.classes.included.length || def.classes.excluded.length) {
+    const list = (classesToCheck || []).map(c => String(c).trim()).filter(Boolean);
+    if (list.length) {
+      const anyClassOk = list.some(c => !checkExamRestriction_(def.classes, c, 'x', 'x')); // non-null labels - only the null/non-null distinction matters here
+      if (!anyClassOk) {
+        return { ok: false, message: 'This data collection is only being collected for Class(es): ' + def.classes.included.join(', ') + '.' };
+      }
+    }
+  }
+
+  return { ok: true, message: '' };
 }
 
 function readQuestions_(surveyId) {
@@ -568,7 +733,7 @@ function getOrCreateSurveyPhotoFolder_(surveyId) {
  */
 function submitSurveyResponse(payload) {
   if (!payload || !payload.surveyId || !payload.responder) {
-    return { status: 'error', message: 'Missing survey or responder details.' };
+    return { status: 'error', message: 'Missing data collection or responder details.' };
   }
 
   // Cached (getSurveyDefinition, not the raw buildSurveyDefinition_) - this
@@ -577,8 +742,8 @@ function submitSurveyResponse(payload) {
   // saveSurveyFromBuilder already calls clearAllCaches() on every edit, so
   // this can never serve a definition older than the survey's last edit.
   const def = getSurveyDefinition(payload.surveyId);
-  if (!def.found) return { status: 'error', message: 'Survey not found.' };
-  if (def.closed) return { status: 'error', message: 'This survey is no longer accepting responses.' };
+  if (!def.found) return { status: 'error', message: 'Data collection not found.' };
+  if (def.closed) return { status: 'error', message: 'This data collection is no longer accepting responses.' };
 
   if (!isEmailVerified_(payload.responder.email, payload.responder.emailVerifyToken)) {
     return { status: 'error', message: 'Please verify your Email ID before submitting.' };
@@ -591,6 +756,25 @@ function submitSurveyResponse(payload) {
   const email = payload.responder.email;
   const whatsapp = '+' + whatsappSession.phone;
   const allRoles = getRolesForEmail_(email);
+
+  // "Edit My Profile" (2026-08-30) - a returning responder re-submitting
+  // "Finish Registering" to correct their own already-approved details
+  // (handleEditProfileTap_, Auth.gs), not a first-time registration. Trust
+  // anchor is the SAME wa_continue_ cache entry doPost already set
+  // server-side when it minted this link - payload.continueToken is only
+  // ever a hint for which cache entry to re-check, never trusted on its
+  // own for anything that actually WRITES data: even if a client claimed
+  // isEdit when it shouldn't (or omitted it when it should), the
+  // "already registered"/"already responded" checks below still only ever
+  // get skipped for a genuinely-edited email that genuinely has an
+  // existing row - a bad hint just falls back to the exact same behavior
+  // as an ordinary submission.
+  let isProfileEditSubmission = false;
+  if (payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID && payload.continueToken) { // RegisterCode.gs
+    const continueRaw = CacheService.getScriptCache().get('wa_continue_' + payload.continueToken);
+    const continueData = continueRaw ? JSON.parse(continueRaw) : null;
+    isProfileEditSubmission = !!(continueData && continueData.isEdit && String(continueData.email || '').trim().toLowerCase() === email);
+  }
 
   // actingAsRole: which SINGLE Designation/Role this submission is being
   // made as, when the responder holds more than one (e.g. a Teacher
@@ -609,7 +793,7 @@ function submitSurveyResponse(payload) {
   if (def.audienceRoles.length > 0 && !matchesRole_(def.audienceRoles, responderRoles)) {
     return {
       status: 'error',
-      message: 'This survey is open only to: ' + def.audienceRoles.join(', ') + '.' +
+      message: 'This data collection is open only to: ' + def.audienceRoles.join(', ') + '.' +
         (requestedActingAs ? ' (checked against your selected role "' + requestedActingAs + '")' : '') +
         ' If you believe you should have access, please contact Atul Mahajan, DIET Chamba @ 78762 48058.'
     };
@@ -671,6 +855,22 @@ function submitSurveyResponse(payload) {
     return { status: 'error', message: 'Please select at least one Class.' };
   }
 
+  // Where this data collection is being COLLECTED (Blocks/Clusters/
+  // Schools/School Categories/Classes) - hard-blocks submitting a response
+  // if the responder's own location/classes aren't within scope, same
+  // "not being collected here at all, for anyone" gate examLocationEligible_
+  // (Markscode.gs) applies to Marks Collection. Skipped for the "Finish
+  // Registering" survey - a self-registering person has no Responders row
+  // yet (getRoleScope_ returns null), and this survey is the district-wide
+  // onboarding entry point, not somewhere a location restriction makes sense.
+  if (payload.surveyId !== REGISTER_SURVEY_CONFIG.SURVEY_ID) {
+    const scope = getRoleScope_(email); // Markscode.gs
+    const locationCheck = checkSurveyRestrictions_(def, scope, loc, selectedClasses);
+    if (!locationCheck.ok) {
+      return { status: 'error', message: locationCheck.message };
+    }
+  }
+
   // Resolved ONCE and reused below - getOrCreateSurveyResponseSheet_ opens
   // this survey's external response spreadsheet by ID (SpreadsheetApp.openById,
   // one of the slowest calls available here), and calling it twice per
@@ -693,10 +893,15 @@ function submitSurveyResponse(payload) {
     return { status: 'error', message: 'Another submission is being processed right now - please try again in a few seconds.' };
   }
   try {
-    if (sheetHasResponseFrom_(sheet, email, whatsapp, requestedActingAs)) {
+    // Skipped for an "Edit My Profile" submission (isProfileEditSubmission)
+    // - a genuine prior response to THIS survey (their original
+    // registration) is exactly what's expected and fine to have on file
+    // for a returning responder correcting their details, not a duplicate
+    // to reject.
+    if (!isProfileEditSubmission && sheetHasResponseFrom_(sheet, email, whatsapp, requestedActingAs)) {
       return { status: 'error', message: requestedActingAs
         ? 'A response has already been submitted as "' + requestedActingAs + '" using this Email ID or WhatsApp Number.'
-        : 'A response to this survey has already been submitted using this Email ID or WhatsApp Number.' };
+        : 'A response to this data collection has already been submitted using this Email ID or WhatsApp Number.' };
     }
 
     // Re-checked here, inside the same lock, in addition to
@@ -719,7 +924,7 @@ function submitSurveyResponse(payload) {
     // clear rejection instead of submitting, waiting for a senior's
     // approval, and having it silently vanish at approveRegistration_'s
     // own duplicate check (RegisterCode.gs).
-    if (payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID && isEmailAlreadyRegistered_(email)) { // RegisterCode.gs
+    if (payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID && !isProfileEditSubmission && isEmailAlreadyRegistered_(email)) { // RegisterCode.gs
       return { status: 'error', message: 'This email is already registered as a Responder. If you need to be added at a different school, contact Atul Mahajan, DIET Chamba @ 78762 48058.' };
     }
 
@@ -804,7 +1009,23 @@ function submitSurveyResponse(payload) {
     // email is still sent from right here, though - it doesn't touch the
     // roster, just a notification copy (see its own comment, RegisterCode.gs).
     if (isRegisterSurvey) {
-      notifyAdminOfPendingRegistration_(email, answers[REGISTER_SURVEY_CONFIG.Q_NAME] || '', answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || '', loc.schoolCode || ''); // RegisterCode.gs
+      // "Edit My Profile"'s immediate-effect tier (2026-08-30) -
+      // Name/Subjects/Classes carry no access-control weight, so they're
+      // patched onto the existing Responders row right now rather than
+      // waiting for a senior's approval. School Code/Designation/Role are
+      // the OTHER half of the split-approval design - those still wait,
+      // via applyProfileEditApproval_ (RegisterCode.gs, called from
+      // saveVerification/VerifyCode.gs) once a senior actually approves
+      // this same response row.
+      if (isProfileEditSubmission) {
+        applyProfileEditSafeFields_(email, { // RegisterCode.gs
+          name: answers[REGISTER_SURVEY_CONFIG.Q_NAME] || '',
+          subjects: answers[REGISTER_SURVEY_CONFIG.Q_SUBJECTS] || '',
+          classes: answers[REGISTER_SURVEY_CONFIG.Q_CLASSES] || ''
+        });
+      } else {
+        notifyAdminOfPendingRegistration_(email, answers[REGISTER_SURVEY_CONFIG.Q_NAME] || '', answers[REGISTER_SURVEY_CONFIG.Q_DESIGNATION] || '', loc.schoolCode || ''); // RegisterCode.gs
+      }
 
       // Carries the National_Code from a "register <code> <name> <email>"
       // match (see handleRegisterKeyword_/lookupTeacherByNationalCode_,

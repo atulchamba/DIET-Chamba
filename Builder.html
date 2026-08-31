@@ -78,7 +78,7 @@
   <div class="org-location">Chamba &middot; Himachal Pradesh</div>
 </div>
 <div id="identityStrip" class="identity-strip" style="display:none;"></div>
-<div class="topbar">Survey Builder</div>
+<div class="topbar">Exam/Form Creator</div>
 
 <div class="wrap" id="loginWrap">
   <div id="deviceCheckingNote" class="card">
@@ -87,7 +87,7 @@
 
   <div class="card" id="notVerifiedNotice" style="display:none;">
     <h2>Get Started</h2>
-    <p class="hint">To use the Survey Builder, message <b>mydata</b> to our WhatsApp 78762 48058 number from your <b>own registered WhatsApp number</b>. We'll email you a link to continue.</p>
+    <p class="hint">To use the Exam/Form Creator, message <b>mydata</b> to our WhatsApp 78762 48058 number from your <b>own registered WhatsApp number</b>. We'll email you a link to continue.</p>
     <a href="#" id="waStartLink" class="btn btn-primary" style="display:block; text-align:center; text-decoration:none; box-sizing:border-box; opacity:0.55; pointer-events:none;">Preparing&hellip;</a>
     <div id="waStartMsg" class="status"></div>
     <p class="hint" style="margin-top:8px;">Tapping the button above opens WhatsApp with the message already filled in - just hit Send. Then check your email for a link to continue.</p>
@@ -112,13 +112,28 @@
 
   <div id="homeScreen" style="display:none;">
     <div class="card">
-      <h1>Survey Builder</h1>
-      <p class="hint">Create a new survey, or edit an existing one.</p>
-      <button class="btn btn-primary" id="newSurveyBtn">+ Create New Survey</button>
+      <div style="display:flex; gap:8px; margin-bottom:16px;">
+        <button class="btn btn-primary" id="tabSurveysBtn" type="button">Data Collections</button>
+        <button class="btn btn-secondary" id="tabExamsBtn" type="button">Exams</button>
+      </div>
+      <div id="surveysTab">
+        <h1>Data Collection Form Builder</h1>
+        <p class="hint">Create a new data collection form, or edit an existing one.</p>
+        <button class="btn btn-primary" id="newSurveyBtn">+ Create New Data Collection Form</button>
+      </div>
+      <div id="examsTab" style="display:none;">
+        <h1>Exam Builder</h1>
+        <p class="hint">Create a new exam, or edit an existing one.</p>
+        <button class="btn btn-primary" id="newExamBtn">+ Create New Exam</button>
+      </div>
     </div>
-    <div class="card">
-      <h2>Existing Surveys</h2>
+    <div class="card" id="surveysListCard">
+      <h2>Existing Data Collections</h2>
       <div id="surveyList"></div>
+    </div>
+    <div class="card" id="examsListCard" style="display:none;">
+      <h2>Existing Exams</h2>
+      <div id="examList"></div>
     </div>
   </div>
 
@@ -142,7 +157,7 @@
   // real, sensible label instead of needing resolveToggleLabel_'s
   // save-time fallback to kick in silently.
   const TOGGLE_DEFAULT_LABEL_ = { Location: 'Block\\Cluster\\School', Designation: 'Designation', Roles: 'Assigned Roles', Classes: 'Assigned Classes' };
-  const STATE = { email: '', emailToken: '', waToken: '', roles: [], editing: null };
+  const STATE = { email: '', emailToken: '', waToken: '', roles: [], editing: null, examClassesByCategory: {}, examCategoryLabels: {} };
   function isSuperUser_() {
     return STATE.roles.map(function (r) { return r.toLowerCase(); }).indexOf('super user') !== -1;
   }
@@ -198,8 +213,6 @@
     prepareWhatsAppLink_();
   }
 
-  tryDeviceLogin_();
-
   function prepareWhatsAppLink_() {
     const waStartLink = document.getElementById('waStartLink');
     google.script.run.withSuccessHandler(function (businessNumber) {
@@ -245,7 +258,16 @@
       enterApp();
     }).withFailureHandler(function () {}).verifyContinueToken(CONTINUE_TOKEN);
   }
-  tryContinueTokenLogin_();
+  // A CONTINUE_TOKEN always wins over a remembered device - see
+  // MarksIndex.html's twin comment (ported from Index.html's own
+  // tryContinueTokenLoginOnPicker_) for why running both unconditionally
+  // caused "Please verify your Email ID first" for a responder who already
+  // had a remembered device in this browser tab.
+  if (CONTINUE_TOKEN) {
+    tryContinueTokenLogin_();
+  } else {
+    tryDeviceLogin_();
+  }
 
   function forgetThisDevice_() {
     let token;
@@ -290,19 +312,32 @@
     }, 5 * 60 * 1000);
   }
 
+  /** Toggles between the Surveys/Exams home-screen views - independent of which one is actually loaded/shown yet (loadHome/loadExamHome each call this before their own async load). */
+  function switchTab_(tab) {
+    document.getElementById('surveysTab').style.display = tab === 'surveys' ? 'block' : 'none';
+    document.getElementById('examsTab').style.display = tab === 'exams' ? 'block' : 'none';
+    document.getElementById('surveysListCard').style.display = tab === 'surveys' ? 'block' : 'none';
+    document.getElementById('examsListCard').style.display = tab === 'exams' ? 'block' : 'none';
+    document.getElementById('tabSurveysBtn').className = 'btn ' + (tab === 'surveys' ? 'btn-primary' : 'btn-secondary');
+    document.getElementById('tabExamsBtn').className = 'btn ' + (tab === 'exams' ? 'btn-primary' : 'btn-secondary');
+  }
+  document.getElementById('tabSurveysBtn').addEventListener('click', loadHome);
+  document.getElementById('tabExamsBtn').addEventListener('click', loadExamHome);
+
   // ---------------- HOME: SURVEY LIST ----------------
   function loadHome() {
     document.getElementById('notAllowedCard').style.display = 'none';
     document.getElementById('editorScreen').style.display = 'none';
     document.getElementById('editorScreen').innerHTML = '';
     document.getElementById('homeScreen').style.display = 'none';
+    switchTab_('surveys');
 
     google.script.run
       .withSuccessHandler(function (surveys) {
         document.getElementById('homeScreen').style.display = 'block';
         const list = document.getElementById('surveyList');
         if (!surveys.length) {
-          list.innerHTML = '<p class="hint">No surveys yet - create your first one above.</p>';
+          list.innerHTML = '<p class="hint">No data collections yet - create your first one above.</p>';
           return;
         }
         list.innerHTML = surveys.map(function (s) {
@@ -333,6 +368,812 @@
   }
 
   document.getElementById('newSurveyBtn').addEventListener('click', function () { loadEditor(''); });
+
+  // ================ EXAM BUILDER (2026-08-30) ================
+  // ---------------- HOME: EXAM LIST ----------------
+  function loadExamHome() {
+    document.getElementById('notAllowedCard').style.display = 'none';
+    document.getElementById('editorScreen').style.display = 'none';
+    document.getElementById('editorScreen').innerHTML = '';
+    document.getElementById('homeScreen').style.display = 'none';
+    switchTab_('exams');
+
+    google.script.run
+      .withSuccessHandler(function (exams) {
+        document.getElementById('homeScreen').style.display = 'block';
+        const list = document.getElementById('examList');
+        if (!exams.length) {
+          list.innerHTML = '<p class="hint">No exams yet - create your first one above.</p>';
+          return;
+        }
+        list.innerHTML = exams.map(function (ex) {
+          return '<div class="survey-list-item">' +
+            '<div><b>' + escapeXml_(ex.name) + '</b> <span style="color:#9ca3af; font-size:12px;">(' + escapeXml_(ex.examId) + ')</span>' +
+            (ex.active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-inactive">Inactive</span>') +
+            '</div>' +
+            '<button class="btn btn-secondary btn-small" data-exam-id="' + escapeXml_(ex.examId) + '">Edit</button>' +
+            '</div>';
+        }).join('');
+        list.querySelectorAll('button[data-exam-id]').forEach(function (btn) {
+          btn.addEventListener('click', function () { loadExamEditor(btn.dataset.examId); });
+        });
+      })
+      .withFailureHandler(handleAccessError_)
+      .getAllExamsForBuilder(STATE.email, STATE.emailToken, STATE.waToken);
+  }
+
+  document.getElementById('newExamBtn').addEventListener('click', function () { loadExamEditor(''); });
+
+  // ---------------- EXAM EDITOR ----------------
+  function loadExamEditor(examId, confirmMsg) {
+    google.script.run
+      .withSuccessHandler(function (exam) { renderExamEditor(exam, confirmMsg); })
+      .withFailureHandler(handleAccessError_)
+      .getExamForEdit(STATE.email, STATE.emailToken, STATE.waToken, examId || '');
+  }
+
+  /**
+   * Renders one restriction dimension as a pair of Allowed/Restricted
+   * multi-select checkbox lists, each with its own live text-filter input
+   * (see the delegated 'input' listener below) - shared by all 6
+   * dimensions (Schools/Blocks/Clusters/Classes/School Categories/
+   * Subjects) rather than 6 near-identical blocks. `options` is the live
+   * list from buildExamPickerOptions_ (Buildercode.gs); `valueFn`/`labelFn`
+   * pull the stored value (what actually gets saved - a School/Category
+   * CODE, or the plain Block/Cluster/Class/Subject-code text) and the
+   * human-readable text to show, from each option. `allowedSelected`/
+   * `restrictedSelected` are this exam's CURRENT values for this dimension
+   * (from getExamForEdit), matched case-insensitively against each option's
+   * value - same matching convention buildRestrictionPair_ uses server-side.
+   */
+  /**
+   * Shared "Narrowed to: ..." + "Total X - Selected Y" markup for every
+   * dimension/part's picker (2026-08-31) - the narrow line stays blank for
+   * a dimension nothing actually narrows (Blocks/School Categories/Classes
+   * have no upstream filter today), but the element still exists for every
+   * dimension so the layout - and updateDimSummary_'s generic wiring - is
+   * uniform rather than special-cased per dimension.
+   */
+  function pickerMetaHtml_(dimKey, part) {
+    return '<p class="hint" id="dim-' + dimKey + '-' + part + '-narrow" style="margin:4px 0 0; white-space:pre-line;"></p>' +
+      '<p class="hint" id="dim-' + dimKey + '-' + part + '-summary" style="margin:2px 0 0;"></p>';
+  }
+  /**
+   * One line per contributing dimension (2026-08-31, was all joined onto a
+   * single " · "-separated line) - `pairs` is [{label, values}, ...];
+   * entries with no values are skipped entirely. Paired with
+   * pickerMetaHtml_'s "white-space:pre-line" so the '\n' here actually
+   * renders as separate lines instead of collapsing.
+   */
+  function buildNarrowedHint_(pairs) {
+    const lines = pairs
+      .filter(function (p) { return p.values && p.values.length; })
+      .map(function (p) { return p.label + ': ' + p.values.join(', '); });
+    return lines.length ? 'Narrowed to:\n' + lines.join('\n') : '';
+  }
+  /** Total distinct values in one dimension/part's checkbox list, and how many are currently checked - deduped, same as getDimValues_ (a Subjects/Schools checkbox never repeats within one list here, but this stays generic either way). */
+  function updateDimSummary_(dimKey, part) {
+    const container = document.getElementById('dim-' + dimKey + '-' + part);
+    const summaryEl = document.getElementById('dim-' + dimKey + '-' + part + '-summary');
+    if (!container || !summaryEl) return;
+    const all = new Set(Array.from(container.querySelectorAll('input[type=checkbox]')).map(function (cb) { return cb.value; }));
+    const checked = new Set(Array.from(container.querySelectorAll('input[type=checkbox]:checked')).map(function (cb) { return cb.value; }));
+    summaryEl.textContent = 'Total ' + all.size + ' · Selected ' + checked.size;
+  }
+  function updateAllDimSummaries_() {
+    EXAM_DIMENSION_KEYS_.forEach(function (dimKey) {
+      updateDimSummary_(dimKey, 'allowed');
+      updateDimSummary_(dimKey, 'restricted');
+    });
+  }
+
+  function renderDimensionField_(dimKey, label, options, valueFn, labelFn, allowedSelected, restrictedSelected, dataAttrsFn) {
+    function renderList_(part, selected) {
+      const selectedSet = new Set((selected || []).map(function (v) { return String(v).toLowerCase(); }));
+      let html = '<input type="text" class="dim-filter" placeholder="Search&hellip;" data-target="dim-' + dimKey + '-' + part + '">';
+      html += '<div class="dim-options" id="dim-' + dimKey + '-' + part + '" style="max-height:170px; overflow:auto; border:1px solid var(--border); border-radius:6px; padding:8px; margin-top:4px;">';
+      options.forEach(function (opt) {
+        const value = valueFn(opt);
+        const text = labelFn(opt);
+        const checked = selectedSet.has(String(value).toLowerCase()) ? ' checked' : '';
+        // dataAttrsFn (Schools/Clusters) - extra data-* attributes consumed
+        // by updateSchoolsRelevance_/updateClustersRelevance_ below to
+        // narrow this list once other pickers are checked on this exam.
+        let attrs = '';
+        if (dataAttrsFn) {
+          const extra = dataAttrsFn(opt) || {};
+          Object.keys(extra).forEach(function (k) { attrs += ' data-' + k + '="' + escapeXml_(extra[k]) + '"'; });
+        }
+        html += '<label class="checkbox-row dim-option" style="margin-top:4px;" data-search="' + escapeXml_(text.toLowerCase()) + '"' + attrs + '>' +
+          '<input type="checkbox" value="' + escapeXml_(value) + '"' + checked + '> ' + escapeXml_(text) + '</label>';
+      });
+      html += (options.length ? '' : '<p class="hint" style="margin:0;">Nothing available.</p>') + '</div>';
+      html += pickerMetaHtml_(dimKey, part);
+      return html;
+    }
+    let html = '<div class="card" style="margin-top:12px;">';
+    html += '<h2>' + escapeXml_(label) + ' <span class="hint" style="display:inline;">(blank = no restriction)</span></h2>';
+    html += '<div class="row">';
+    html += '<div><label>Allowed <span class="hint" style="display:inline;">(only these are allowed - blank = everyone)</span></label>' + renderList_('allowed', allowedSelected) + '</div>';
+    html += '<div><label>Restricted <span class="hint" style="display:inline;">(block just these)</span></label>' + renderList_('restricted', restrictedSelected) + '</div>';
+    html += '</div></div>';
+    return html;
+  }
+  /** Shows/hides one (non-Subjects, non-Schools) dimension/part's rows by its own search box text. */
+  function refreshDimOptionsVisibility_(containerId) {
+    const filterInput = document.querySelector('.dim-filter[data-target="' + containerId + '"]');
+    const query = filterInput ? filterInput.value.trim().toLowerCase() : '';
+    document.querySelectorAll('#' + containerId + ' .dim-option').forEach(function (row) {
+      row.style.display = (!query || row.dataset.search.indexOf(query) !== -1) ? 'flex' : 'none';
+    });
+  }
+
+  /**
+   * Clusters picker - grouped by Block (2026-08-31), same idea as Schools'
+   * Block > Cluster grouping and Subjects' Class grouping. A Cluster
+   * belongs to exactly one Block almost always, but (like Subjects
+   * spanning several Classes) renders once per parent Block if it
+   * genuinely has more than one (blocksByCluster, Buildercode.gs) - with
+   * its checkbox state synced across every appearance (see the delegated
+   * 'change' listener's cluster-cb handling), same pattern as Subjects.
+   */
+  function renderClustersField_(clusters, allowedSelected, restrictedSelected) {
+    const byBlock = {};
+    clusters.forEach(function (c) {
+      (c.blocks && c.blocks.length ? c.blocks : ['(No Block)']).forEach(function (block) {
+        if (!byBlock[block]) byBlock[block] = [];
+        byBlock[block].push(c);
+      });
+    });
+    const blockOrder = Object.keys(byBlock).sort();
+
+    function renderList_(part, selected) {
+      const selectedSet = new Set((selected || []).map(function (v) { return String(v).toLowerCase(); }));
+      function renderRow_(c) {
+        const checked = selectedSet.has(String(c.name).toLowerCase()) ? ' checked' : '';
+        return '<label class="checkbox-row dim-option" style="margin-top:4px; margin-left:14px;" data-search="' + escapeXml_(c.name.toLowerCase()) + '">' +
+          '<input type="checkbox" class="cluster-cb" value="' + escapeXml_(c.name) + '"' + checked + '> ' + escapeXml_(c.name) + '</label>';
+      }
+      let html = '<input type="text" class="dim-filter" placeholder="Search&hellip;" data-target="dim-clusters-' + part + '">';
+      html += '<div class="dim-options" id="dim-clusters-' + part + '" style="max-height:320px; overflow:auto; border:1px solid var(--border); border-radius:6px; padding:8px; margin-top:4px;">';
+      blockOrder.forEach(function (block) {
+        html += '<div class="dim-block-group" data-block-group="' + escapeXml_(block) + '" style="margin-top:10px;">';
+        html += '<div style="font-weight:700; font-size:12.5px; color:var(--green-dark);">Block: ' + escapeXml_(block) + '</div>';
+        byBlock[block].forEach(function (c) { html += renderRow_(c); });
+        html += '</div>';
+      });
+      html += (clusters.length ? '' : '<p class="hint" style="margin:0;">Nothing available.</p>') + '</div>';
+      html += pickerMetaHtml_('clusters', part);
+      return html;
+    }
+    let html = '<div class="card" style="margin-top:12px;">';
+    html += '<h2>Clusters <span class="hint" style="display:inline;">(blank = no restriction)</span></h2>';
+    html += '<div class="row">';
+    html += '<div><label>Allowed <span class="hint" style="display:inline;">(only these are allowed - blank = everyone)</span></label>' + renderList_('allowed', allowedSelected) + '</div>';
+    html += '<div><label>Restricted <span class="hint" style="display:inline;">(block just these)</span></label>' + renderList_('restricted', restrictedSelected) + '</div>';
+    html += '</div></div>';
+    return html;
+  }
+
+  /**
+   * Re-applies BOTH filters to one Clusters list (Allowed or Restricted):
+   * its own search box text, AND relevance given whatever Blocks are
+   * currently checked elsewhere on this exam - same Allowed-narrows/
+   * Restricted-excludes asymmetry as Schools/Subjects (see
+   * refreshSchoolsVisibility_'s own comment for the reasoning). A Block
+   * group whose every row got hidden also collapses its own heading, same
+   * "no dangling empty heading" behavior as Subjects/Schools.
+   */
+  function refreshClustersVisibility_(part) {
+    const containerId = 'dim-clusters-' + part;
+    const filterInput = document.querySelector('.dim-filter[data-target="' + containerId + '"]');
+    const query = filterInput ? filterInput.value.trim().toLowerCase() : '';
+
+    function checked_(id) {
+      return new Set(Array.from(document.querySelectorAll('#' + id + ' input:checked')).map(function (cb) { return cb.value; }));
+    }
+    const allowedBlocks = checked_('dim-blocks-allowed'), excludedBlocks = checked_('dim-blocks-restricted');
+
+    document.querySelectorAll('#' + containerId + ' .dim-block-group').forEach(function (group) {
+      const groupBlock = group.dataset.blockGroup;
+      const groupRelevant = !excludedBlocks.has(groupBlock) && (allowedBlocks.size === 0 || allowedBlocks.has(groupBlock));
+      if (!groupRelevant) { group.style.display = 'none'; return; }
+      let anyVisible = false;
+      group.querySelectorAll('.dim-option').forEach(function (row) {
+        const matchesSearch = !query || row.dataset.search.indexOf(query) !== -1;
+        row.style.display = matchesSearch ? 'flex' : 'none';
+        if (matchesSearch) anyVisible = true;
+      });
+      group.style.display = anyVisible ? 'block' : 'none';
+    });
+
+    const hint = document.getElementById(containerId + '-narrow');
+    if (hint) hint.textContent = buildNarrowedHint_([{ label: 'Block', values: Array.from(allowedBlocks).sort() }]);
+  }
+  function updateClustersRelevance_() {
+    refreshClustersVisibility_('allowed');
+    refreshClustersVisibility_('restricted');
+  }
+
+  /**
+   * Schools picker - grouped Block > Cluster (2026-08-31), same
+   * "organize by the natural hierarchy instead of one flat list" idea as
+   * Subjects-by-Class, just two levels instead of one. Unlike Subjects, a
+   * school belongs to exactly one Block/Cluster (straight off the same
+   * location tree LocationPicker itself uses), so there's no cross-group
+   * duplication or checkbox-sync to worry about here - each school renders
+   * exactly once, in its own Block/Cluster group.
+   */
+  function renderSchoolsField_(schools, allowedSelected, restrictedSelected) {
+    const byBlock = {};
+    schools.forEach(function (s) {
+      const block = s.block || '(No Block)', cluster = s.cluster || '(No Cluster)';
+      if (!byBlock[block]) byBlock[block] = {};
+      if (!byBlock[block][cluster]) byBlock[block][cluster] = [];
+      byBlock[block][cluster].push(s);
+    });
+    const blockOrder = Object.keys(byBlock).sort();
+    // Alphabetical by NAME within each Cluster group (2026-08-31) - the
+    // server sorts `schools` by Code for a stable/deterministic payload,
+    // not by name, so this needs its own pass for display order.
+    blockOrder.forEach(function (block) {
+      Object.keys(byBlock[block]).forEach(function (cluster) {
+        byBlock[block][cluster].sort(function (a, b) { return a.name.localeCompare(b.name); });
+      });
+    });
+
+    function renderList_(part, selected) {
+      const selectedSet = new Set((selected || []).map(function (v) { return String(v).toLowerCase(); }));
+      function renderRow_(s) {
+        const checked = selectedSet.has(String(s.code).toLowerCase()) ? ' checked' : '';
+        const text = s.name + ' (' + s.code + ')';
+        return '<label class="checkbox-row dim-option" style="margin-top:4px; margin-left:24px;" data-search="' + escapeXml_(text.toLowerCase()) +
+          '" data-block="' + escapeXml_(s.block || '') + '" data-cluster="' + escapeXml_(s.cluster || '') + '" data-category="' + escapeXml_(s.categoryCode || '') + '">' +
+          '<input type="checkbox" value="' + escapeXml_(s.code) + '"' + checked + '> ' + escapeXml_(text) + '</label>';
+      }
+      let html = '<input type="text" class="dim-filter" placeholder="Search&hellip;" data-target="dim-schools-' + part + '">';
+      html += '<div class="dim-options" id="dim-schools-' + part + '" style="max-height:320px; overflow:auto; border:1px solid var(--border); border-radius:6px; padding:8px; margin-top:4px;">';
+      blockOrder.forEach(function (block) {
+        html += '<div class="dim-block-group" style="margin-top:10px;">';
+        html += '<div style="font-weight:700; font-size:12.5px; color:var(--green-dark);">Block: ' + escapeXml_(block) + '</div>';
+        Object.keys(byBlock[block]).sort().forEach(function (cluster) {
+          html += '<div class="dim-cluster-group" style="margin-top:4px; margin-left:12px;">';
+          html += '<div style="font-weight:600; font-size:12px; color:#4b5563;">' + escapeXml_(cluster) + '</div>';
+          byBlock[block][cluster].forEach(function (s) { html += renderRow_(s); });
+          html += '</div>';
+        });
+        html += '</div>';
+      });
+      html += (schools.length ? '' : '<p class="hint" style="margin:0;">Nothing available.</p>') + '</div>';
+      html += pickerMetaHtml_('schools', part);
+      return html;
+    }
+    let html = '<div class="card" style="margin-top:12px;">';
+    html += '<h2>Schools <span class="hint" style="display:inline;">(blank = no restriction)</span></h2>';
+    html += '<div class="row">';
+    html += '<div><label>Allowed <span class="hint" style="display:inline;">(only these are allowed - blank = everyone)</span></label>' + renderList_('allowed', allowedSelected) + '</div>';
+    html += '<div><label>Restricted <span class="hint" style="display:inline;">(block just these)</span></label>' + renderList_('restricted', restrictedSelected) + '</div>';
+    html += '</div></div>';
+    return html;
+  }
+
+  /**
+   * Re-applies BOTH filters to one Schools list (Allowed or Restricted):
+   * its own search box text, AND relevance given whatever Blocks/Clusters/
+   * School Categories are currently checked elsewhere on this exam - same
+   * Allowed-narrows/Restricted-excludes asymmetry as Subjects (see
+   * refreshSubjectsVisibility_'s own comment for the reasoning), just
+   * across three independent dimensions (Block AND Cluster AND Category
+   * must all pass, not any one of them) instead of one. A school is hidden
+   * if ITS OWN Block, Cluster, or Category is Restricted on any of those
+   * three pickers; if any of the three has an Allowed selection, a school
+   * must additionally match that one's Allowed set to stay visible. Schools
+   * are grouped Block > Cluster (renderSchoolsField_) purely for display -
+   * a Block/Cluster group whose every school got hidden also collapses its
+   * own heading, same "no dangling empty heading" behavior as Subjects'
+   * Class groups.
+   */
+  function refreshSchoolsVisibility_(part) {
+    const containerId = 'dim-schools-' + part;
+    const filterInput = document.querySelector('.dim-filter[data-target="' + containerId + '"]');
+    const query = filterInput ? filterInput.value.trim().toLowerCase() : '';
+
+    function checked_(id) {
+      return new Set(Array.from(document.querySelectorAll('#' + id + ' input:checked')).map(function (cb) { return cb.value; }));
+    }
+    const allowedBlocks = checked_('dim-blocks-allowed'), excludedBlocks = checked_('dim-blocks-restricted');
+    const allowedClusters = checked_('dim-clusters-allowed'), excludedClusters = checked_('dim-clusters-restricted');
+    const allowedCategories = checked_('dim-schoolCategories-allowed'), excludedCategories = checked_('dim-schoolCategories-restricted');
+
+    document.querySelectorAll('#' + containerId + ' .dim-block-group').forEach(function (blockGroup) {
+      let anyClusterVisible = false;
+      blockGroup.querySelectorAll('.dim-cluster-group').forEach(function (clusterGroup) {
+        let anyRowVisible = false;
+        clusterGroup.querySelectorAll('.dim-option').forEach(function (row) {
+          const matchesSearch = !query || row.dataset.search.indexOf(query) !== -1;
+          const block = row.dataset.block || '', cluster = row.dataset.cluster || '', category = row.dataset.category || '';
+          const excluded = excludedBlocks.has(block) || excludedClusters.has(cluster) || excludedCategories.has(category);
+          const passesAllowed =
+            (allowedBlocks.size === 0 || allowedBlocks.has(block)) &&
+            (allowedClusters.size === 0 || allowedClusters.has(cluster)) &&
+            (allowedCategories.size === 0 || allowedCategories.has(category));
+          const visible = matchesSearch && !excluded && passesAllowed;
+          row.style.display = visible ? 'flex' : 'none';
+          if (visible) anyRowVisible = true;
+        });
+        clusterGroup.style.display = anyRowVisible ? 'block' : 'none';
+        if (anyRowVisible) anyClusterVisible = true;
+      });
+      blockGroup.style.display = anyClusterVisible ? 'block' : 'none';
+    });
+
+    const hint = document.getElementById(containerId + '-narrow');
+    if (hint) {
+      const categoryLabels = STATE.examCategoryLabels || {};
+      const categoryNames = Array.from(allowedCategories).map(function (code) { return categoryLabels[code] || code; }).sort();
+      hint.textContent = buildNarrowedHint_([
+        { label: 'Block', values: Array.from(allowedBlocks).sort() },
+        { label: 'Cluster', values: Array.from(allowedClusters).sort() },
+        { label: 'Category', values: categoryNames }
+      ]);
+    }
+  }
+  function updateSchoolsRelevance_() {
+    refreshSchoolsVisibility_('allowed');
+    refreshSchoolsVisibility_('restricted');
+  }
+
+  /**
+   * Subjects picker - grouped by Class rather than one flat list, since a
+   * District has 150+ subjects once every class/stream is counted (far too
+   * many to scan unmodified). Each Class heading (in ALL_CLASS_OPTIONS_
+   * order) lists only the subjects whose own Classes column includes it -
+   * a subject spanning several classes (e.g. Hindi in 6/7/8) appears once
+   * under EACH of those headings, with its checkbox state kept in sync
+   * across every appearance (see the delegated 'change' listener below) so
+   * checking it once anywhere checks it everywhere. Subjects with no
+   * Classes of their own (apply to every class) get their own "Every
+   * Class" group instead of being repeated under all 15 headings.
+   */
+  function renderSubjectsField_(subjects, classOrder, allowedSelected, restrictedSelected) {
+    const byClass = {};
+    const everyClassSubjects = [];
+    subjects.forEach(function (s) {
+      if (!s.classes || !s.classes.length) { everyClassSubjects.push(s); return; }
+      s.classes.forEach(function (c) {
+        if (!byClass[c]) byClass[c] = [];
+        byClass[c].push(s);
+      });
+    });
+    // Alphabetical by NAME within each Class group (2026-08-31) - `subjects`
+    // arrives in whatever order the Subjects sheet's rows happen to be in,
+    // not alphabetical, so this needs its own pass for display order. The
+    // "Every Class" bucket gets the same treatment.
+    const byNameSort_ = function (a, b) { return a.name.localeCompare(b.name); };
+    Object.keys(byClass).forEach(function (c) { byClass[c].sort(byNameSort_); });
+    everyClassSubjects.sort(byNameSort_);
+
+    function renderList_(part, selected) {
+      const selectedSet = new Set((selected || []).map(function (v) { return String(v).toLowerCase(); }));
+      function renderRow_(s) {
+        const checked = selectedSet.has(String(s.code).toLowerCase()) ? ' checked' : '';
+        const text = s.name + ' (' + s.code + ')';
+        return '<label class="checkbox-row dim-option" style="margin-top:4px; margin-left:14px;" data-search="' + escapeXml_(text.toLowerCase()) + '">' +
+          '<input type="checkbox" class="subject-cb" value="' + escapeXml_(s.code) + '"' + checked + '> ' + escapeXml_(text) + '</label>';
+      }
+      function renderGroup_(groupClass, list) {
+        if (!list || !list.length) return '';
+        let g = '<div class="dim-class-group" data-classes-group="' + escapeXml_(groupClass) + '" style="margin-top:10px;">';
+        g += '<div style="font-weight:700; font-size:12.5px; color:var(--green-dark);">' + (groupClass ? 'Class ' + escapeXml_(groupClass) : 'Every Class') + '</div>';
+        list.forEach(function (s) { g += renderRow_(s); });
+        g += '</div>';
+        return g;
+      }
+      let html = '<input type="text" class="dim-filter" placeholder="Search&hellip;" data-target="dim-subjects-' + part + '">';
+      html += '<div class="dim-options" id="dim-subjects-' + part + '" style="max-height:320px; overflow:auto; border:1px solid var(--border); border-radius:6px; padding:8px; margin-top:4px;">';
+      classOrder.forEach(function (cls) { html += renderGroup_(cls, byClass[cls]); });
+      html += renderGroup_('', everyClassSubjects);
+      html += (subjects.length ? '' : '<p class="hint" style="margin:0;">Nothing available.</p>') + '</div>';
+      html += pickerMetaHtml_('subjects', part);
+      return html;
+    }
+    let html = '<div class="card" style="margin-top:12px;">';
+    html += '<h2>Subjects <span class="hint" style="display:inline;">(blank = no restriction)</span></h2>';
+    html += '<div class="row">';
+    html += '<div><label>Allowed <span class="hint" style="display:inline;">(only these are allowed - blank = everyone)</span></label>' + renderList_('allowed', allowedSelected) + '</div>';
+    html += '<div><label>Restricted <span class="hint" style="display:inline;">(block just these)</span></label>' + renderList_('restricted', restrictedSelected) + '</div>';
+    html += '</div></div>';
+    return html;
+  }
+
+  /**
+   * Re-applies BOTH filters to one Classes list (Allowed or Restricted):
+   * its own search box text, AND relevance given whatever School
+   * Categories/Schools are currently checked elsewhere on this exam - same
+   * idea as refreshSubjectsVisibility_'s own Category/School-derived
+   * narrowing (see its comment for the full reasoning), just applied to
+   * Classes itself instead of Subjects. Deliberately does NOT consult
+   * Classes' own Allowed/Restricted selections as an input - that would be
+   * circular, since this function IS what's populating Classes' visibility.
+   * A RESTRICTED School never feeds this, same as Subjects; only a
+   * RESTRICTED Category excludes, only an ALLOWED Category or an ALLOWED
+   * School (via its own Category) narrows.
+   */
+  function refreshClassesVisibility_(part) {
+    const containerId = 'dim-classes-' + part;
+    const filterInput = document.querySelector('.dim-filter[data-target="' + containerId + '"]');
+    const query = filterInput ? filterInput.value.trim().toLowerCase() : '';
+
+    const catByCode = STATE.examClassesByCategory || {};
+    const categoryLabels = STATE.examCategoryLabels || {};
+    function checked_(id) {
+      return new Set(Array.from(document.querySelectorAll('#' + id + ' input:checked')).map(function (cb) { return cb.value; }));
+    }
+    const allowedCategoryCodes = checked_('dim-schoolCategories-allowed');
+    const excludedCategoryCodes = checked_('dim-schoolCategories-restricted');
+
+    const allowedClasses = new Set();
+    const excludedClasses = new Set();
+    const contributingCategoryCodes = new Set();
+    allowedCategoryCodes.forEach(function (code) {
+      contributingCategoryCodes.add(code);
+      (catByCode[code] || []).forEach(function (c) { allowedClasses.add(c); });
+    });
+    excludedCategoryCodes.forEach(function (code) {
+      (catByCode[code] || []).forEach(function (c) { excludedClasses.add(c); });
+    });
+    document.querySelectorAll('#dim-schools-allowed input:checked').forEach(function (cb) {
+      const row = cb.closest('.dim-option');
+      const category = row && row.dataset.category;
+      if (!category) return;
+      contributingCategoryCodes.add(category);
+      (catByCode[category] || []).forEach(function (c) { allowedClasses.add(c); });
+    });
+    const filterActive = allowedClasses.size > 0;
+
+    document.querySelectorAll('#' + containerId + ' .dim-option').forEach(function (row) {
+      const matchesSearch = !query || row.dataset.search.indexOf(query) !== -1;
+      const value = row.querySelector('input').value;
+      const relevant = !excludedClasses.has(value) && (!filterActive || allowedClasses.has(value));
+      row.style.display = (matchesSearch && relevant) ? 'flex' : 'none';
+    });
+
+    const hint = document.getElementById(containerId + '-narrow');
+    if (hint) {
+      const categoryNames = Array.from(contributingCategoryCodes).map(function (code) { return categoryLabels[code] || code; }).sort();
+      hint.textContent = buildNarrowedHint_([{ label: 'Category', values: categoryNames }]);
+    }
+  }
+  function updateClassesRelevance_() {
+    refreshClassesVisibility_('allowed');
+    refreshClassesVisibility_('restricted');
+  }
+
+  /**
+   * Re-applies BOTH filters to one Subjects list (Allowed or Restricted):
+   * its own search box text, AND which Class groups are relevant given
+   * whatever Classes/School Categories/Schools are currently checked
+   * elsewhere on this exam. Allowed and Restricted are treated OPPOSITELY,
+   * not unioned - checking a Class/Category as ALLOWED is a positive "this
+   * exam is about these" signal, while checking one as RESTRICTED is a
+   * "this exam is NOT about this one" signal - its Class group is hidden
+   * outright, regardless of what's allowed.
+   *
+   * On the ALLOWED side, two INDEPENDENT signals get INTERSECTED, not
+   * unioned (2026-08-31 fix) - direct Class checkboxes ("this exam covers
+   * exactly these classes") vs. location ("this exam is collected at these
+   * kinds of schools" - a checked Category via STATE.examClassesByCategory
+   * turning it into the Classes its schools actually have, or a checked
+   * School the same way via ITS OWN Category, a more reliable signal than
+   * any individual Classes field of its own). Unioning them (the original
+   * design) meant picking a Primary school while Class 6 was already
+   * checked WIDENED the list to cover 1-6 instead of narrowing it -
+   * checking a school looked like it broke the Class filter, when it had
+   * actually just outvoted it. Intersecting means whichever classes
+   * survive have to satisfy BOTH signals when both are present - if a
+   * Class is checked directly, only ITS classes ever show, and a
+   * Category/School selection can only narrow WITHIN that, never widen
+   * past it (Categories and Schools still UNION together within
+   * themselves - checking two Categories or two schools combines their
+   * ranges - only the two independent SIGNALS intersect, not the
+   * selections within one of them). If NEITHER signal is active, every
+   * group stays visible except explicitly-restricted ones - there's no
+   * positive narrowing to apply yet, and a selection that happens to
+   * resolve to zero known classes (e.g. a school with no Category on file)
+   * is treated the same as nothing selected - fails OPEN rather than
+   * hiding every subject over a data gap, same "blank = no restriction"
+   * convention this project uses everywhere. The "Every Class" group
+   * (subjects with no Classes of their own) always stays visible
+   * regardless. A group whose every row got hidden by the search text
+   * also collapses its own heading, so a search never leaves an empty
+   * "Class 9" heading dangling with nothing under it.
+   */
+  function refreshSubjectsVisibility_(part) {
+    const containerId = 'dim-subjects-' + part;
+    const filterInput = document.querySelector('.dim-filter[data-target="' + containerId + '"]');
+    const query = filterInput ? filterInput.value.trim().toLowerCase() : '';
+
+    const catByCode = STATE.examClassesByCategory || {};
+    function checkedValues_(id) {
+      const values = new Set();
+      document.querySelectorAll('#' + id + ' input:checked').forEach(function (cb) { values.add(cb.value); });
+      return values;
+    }
+    const excludedClasses = new Set();
+    checkedValues_('dim-classes-restricted').forEach(function (c) { excludedClasses.add(c); });
+    checkedValues_('dim-schoolCategories-restricted').forEach(function (code) {
+      (catByCode[code] || []).forEach(function (c) { excludedClasses.add(c); });
+    });
+
+    const directClasses = checkedValues_('dim-classes-allowed');
+    const locationClasses = new Set();
+    checkedValues_('dim-schoolCategories-allowed').forEach(function (code) {
+      (catByCode[code] || []).forEach(function (c) { locationClasses.add(c); });
+    });
+    // Allowed Schools ONLY (never Restricted - see this function's own
+    // comment) - via each checked school's own CATEGORY (data-category,
+    // set in renderSchoolsField_) rather than that school's individual
+    // Classes field: School_Category_Code directly encodes a class range
+    // by district convention (Primary/Middle/High/Senior Secondary etc.),
+    // a more reliable signal than a hand-maintained per-school Classes
+    // cell that can be incomplete for any one school. Same
+    // classesByCategoryCode map School Categories itself already uses -
+    // unioned into the SAME "location" signal as Categories, since both
+    // describe WHERE, not WHICH classes.
+    document.querySelectorAll('#dim-schools-allowed input:checked').forEach(function (cb) {
+      const row = cb.closest('.dim-option');
+      const category = row && row.dataset.category;
+      (category ? (catByCode[category] || []) : []).forEach(function (c) { locationClasses.add(c); });
+    });
+
+    let allowedClasses;
+    if (directClasses.size && locationClasses.size) {
+      allowedClasses = new Set(Array.from(directClasses).filter(function (c) { return locationClasses.has(c); }));
+    } else if (directClasses.size) {
+      allowedClasses = directClasses;
+    } else {
+      allowedClasses = locationClasses;
+    }
+    const filterActive = directClasses.size > 0 || locationClasses.size > 0;
+
+    document.querySelectorAll('#' + containerId + ' .dim-class-group').forEach(function (group) {
+      const groupClass = group.dataset.classesGroup;
+      const groupRelevant = groupClass === '' || (!excludedClasses.has(groupClass) && (!filterActive || allowedClasses.has(groupClass)));
+      if (!groupRelevant) { group.style.display = 'none'; return; }
+      let anyVisible = false;
+      group.querySelectorAll('.dim-option').forEach(function (row) {
+        const matchesSearch = !query || row.dataset.search.indexOf(query) !== -1;
+        row.style.display = matchesSearch ? 'flex' : 'none';
+        if (matchesSearch) anyVisible = true;
+      });
+      group.style.display = anyVisible ? 'block' : 'none';
+    });
+
+    // "Narrowed by: ..." hint (2026-08-31) - Subjects is now up to three
+    // hops removed from what's actually driving it (Classes/Categories/
+    // Schools all feed in), so this makes the current filter state visible
+    // instead of the list just silently shrinking for unclear reasons.
+    const hint = document.getElementById('dim-subjects-' + part + '-narrow');
+    if (hint) {
+      hint.textContent = buildNarrowedHint_([
+        { label: 'Class', values: Array.from(allowedClasses).sort(function (a, b) { return Number(a) - Number(b); }) }
+      ]);
+    }
+  }
+  function updateSubjectRelevance_() {
+    refreshSubjectsVisibility_('allowed');
+    refreshSubjectsVisibility_('restricted');
+  }
+  // Delegated once for every dim-filter input ever rendered (editor content
+  // is fully replaced on each render, so a per-render listener would leak).
+  document.addEventListener('input', function (e) {
+    if (!e.target.classList || !e.target.classList.contains('dim-filter')) return;
+    const targetId = e.target.dataset.target;
+    if (targetId.indexOf('dim-subjects-') === 0) {
+      refreshSubjectsVisibility_(targetId === 'dim-subjects-allowed' ? 'allowed' : 'restricted');
+    } else if (targetId.indexOf('dim-schools-') === 0) {
+      refreshSchoolsVisibility_(targetId === 'dim-schools-allowed' ? 'allowed' : 'restricted');
+    } else if (targetId.indexOf('dim-clusters-') === 0) {
+      refreshClustersVisibility_(targetId === 'dim-clusters-allowed' ? 'allowed' : 'restricted');
+    } else if (targetId.indexOf('dim-classes-') === 0) {
+      refreshClassesVisibility_(targetId === 'dim-classes-allowed' ? 'allowed' : 'restricted');
+    } else {
+      refreshDimOptionsVisibility_(targetId);
+    }
+  });
+  /**
+   * Allowed and Restricted are mutually exclusive per value, for every
+   * dimension - the same School/Block/Cluster/Class/Category/Subject
+   * checked as BOTH "only this is allowed" and "block this one" is a
+   * contradiction the underlying data model can't represent sensibly
+   * anyway (buildRestrictionPair_, Markscode.gs, would just have excluded
+   * silently win). Rather than only stopping it after the fact, this
+   * DISABLES a value's checkbox on the opposite side the moment it's
+   * checked on one side, so it's visibly not a choice instead of a trap -
+   * re-enabled the moment it's unchecked. Idempotent (recomputes both
+   * directions fully from current state each call) so it's safe to call
+   * liberally rather than track incremental deltas.
+   */
+  function applyMutualExclusivity_(dimKey) {
+    const allowedContainer = document.getElementById('dim-' + dimKey + '-allowed');
+    const restrictedContainer = document.getElementById('dim-' + dimKey + '-restricted');
+    if (!allowedContainer || !restrictedContainer) return;
+    function sync_(fromContainer, toContainer) {
+      fromContainer.querySelectorAll('input[type=checkbox]').forEach(function (cb) {
+        toContainer.querySelectorAll('input[value="' + CSS.escape(cb.value) + '"]').forEach(function (other) {
+          other.disabled = cb.checked;
+        });
+      });
+    }
+    sync_(allowedContainer, restrictedContainer);
+    sync_(restrictedContainer, allowedContainer);
+  }
+  const EXAM_DIMENSION_KEYS_ = ['schools', 'blocks', 'clusters', 'classes', 'schoolCategories', 'subjects'];
+  // Delegated once - four jobs on any checkbox change anywhere in the
+  // exam editor: (1) re-apply Allowed/Restricted mutual exclusivity for
+  // whichever dimension this checkbox belongs to; (2) if it was a Classes
+  // or School Categories checkbox, re-narrow the Subjects picker's visible
+  // Class groups; (3) if it was a Blocks/Clusters/School Categories
+  // checkbox, re-narrow the Schools picker; (4) if it was a Subjects
+  // checkbox, sync every OTHER appearance of that same subject (it can
+  // appear under several Class groups) to match, so checking it once
+  // anywhere checks it everywhere.
+  document.addEventListener('change', function (e) {
+    if (!e.target.matches || !e.target.matches('input[type=checkbox]')) return;
+    const container = e.target.closest('.dim-options');
+    if (!container) return;
+    const m = container.id.match(/^dim-(.+)-(allowed|restricted)$/);
+    if (m && EXAM_DIMENSION_KEYS_.indexOf(m[1]) !== -1) {
+      applyMutualExclusivity_(m[1]);
+      updateDimSummary_(m[1], m[2]);
+    }
+
+    // Note: 'dim-schools-restricted' is deliberately absent here - a
+    // Restricted school never narrows Subjects, only an Allowed one (see
+    // refreshSubjectsVisibility_'s own comment for why).
+    if (['dim-classes-allowed', 'dim-classes-restricted', 'dim-schoolCategories-allowed', 'dim-schoolCategories-restricted', 'dim-schools-allowed'].indexOf(container.id) !== -1) {
+      updateSubjectRelevance_();
+    }
+    if (['dim-blocks-allowed', 'dim-blocks-restricted'].indexOf(container.id) !== -1) {
+      updateClustersRelevance_();
+    }
+    if (['dim-blocks-allowed', 'dim-blocks-restricted', 'dim-clusters-allowed', 'dim-clusters-restricted', 'dim-schoolCategories-allowed', 'dim-schoolCategories-restricted'].indexOf(container.id) !== -1) {
+      updateSchoolsRelevance_();
+    }
+    // Same "Allowed School/Category narrows, Restricted Category excludes,
+    // Restricted School never feeds in" rule as Subjects (see
+    // refreshClassesVisibility_'s own comment) - not keyed off Classes
+    // itself, that would be circular.
+    if (['dim-schoolCategories-allowed', 'dim-schoolCategories-restricted', 'dim-schools-allowed'].indexOf(container.id) !== -1) {
+      updateClassesRelevance_();
+    }
+    if (e.target.classList.contains('subject-cb')) {
+      const checked = e.target.checked;
+      container.querySelectorAll('.subject-cb[value="' + CSS.escape(e.target.value) + '"]').forEach(function (cb) { cb.checked = checked; });
+    }
+    if (e.target.classList.contains('cluster-cb')) {
+      const checked = e.target.checked;
+      container.querySelectorAll('.cluster-cb[value="' + CSS.escape(e.target.value) + '"]').forEach(function (cb) { cb.checked = checked; });
+    }
+  });
+  /** Every checked value in one dimension/part's checkbox list, deduped (a Subjects checkbox can appear under several Class group headings). */
+  function getDimValues_(dimKey, part) {
+    const values = Array.from(document.querySelectorAll('#dim-' + dimKey + '-' + part + ' input:checked')).map(function (cb) { return cb.value; });
+    return Array.from(new Set(values));
+  }
+
+  function renderExamEditor(exam, confirmMsg) {
+    document.getElementById('homeScreen').style.display = 'none';
+    const screen = document.getElementById('editorScreen');
+    screen.style.display = 'block';
+
+    let html = '<div class="card">';
+    html += '<h1>' + (exam.examId ? 'Edit Exam' : 'New Exam') + '</h1>';
+    html += '<label for="f-examId">Exam ID <span class="hint" style="display:inline;">(cannot be changed later)</span></label>';
+    html += '<input type="text" id="f-examId" value="' + escapeXml_(exam.examId) + '"' + (exam.examId ? ' disabled' : '') + '>';
+    html += '<label for="f-examName">Exam Name <span class="hint" style="display:inline;">(your own internal label)</span></label>';
+    html += '<input type="text" id="f-examName" value="' + escapeXml_(exam.examName) + '">';
+    html += '<label for="f-examTitle">Title <span class="hint" style="display:inline;">(shown to responders - falls back to Exam Name if blank)</span></label>';
+    html += '<input type="text" id="f-examTitle" value="' + escapeXml_(exam.title) + '">';
+    html += '<div class="row">';
+    html += '<div><label for="f-examSession">Academic Session</label><input type="text" id="f-examSession" value="' + escapeXml_(exam.session) + '" placeholder="e.g. 2026-27"></div>';
+    html += '<div><label for="f-examStartDate">Start Date <span class="hint" style="display:inline;">(blank = no restriction)</span></label><input type="date" id="f-examStartDate" value="' + escapeXml_(exam.startDate) + '"></div>';
+    html += '<div><label for="f-examLastDate">Last Date <span class="hint" style="display:inline;">(blank = no expiry)</span></label><input type="date" id="f-examLastDate" value="' + escapeXml_(exam.lastDate) + '"></div>';
+    html += '</div>';
+    html += '<div class="checkbox-row"><input type="checkbox" id="f-examActive"' + (exam.active ? ' checked' : '') + '><label for="f-examActive">Active</label></div>';
+
+    html += '<h2 style="margin-top:22px;">Who Can Enter Marks</h2>';
+    html += '<label>Designation <span class="hint" style="display:inline;">(blank = everyone otherwise scoped in)</span></label>';
+    html += '<div id="f-examDesignation" style="display:flex; flex-wrap:wrap; gap:4px 18px;">';
+    const checkedDesignations = String(exam.designation || '').split(';').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+    (exam.designationOptions || []).forEach(function (d) {
+      const checked = checkedDesignations.indexOf(d.toLowerCase()) !== -1 ? ' checked' : '';
+      html += '<label class="checkbox-row" style="margin-top:6px;"><input type="checkbox" value="' + escapeXml_(d) + '"' + checked + '> ' + escapeXml_(d) + '</label>';
+    });
+    html += '</div>';
+    html += '</div>';
+
+    html += '<h2 style="margin:18px 0 4px;">Where This Exam Is Being Conducted</h2>';
+    html += '<p class="hint">Each dimension below hard-blocks loading the marks grid if not allowed - unlike Designation above, which only narrows who\'s eligible, not where.</p>';
+    html += renderDimensionField_('blocks', 'Blocks', exam.blocks,
+      function (b) { return b; }, function (b) { return b; }, exam.blocksAllowed, exam.blocksRestricted);
+    html += renderClustersField_(exam.clusters, exam.clustersAllowed, exam.clustersRestricted);
+    html += renderDimensionField_('schoolCategories', 'School Categories', exam.schoolCategories,
+      function (c) { return c.code; }, function (c) { return c.label; }, exam.schoolCategoriesAllowed, exam.schoolCategoriesRestricted);
+    html += renderSchoolsField_(exam.schools, exam.schoolsAllowed, exam.schoolsRestricted);
+    html += renderDimensionField_('classes', 'Classes', exam.classes,
+      function (c) { return c; }, function (c) { return c; }, exam.classesAllowed, exam.classesRestricted);
+    html += renderSubjectsField_(exam.subjects, exam.classes, exam.subjectsAllowed, exam.subjectsRestricted);
+
+    html += '<div class="card">';
+    html += '<button class="btn btn-primary" id="saveExamBtn" type="button">Save Exam</button> ';
+    html += '<button class="btn btn-secondary" id="backToExamListBtn" type="button">Back to List</button>';
+    html += '<div id="saveStatus" class="status"></div>';
+    html += '</div>';
+
+    STATE.examClassesByCategory = exam.classesByCategoryCode || {};
+    STATE.examCategoryLabels = exam.categoryLabelByCode || {};
+    screen.innerHTML = html;
+    EXAM_DIMENSION_KEYS_.forEach(applyMutualExclusivity_); // disables any already-conflicting Allowed/Restricted checkbox pair from saved data
+    updateClustersRelevance_(); // narrows Clusters immediately if this exam already has Blocks picked
+    updateClassesRelevance_(); // narrows Classes immediately if this exam already has School Categories/Schools picked
+    updateSubjectRelevance_(); // narrows Subjects immediately if this exam already has Classes/School Categories/Schools picked
+    updateSchoolsRelevance_(); // narrows Schools immediately if this exam already has Blocks/Clusters/School Categories picked
+    updateAllDimSummaries_(); // Total/Selected counts for every dimension/part, matching whatever this exam already has checked
+
+    document.getElementById('backToExamListBtn').addEventListener('click', loadExamHome);
+    document.getElementById('saveExamBtn').addEventListener('click', saveExam_);
+
+    if (confirmMsg) {
+      document.getElementById('saveStatus').innerHTML =
+        '<div class="success-card"><div class="success-icon">&check;</div><div class="success-title">' + escapeXml_(confirmMsg) + '</div></div>';
+    }
+  }
+
+  function saveExam_() {
+    function collectDim_(dimKey) {
+      return { allowed: getDimValues_(dimKey, 'allowed'), restricted: getDimValues_(dimKey, 'restricted') };
+    }
+    const schools = collectDim_('schools');
+    const blocks = collectDim_('blocks');
+    const clusters = collectDim_('clusters');
+    const classes = collectDim_('classes');
+    const schoolCategories = collectDim_('schoolCategories');
+    const subjects = collectDim_('subjects');
+
+    const payload = {
+      examId: document.getElementById('f-examId').value.trim(),
+      examName: document.getElementById('f-examName').value.trim(),
+      title: document.getElementById('f-examTitle').value.trim(),
+      session: document.getElementById('f-examSession').value.trim(),
+      active: document.getElementById('f-examActive').checked,
+      startDate: document.getElementById('f-examStartDate').value,
+      lastDate: document.getElementById('f-examLastDate').value,
+      designation: Array.from(document.querySelectorAll('#f-examDesignation input:checked')).map(function (cb) { return cb.value; }).join('; '),
+      schoolsAllowed: schools.allowed, schoolsRestricted: schools.restricted,
+      blocksAllowed: blocks.allowed, blocksRestricted: blocks.restricted,
+      clustersAllowed: clusters.allowed, clustersRestricted: clusters.restricted,
+      classesAllowed: classes.allowed, classesRestricted: classes.restricted,
+      schoolCategoriesAllowed: schoolCategories.allowed, schoolCategoriesRestricted: schoolCategories.restricted,
+      subjectsAllowed: subjects.allowed, subjectsRestricted: subjects.restricted
+    };
+    if (!payload.examId) { setStatus('saveStatus', 'Exam ID is required.', 'err'); return; }
+    if (!payload.examName) { setStatus('saveStatus', 'Exam Name is required.', 'err'); return; }
+
+    const btn = document.getElementById('saveExamBtn');
+    btn.disabled = true;
+    google.script.run
+      .withSuccessHandler(function (res) {
+        btn.disabled = false;
+        if (res.status !== 'success') { setStatus('saveStatus', res.message || 'Something went wrong.', 'err'); return; }
+        loadExamEditor(res.examId, 'Exam saved.');
+      })
+      .withFailureHandler(function (err) {
+        btn.disabled = false;
+        setStatus('saveStatus', 'Error: ' + err.message, 'err');
+      })
+      .saveExamFromBuilder(STATE.email, STATE.emailToken, STATE.waToken, payload);
+  }
 
   // ---------------- EDITOR ----------------
   function loadEditor(surveyId, confirmMsg) {
@@ -382,15 +1223,15 @@
     screen.style.display = 'block';
 
     let html = '<div class="card">';
-    html += '<h1>' + (survey.surveyId ? 'Edit Survey' : 'New Survey') + '</h1>';
+    html += '<h1>' + (survey.surveyId ? 'Edit Data Collection' : 'New Data Collection') + '</h1>';
     if (survey.hasResponses) {
-      html += '<p class="locked-note">&#128274; This survey already has responses - existing questions\' text/type are locked to protect that data. You can still add new questions, and edit Required/Designation/Options freely.</p>';
+      html += '<p class="locked-note">&#128274; This data collection already has responses - existing questions\' text/type are locked to protect that data. You can still add new questions, and edit Required/Designation/Options freely.</p>';
     }
-    html += '<label for="f-surveyId">Survey ID <span class="hint" style="display:inline;">(letters/numbers/hyphens only, no spaces - cannot be changed later)</span></label>';
+    html += '<label for="f-surveyId">Data Collection ID <span class="hint" style="display:inline;">(letters/numbers/hyphens only, no spaces - cannot be changed later)</span></label>';
     html += '<input type="text" id="f-surveyId" value="' + escapeXml_(survey.surveyId) + '"' + (survey.surveyId ? ' disabled' : '') + '>';
-    html += '<label for="f-surveyName">Survey Name <span class="hint" style="display:inline;">(your own internal label)</span></label>';
+    html += '<label for="f-surveyName">Data Collection Name <span class="hint" style="display:inline;">(your own internal label)</span></label>';
     html += '<input type="text" id="f-surveyName" value="' + escapeXml_(survey.surveyName) + '">';
-    html += '<label for="f-title">Title <span class="hint" style="display:inline;">(shown to responders - falls back to Survey Name if blank)</span></label>';
+    html += '<label for="f-title">Title <span class="hint" style="display:inline;">(shown to responders - falls back to Data Collection Name if blank)</span></label>';
     html += '<input type="text" id="f-title" value="' + escapeXml_(survey.title) + '">';
     html += '<label for="f-instructions">Instructions</label>';
     html += '<textarea id="f-instructions">' + escapeXml_(survey.instructions) + '</textarea>';
@@ -407,9 +1248,9 @@
     html += '<div><label for="f-lastDate">Last Date <span class="hint" style="display:inline;">(blank = no expiry)</span></label><input type="date" id="f-lastDate" value="' + escapeXml_(survey.lastDate) + '"></div>';
     html += '</div>';
     const canActivate = isSuperUser_();
-    html += '<div class="checkbox-row"><input type="checkbox" id="f-active"' + (survey.active ? ' checked' : '') + (canActivate ? '' : ' disabled') + '><label for="f-active">Active' + (canActivate ? '' : ' <span class="hint" style="display:inline;">(only a Super User can activate a survey)</span>') + '</label></div>';
+    html += '<div class="checkbox-row"><input type="checkbox" id="f-active"' + (survey.active ? ' checked' : '') + (canActivate ? '' : ' disabled') + '><label for="f-active">Active' + (canActivate ? '' : ' <span class="hint" style="display:inline;">(only a Super User can activate a data collection)</span>') + '</label></div>';
     if (!canActivate && !survey.active) {
-      html += '<p class="hint" style="margin:2px 0 0 26px;">New surveys stay Inactive until a Super User reviews and approves them.</p>';
+      html += '<p class="hint" style="margin:2px 0 0 26px;">New data collections stay Inactive until a Super User reviews and approves them.</p>';
     }
     html += '<h2 style="margin-top:22px;">Collected From Responder</h2>';
     html += '<p class="hint" style="margin:0 0 10px;">Each one checked below appears right after Location on the form, as its own required question - labelled with whatever you type in its box, narrowed to the selected School\'s actual options once Location is also collected, same options "Finish Registering" uses.</p>';
@@ -417,6 +1258,19 @@
     html += toggleFieldHtml_('Designation', 'Designation', survey.designationLabel);
     html += toggleFieldHtml_('Roles', 'Assigned Roles', survey.rolesLabel);
     html += toggleFieldHtml_('Classes', 'Assigned Classes', survey.classesLabel);
+    html += '</div>';
+
+    html += '<div class="card">';
+    html += '<h2 style="margin:0 0 4px;">Where This Data Collection Is Being Collected</h2>';
+    html += '<p class="hint">Each dimension below hard-blocks submitting a response if not allowed - unlike Authorised Responders above, which only narrows who\'s eligible, not where.</p>';
+    html += renderDimensionField_('blocks', 'Blocks', survey.blocks,
+      function (b) { return b; }, function (b) { return b; }, survey.blocksAllowed, survey.blocksRestricted);
+    html += renderClustersField_(survey.clusters, survey.clustersAllowed, survey.clustersRestricted);
+    html += renderDimensionField_('schoolCategories', 'School Categories', survey.schoolCategories,
+      function (c) { return c.code; }, function (c) { return c.label; }, survey.schoolCategoriesAllowed, survey.schoolCategoriesRestricted);
+    html += renderSchoolsField_(survey.schools, survey.schoolsAllowed, survey.schoolsRestricted);
+    html += renderDimensionField_('classes', 'Classes', survey.classes,
+      function (c) { return c; }, function (c) { return c; }, survey.classesAllowed, survey.classesRestricted);
     html += '<h2 style="margin-top:22px;">Review</h2>';
     html += '<div class="checkbox-row"><input type="checkbox" id="f-requireVerification"' + (survey.requireVerification ? ' checked' : '') + '><label for="f-requireVerification">Require senior verification</label></div>';
     html += '<p class="hint" style="margin:2px 0 0 26px;">Each response must be reviewed and approved by the responder\'s designated approver (per the StaffTypeApprover sheet) before it counts as final.</p>';
@@ -427,12 +1281,19 @@
     html += '<button class="btn btn-secondary" id="addQuestionBtn" type="button">+ Add Question</button></div>';
 
     html += '<div class="card">';
-    html += '<button class="btn btn-primary" id="saveSurveyBtn" type="button">Save Survey</button> ';
+    html += '<button class="btn btn-primary" id="saveSurveyBtn" type="button">Save Data Collection</button> ';
     html += '<button class="btn btn-secondary" id="backToListBtn" type="button">Back to List</button>';
     html += '<div id="saveStatus" class="status"></div>';
     html += '</div>';
 
+    STATE.examClassesByCategory = survey.classesByCategoryCode || {};
+    STATE.examCategoryLabels = survey.categoryLabelByCode || {};
     screen.innerHTML = html;
+    ['schools', 'blocks', 'clusters', 'classes', 'schoolCategories'].forEach(applyMutualExclusivity_); // disables any already-conflicting Allowed/Restricted checkbox pair from saved data
+    updateClustersRelevance_(); // narrows Clusters immediately if this data collection already has Blocks picked
+    updateClassesRelevance_(); // narrows Classes immediately if this data collection already has School Categories/Schools picked
+    updateSchoolsRelevance_(); // narrows Schools immediately if this data collection already has Blocks/Clusters/School Categories picked
+    updateAllDimSummaries_(); // Total/Selected counts for every dimension/part, matching whatever this data collection already has checked
 
     const questions = survey.questions.slice();
     questions.forEach(function (q) { renderQuestionCard(q, survey.hasResponses); });
@@ -471,7 +1332,7 @@
     card.dataset.questionId = q.questionId || '';
 
     let html = '';
-    if (locked) html += '<div class="locked-note">&#128274; Locked (this survey has responses) - text/type can\'t change, but Required/Designation/Options still can.</div>';
+    if (locked) html += '<div class="locked-note">&#128274; Locked (this data collection has responses) - text/type can\'t change, but Required/Designation/Options still can.</div>';
     html += '<label>Question text</label><input type="text" class="q-text" value="' + escapeXml_(q.question) + '"' + (locked ? ' disabled' : '') + '>';
     html += '<div class="row">';
     html += '<div><label>Type</label><select class="q-type"' + (locked ? ' disabled' : '') + '>' +
@@ -549,6 +1410,14 @@
       setStatus('saveStatus', 'Add at least one question.', 'err');
       return;
     }
+    function collectDim_(dimKey) {
+      return { allowed: getDimValues_(dimKey, 'allowed'), restricted: getDimValues_(dimKey, 'restricted') };
+    }
+    const dimSchools = collectDim_('schools');
+    const dimBlocks = collectDim_('blocks');
+    const dimClusters = collectDim_('clusters');
+    const dimClasses = collectDim_('classes');
+    const dimSchoolCategories = collectDim_('schoolCategories');
     const payload = {
       surveyId: document.getElementById('f-surveyId').value.trim(),
       surveyName: document.getElementById('f-surveyName').value.trim(),
@@ -561,6 +1430,11 @@
       designationLabel: resolveToggleLabel_('Designation'),
       rolesLabel: resolveToggleLabel_('Roles'),
       classesLabel: resolveToggleLabel_('Classes'),
+      schoolsAllowed: dimSchools.allowed, schoolsRestricted: dimSchools.restricted,
+      blocksAllowed: dimBlocks.allowed, blocksRestricted: dimBlocks.restricted,
+      clustersAllowed: dimClusters.allowed, clustersRestricted: dimClusters.restricted,
+      classesAllowed: dimClasses.allowed, classesRestricted: dimClasses.restricted,
+      schoolCategoriesAllowed: dimSchoolCategories.allowed, schoolCategoriesRestricted: dimSchoolCategories.restricted,
       requireVerification: document.getElementById('f-requireVerification').checked,
       questions: cards.map(function (card) {
         const type = card.querySelector('.q-type').value;

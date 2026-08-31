@@ -98,10 +98,10 @@
   </div>
   <div id="identityStrip" class="identity-strip" style="display:none;"></div>
   <div id="pickerCard" class="card" style="display:none;">
-    <h1 style="margin:0 0 20px;">Select a survey or exam to begin.</h1>
+    <h1 style="margin:0 0 20px;">Select a data collection or exam to begin.</h1>
     <div id="pickerAuthPendingNotice" style="display:none; margin-bottom:12px; font-size:12.5px; color:#6b7280;">Finishing verification, one moment&hellip;</div>
     <div id="pickerVerifiedRow" style="display:none; align-items:center; gap:8px; margin-bottom:8px; font-size:13px; color:#166534; font-weight:600;">
-      <span>✓ Verified via WhatsApp - your Email and WhatsApp number are both confirmed. Pick a survey or exam below.</span>
+      <span>✓ Verified via WhatsApp - your Email and WhatsApp number are both confirmed. Pick a data collection or exam below.</span>
     </div>
     <div id="pickerDeviceRememberedNotice" style="display:none; align-items:flex-start; gap:8px; margin-bottom:16px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:12.5px; color:#78350f;">
       <span>This device will stay signed in until you submit or close this browser tab - <b>don't use this on a shared or school computer</b>. <button type="button" id="forgetDeviceOnPickerBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:12.5px; padding:0; font-weight:600;">Forget this device now</button></span>
@@ -109,7 +109,7 @@
     <div id="pickerBuilderLinkRow" style="display:none; margin-bottom:16px;"></div>
     <div id="pickerVerifyLinkRow" style="display:none; margin-bottom:16px;"></div>
     <div id="pickerApprovalsLinkRow" style="display:none; margin-bottom:16px;"></div>
-    <h2>Surveys</h2>
+    <h2>Data Collections</h2>
     <div id="surveyList"></div>
     <h2 style="margin-top:24px;">Exams (Marks Collection)</h2>
     <div id="examList"></div>
@@ -137,7 +137,7 @@
     <form id="dataForm">
       <div id="notVerifiedNotice" style="display:none;">
         <h2>Get Started</h2>
-        <p class="sub">To respond to this survey, message <b>mydata</b> to our WhatsApp 78762 48058 number from your <b>own registered WhatsApp number</b>. We'll email you a link to continue.</p>
+        <p class="sub">To respond to this data collection, message <b>mydata</b> to our WhatsApp 78762 48058 number from your <b>own registered WhatsApp number</b>. We'll email you a link to continue.</p>
         <a href="#" id="waStartLink" style="display:block; text-align:center; width:100%; padding:12px; font-size:15px; background:#9ca3af; color:#fff; border-radius:6px; text-decoration:none; font-weight:bold; pointer-events:none; box-sizing:border-box; margin-top:8px;">Preparing...</a>
         <div id="waStartMsg" style="font-size:13px; margin-top:6px;"></div>
         <p style="font-size:13px; color:#6b7280; margin-top:8px;">Tapping the button above opens WhatsApp with the message already filled in - just hit Send. Then check your email (the one on file with DIET Chamba) for a link to continue.</p>
@@ -160,6 +160,7 @@
       <h2 style="margin-top:20px;">Questions</h2>
       <div id="questionsBlock"></div>
 
+      <div id="surveyRestrictionNotice" style="display:none; padding:10px 14px; margin-bottom:10px; background:#fef7e0; border:1px solid #f3e3ac; border-radius:6px; font-size:13px; color:#7a5c00;"></div>
       <button type="submit" id="submitBtn">Submit</button>
     </form>
     <!-- Outside the form on purpose: the success handler sets
@@ -216,11 +217,21 @@
     ];
     let registrantIsDistrictWide = false;
 
+    // True only for an "Edit My Profile" continue-link (handleEditProfileTap_,
+    // Auth.gs) - see tryContinueTokenLogin_ (sets it from res.isEdit) and
+    // the submit handler below (rides along in the submission payload so
+    // submitSurveyResponse, SurveysCode.gs, can independently re-verify it
+    // against its own server-side cache read - this client-side copy is
+    // only ever a hint, never trusted on its own for anything that writes
+    // data).
+    let IS_PROFILE_EDIT = false;
+
     let surveyDef = null;
     let emailVerified = false, emailVerifyToken = null;
     let waSessionToken = null, waVerified = false, waPollInterval = null;
     let responderRoles = []; // populated once email OTP is verified; [] means unknown/no role on file
     let verifiedEmail = ''; // set once verification succeeds (device login or WhatsApp continue-link) - there's no in-page email input anymore to read this from
+    let responderIdentity = null; // res.identity (getResponderIdentitySummary_, Utilities.gs) - block/cluster/schoolCode/categoryCode/assignedClasses, used by denyIfOutOfScope_ below
 
     // Coordinates tryDeviceLogin_ and tryContinueTokenLogin_, which both
     // run at page load - the "Get Started / message mydata" notice must
@@ -297,8 +308,89 @@
       show('closedCard');
       document.getElementById('closedTitle').textContent = surveyDef.name;
       document.getElementById('closedMsg').textContent =
-        'This survey is open only to: ' + surveyDef.audienceRoles.join(', ') + '. ' +
+        'This data collection is open only to: ' + surveyDef.audienceRoles.join(', ') + '. ' +
         'If you believe you should have access, please contact Atul Mahajan, DIET Chamba @ 78762 48058.';
+      return true;
+    }
+
+    /**
+     * Checked right after denyIfNotAuthorized_, for a survey with its own
+     * Blocks/Clusters/Schools/School Categories/Classes restrictions (Data
+     * Collection Builder, Buildercode.gs) - client-side mirror of
+     * checkSurveyRestrictions_ (SurveysCode.gs), same "warn before filling
+     * out the whole form" reasoning denyIfNotAuthorized_ already uses, and
+     * the same "UX convenience, server still re-checks for real" caveat
+     * updateExamRestrictionGate_ (MarksIndex.html) carries for Marks
+     * Collection's own equivalent.
+     *
+     * Checked against responderIdentity's PRIMARY school only (see
+     * getResponderIdentitySummary_'s own comment) - a multi-school
+     * responder whose primary school doesn't qualify but a secondary one
+     * does is deliberately let through here rather than wrongly denied; the
+     * server checks EVERY school they hold (checkSurveyRestrictions_) and
+     * has the final say regardless. Also skipped entirely (returns false)
+     * when responderIdentity has no School Code at all - a genuine
+     * district-wide post (Super User, BEEO, BPO, etc.) has nothing to check
+     * these dimensions against, same carve-out the server itself applies.
+     */
+    function surveyHasLocationRestrictions_() {
+      const dims = ['schools', 'blocks', 'clusters', 'schoolCategories', 'classes'];
+      return dims.some(d => surveyDef[d] && (surveyDef[d].included.length || surveyDef[d].excluded.length));
+    }
+    function checkSurveyRestrictionValue_(restriction, value, excludedMsg, includedMsg) {
+      if (!restriction) return '';
+      const v = String(value || '').toLowerCase();
+      if (restriction.excluded.some(x => x.toLowerCase() === v)) return excludedMsg;
+      if (restriction.included.length > 0 && !restriction.included.some(x => x.toLowerCase() === v)) return includedMsg;
+      return '';
+    }
+    /**
+     * Shared by denyIfOutOfScope_ (identity-based, checked once right after
+     * login) and updateSurveyRestrictionGate_ below (live, re-checked on
+     * every Location/Classes change) - mirrors checkSurveyRestrictions_'s
+     * single-candidate check (checkSurveyLocationOne_, SurveysCode.gs).
+     * schoolLabel (optional) lets the identity-based caller name "your
+     * school" in the Schools message; the live-selection caller has no
+     * such label to offer, so it falls back to the generic phrasing.
+     */
+    function buildSurveyRestrictionMessage_(schoolCode, block, cluster, categoryCode, classesToCheck, schoolLabel) {
+      return checkSurveyRestrictionValue_(surveyDef.blocks, block,
+          'This data collection is not being collected in Block: ' + block + '.',
+          'This data collection is only being collected in Block(s): ' + surveyDef.blocks.included.join(', ') + '.') ||
+        checkSurveyRestrictionValue_(surveyDef.clusters, cluster,
+          'This data collection is not being collected in Cluster: ' + cluster + '.',
+          'This data collection is only being collected in Cluster(s): ' + surveyDef.clusters.included.join(', ') + '.') ||
+        checkSurveyRestrictionValue_(surveyDef.schools, schoolCode,
+          'This data collection is not being collected at ' + (schoolLabel || 'this school') + '.',
+          'This data collection is only being collected at specific schools - not ' + (schoolLabel || 'this one') + '.') ||
+        checkSurveyRestrictionValue_(surveyDef.schoolCategories, categoryCode,
+          'This data collection is not being collected at ' + (schoolLabel ? 'your' : 'this') + ' School Category.',
+          'This data collection is only being collected at specific School Categories - not ' + (schoolLabel ? 'yours' : 'this one') + '.') ||
+        (function () {
+          if (!surveyDef.classes || (!surveyDef.classes.included.length && !surveyDef.classes.excluded.length)) return '';
+          const list = classesToCheck || [];
+          if (!list.length) return ''; // nothing to check the restriction against - open, same "no data = no restriction" convention the server uses
+          const anyOk = list.some(c => !checkSurveyRestrictionValue_(surveyDef.classes, c, 'x', 'x'));
+          return anyOk ? '' : 'This data collection is only being collected for Class(es): ' + surveyDef.classes.included.join(', ') + '.';
+        })();
+    }
+
+    function denyIfOutOfScope_() {
+      if (!surveyHasLocationRestrictions_()) return false;
+      if (!responderIdentity || !responderIdentity.schoolCode) return false;
+
+      const id = responderIdentity;
+      const message = buildSurveyRestrictionMessage_(
+        id.schoolCode, id.block, id.cluster, id.categoryCode, id.assignedClasses,
+        id.schoolName ? 'your school (' + id.schoolName + ')' : '');
+
+      if (!message) return false;
+
+      hide('surveyCard');
+      show('closedCard');
+      document.getElementById('closedTitle').textContent = surveyDef.name;
+      document.getElementById('closedMsg').textContent =
+        message + ' If you believe this is a mistake, please contact Atul Mahajan, DIET Chamba @ 78762 48058.';
       return true;
     }
 
@@ -318,7 +410,15 @@
      * blocking a legitimate first-time responder over a transient error -
      * the server still re-checks for real at actual submission regardless.
      */
-    function proceedIfNotDuplicate_(onProceed) {
+    function proceedIfNotDuplicate_(onProceed, opts) {
+      // "Edit My Profile" (2026-08-30) - a prior response to "Finish
+      // Registering" (their original registration) is expected and fine for
+      // a returning responder correcting their details, not a duplicate to
+      // block on - see tryContinueTokenLogin_'s IS_PROFILE_EDIT check, which
+      // sets opts.skip. checkAlreadyResponded itself is untouched, so every
+      // OTHER survey (and a first-time "Finish Registering" visit) still
+      // gets the normal duplicate check.
+      if (opts && opts.skip) { onProceed(); finishAutoLoginCheck_(); return; }
       google.script.run
         .withSuccessHandler(res => {
           if (res.alreadyResponded) {
@@ -327,7 +427,7 @@
             show('closedCard');
             document.getElementById('closedTitle').textContent = surveyDef.name;
             document.getElementById('closedMsg').textContent =
-              'A response to this survey has already been submitted using this Email ID or WhatsApp Number.';
+              'A response to this data collection has already been submitted using this Email ID or WhatsApp Number.';
             finishAutoLoginCheck_();
             return;
           }
@@ -369,9 +469,12 @@
           waVerified = true;
           responderRoles = res.roles || [];
           verifiedEmail = res.email;
+          responderIdentity = res.identity;
           showIdentityStrip_(res.identity);
+          startVerificationKeepalive_();
 
           if (denyIfNotAuthorized_()) { autoLoginDenied = true; finishAutoLoginCheck_(); return; } // survey has a Designation gate this responder doesn't meet - stop here, don't reveal the form at all
+          if (denyIfOutOfScope_()) { autoLoginDenied = true; finishAutoLoginCheck_(); return; } // survey has a Blocks/Clusters/Schools/Classes gate this responder's own school doesn't meet - stop here, don't reveal the form at all
 
           proceedIfNotDuplicate_(() => {
             document.getElementById('notVerifiedNotice').style.display = 'none';
@@ -409,10 +512,14 @@
           waVerified = true;
           responderRoles = res.roles || [];
           verifiedEmail = res.email;
+          responderIdentity = res.identity;
           showIdentityStrip_(res.identity);
+          startVerificationKeepalive_();
 
           if (denyIfNotAuthorized_()) { autoLoginDenied = true; finishAutoLoginCheck_(); return; } // survey has a Designation gate this responder doesn't meet - stop here, don't reveal the form at all
+          if (denyIfOutOfScope_()) { autoLoginDenied = true; finishAutoLoginCheck_(); return; } // survey has a Blocks/Clusters/Schools/Classes gate this responder's own school doesn't meet - stop here, don't reveal the form at all
 
+          IS_PROFILE_EDIT = !!res.isEdit;
           proceedIfNotDuplicate_(() => {
             document.getElementById('notVerifiedNotice').style.display = 'none';
             document.getElementById('waLinkVerifiedRow').style.display = 'flex';
@@ -445,7 +552,7 @@
             } else {
               resolveLocationForResponder_(); // auto-derive Block/Cluster/School from this now-verified identity, if this survey shows Location
             }
-          });
+          }, { skip: IS_PROFILE_EDIT });
         })
         .withFailureHandler(() => { finishAutoLoginCheck_(); }) // non-fatal - normal login flow just proceeds
         .verifyContinueToken(CONTINUE_TOKEN);
@@ -478,10 +585,36 @@
         const el = document.querySelector('.ans-input[data-qid="' + qid + '"]');
         if (el) el.value = value;
       };
+      // Role/Subjects/Classes are ";"-joined multi-select CHECKBOX questions
+      // (same convention as everywhere else - see parseResponderRoleList_,
+      // Utilities.gs) - only ever populated for an "Edit My Profile" prefill
+      // (buildProfileEditPrefill_, RegisterCode.gs); a Teachers-code match
+      // never carries these, so this is a silent no-op for that path.
+      const setChecked_ = (qid, semicolonValue) => {
+        if (!semicolonValue) return;
+        const group = document.querySelector('.ans-checkbox-group[data-qid="' + qid + '"]');
+        if (!group) return;
+        const wanted = new Set(String(semicolonValue).split(';').map(s => s.trim()).filter(Boolean));
+        group.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+          if (wanted.has(cb.value)) cb.checked = true;
+        });
+      };
       setVal_('Q_NAME', prefill.name);
       setVal_('Q_DESIGNATION', prefill.designation);
+      setChecked_('Q_ROLE', prefill.role);
+      setChecked_('Q_SUBJECTS', prefill.subjects);
+      setChecked_('Q_CLASSES', prefill.classes);
 
       if (prefill.schoolCode) applyRegisterLocationPrefill_(prefill.schoolCode);
+      // refreshSubjectOptionsForClasses_'s normal trigger is a real 'change'
+      // event on a Classes checkbox (see renderSurvey's delegated listener) -
+      // a programmatic .checked = true above doesn't fire one, so it's
+      // called directly here too, same "call directly, don't fake an event"
+      // approach applyRegisterLocationPrefill_ already uses for its own
+      // School/Cluster/Block prefill. (applyRegisterLocationPrefill_'s own
+      // async school-based narrowing re-runs this again once it resolves,
+      // same as it already does for an ordinary Teachers-code match.)
+      if (prefill.classes) refreshSubjectOptionsForClasses_();
     }
 
     /**
@@ -844,6 +977,55 @@
     }
 
     /**
+     * Reactive live counterpart to denyIfOutOfScope_ above - that one only
+     * ever checks the responder's OWN identity, once, before the form is
+     * even shown; this re-checks on every Location/Classes change once the
+     * form IS shown, against whatever they've actually picked so far -
+     * needed because a survey with "Show Location" on lets a responder
+     * submit against a DIFFERENT school than their own (e.g. a covering
+     * Teacher, or a district-wide post with no fixed school at all), which
+     * denyIfOutOfScope_ can't see in advance. Disables Submit and shows why,
+     * same UX (and same "purely a convenience - submitSurveyResponse
+     * re-checks for real" caveat) as updateExamRestrictionGate_
+     * (MarksIndex.html) uses for Marks Collection's Load button.
+     *
+     * schoolCategoryByCode (buildSurveyDefinition_, SurveysCode.gs) is what
+     * lets this resolve a School Category for ANY school in the district
+     * the responder might pick here, not just their own (identity.categoryCode
+     * already covers that one, for denyIfOutOfScope_ above).
+     */
+    function updateSurveyRestrictionGate_() {
+      const notice = document.getElementById('surveyRestrictionNotice');
+      const submitBtn = document.getElementById('submitBtn');
+      if (!notice || !submitBtn || !surveyDef) return;
+      if (!surveyHasLocationRestrictions_()) { notice.style.display = 'none'; submitBtn.disabled = false; return; }
+
+      const loc = typeof readLocation === 'function' ? readLocation() : { block: '', cluster: '', school: '', schoolCode: '' };
+      // No school picked yet on a survey that collects Location - nothing
+      // to check against yet, so stay quiet rather than warn prematurely;
+      // the required-Location check elsewhere already stops submission
+      // until one's picked anyway.
+      if (surveyDef.showLocation && !loc.schoolCode) { notice.style.display = 'none'; submitBtn.disabled = false; return; }
+      // A survey with these restrictions but Show Location OFF has nothing
+      // live to check either (no selection step exists) - denyIfOutOfScope_
+      // already covered the identity-based case once, up front.
+      if (!surveyDef.showLocation) { notice.style.display = 'none'; submitBtn.disabled = false; return; }
+
+      const categoryCode = (surveyDef.schoolCategoryByCode || {})[loc.schoolCode] || '';
+      const classesToCheck = surveyDef.showClasses ? readSelectors_().selectedClasses : [];
+      const message = buildSurveyRestrictionMessage_(loc.schoolCode, loc.block, loc.cluster, categoryCode, classesToCheck, '');
+
+      if (message) {
+        notice.textContent = message + ' Choose a different School' + (surveyDef.showClasses ? '/Class' : '') + ' to continue.';
+        notice.style.display = 'block';
+        submitBtn.disabled = true;
+      } else {
+        notice.style.display = 'none';
+        submitBtn.disabled = false;
+      }
+    }
+
+    /**
      * Restricts "Finish Registering"'s "Subjects You Teach" checkboxes to
      * only the subjects actually taught at ANY of the currently-checked
      * "Classes You Teach" boxes (getSubjectOptionsForClasses, RegisterCode.gs) -
@@ -924,9 +1106,9 @@
               .withSuccessHandler(surveys => {
                 const row = document.getElementById('pickerBuilderLinkRow');
                 row.style.display = 'block';
-                let html = '<h2 style="margin:0 0 4px;">Survey Builder</h2>';
-                html += '<p class="hint" style="margin:0 0 12px;">Create a new survey, or edit an existing one.</p>';
-                html += '<a href="' + BASE_URL + '?app=builder&survey=new" class="btn-small-link" style="display:inline-block; margin-bottom:14px; background:#15803d; color:#fff; border-color:#15803d;">+ Create New Survey</a>';
+                let html = '<h2 style="margin:0 0 4px;">Exam/Form Creator</h2>';
+                html += '<p class="hint" style="margin:0 0 12px;">Create a new data collection form, or edit an existing one.</p>';
+                html += '<a href="' + BASE_URL + '?app=builder&survey=new" class="btn-small-link" style="display:inline-block; margin-bottom:14px; background:#15803d; color:#fff; border-color:#15803d;">+ Create New Data Collection Form</a>';
                 if (surveys.length) {
                   html += surveys.map(s =>
                     '<div class="builder-list-item">' +
@@ -1076,7 +1258,7 @@
           href: BASE_URL + '?survey=' + encodeURIComponent(s.surveyId),
           name: s.name,
           meta: s.lastDate ? ('Closes ' + s.lastDate) : ''
-        }), 'No surveys are currently open.');
+        }), 'No data collections are currently open.');
         renderPickerGroup('examList', exams, e => ({
           href: BASE_URL + '?app=marks&exam=' + encodeURIComponent(e.examId),
           name: e.name,
@@ -1111,15 +1293,15 @@
         if (!def.found) {
           hide('loadingCard');
           show('closedCard');
-          document.getElementById('closedTitle').textContent = 'Survey Not Found';
-          document.getElementById('closedMsg').textContent = 'This survey link does not match any survey. Please check the link.';
+          document.getElementById('closedTitle').textContent = 'Data Collection Not Found';
+          document.getElementById('closedMsg').textContent = 'This link does not match any data collection. Please check the link.';
           return;
         }
         if (def.closed) {
           hide('loadingCard');
           show('closedCard');
           document.getElementById('closedTitle').textContent = def.name;
-          document.getElementById('closedMsg').textContent = 'This survey is no longer accepting responses.';
+          document.getElementById('closedMsg').textContent = 'This data collection is no longer accepting responses.';
           return;
         }
         surveyDef = def;
@@ -1127,7 +1309,7 @@
         hide('loadingCard');
         show('surveyCard');
       }).withFailureHandler(err => {
-        document.getElementById('loadingMsg').textContent = 'Could not load survey: ' + err.message;
+        document.getElementById('loadingMsg').textContent = 'Could not load data collection: ' + err.message;
       }).getSurveyDefinition(SURVEY_ID);
     }
 
@@ -1218,6 +1400,30 @@
             if (code) { refreshSelectedDesignationRoleForSchool_(code); refreshSelectedClassesForSchool_(code); }
           });
         }
+      }
+      // Where This Data Collection Is Being Collected (Data Collection
+      // Builder, Buildercode.gs) - live re-check on every Location/Classes
+      // change, see updateSurveyRestrictionGate_ above. Independent of the
+      // showDesignation/showRoles/showClasses block above (this applies
+      // whenever the survey has ANY of these restrictions, regardless of
+      // whether it also collects Designation/Role) - both listeners
+      // coexist harmlessly on the same #locationBlock element.
+      if (def.showLocation && surveyHasLocationRestrictions_()) {
+        const locationBlock = document.getElementById('locationBlock');
+        if (locationBlock) {
+          locationBlock.addEventListener('change', e => {
+            if (['locBlock', 'locCluster', 'locSchool'].includes(e.target.id)) updateSurveyRestrictionGate_();
+          });
+        }
+        if (def.showClasses) {
+          const selectorsBlock = document.getElementById('selectorsBlock');
+          if (selectorsBlock) {
+            selectorsBlock.addEventListener('change', e => {
+              if (e.target.closest('#selClassesGroup')) updateSurveyRestrictionGate_();
+            });
+          }
+        }
+        updateSurveyRestrictionGate_(); // initial state - covers a prefilled Location (remembered device / Teachers-code match)
       }
       // A CONTINUE_TOKEN (this page load came from tapping a WhatsApp
       // instant-verify email link) always wins over a remembered device -
@@ -1500,6 +1706,27 @@
       setInterval(ping, 25000);
     }
 
+    /**
+     * Refreshes the underlying Email/WhatsApp verification tokens every 5
+     * minutes for as long as this survey page stays open - without this, a
+     * long survey (many questions, or just a responder who gets pulled away
+     * mid-fill) would silently pass the 1-hour email-verification TTL
+     * (CONFIG.EMAIL_OTP.VERIFIED_TOKEN_TTL_SECONDS) while the page still
+     * shows "Verified via WhatsApp" (that's a one-time flag, never
+     * rechecked) - Submit would then fail server-side with "Please verify
+     * your Email ID before submitting", confusing since the page never
+     * indicated anything had lapsed. 2026-08-30 fix - MarksIndex.html/
+     * Builder.html/Verify.html already had this same keepalive
+     * (startSessionKeepalive_/keepMarksSessionAlive), Index.html never did.
+     * Reuses keepMarksSessionAlive (MarksCode.gs) as-is - fully generic,
+     * nothing Marks-specific about it.
+     */
+    function startVerificationKeepalive_() {
+      setInterval(() => {
+        google.script.run.withFailureHandler(() => {}).keepMarksSessionAlive(verifiedEmail, emailVerifyToken, waSessionToken);
+      }, 5 * 60 * 1000);
+    }
+
     // ---- Submit ----
     document.getElementById('dataForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1589,7 +1816,12 @@
         selectedRole: sel.selectedRole,
         selectedClasses: sel.selectedClasses,
         answers: answers,
-        staffCode: REGISTER_PREFILL_CODE // '' for every survey except a code-matched "Finish Registering" - see applyRegisterPrefill_
+        staffCode: REGISTER_PREFILL_CODE, // '' for every survey except a code-matched "Finish Registering" - see applyRegisterPrefill_
+        // Only meaningful for "Finish Registering" - lets submitSurveyResponse
+        // (SurveysCode.gs) independently re-check its own wa_continue_ cache
+        // entry for `isEdit` rather than trusting IS_PROFILE_EDIT itself,
+        // which is only ever a hint (see IS_PROFILE_EDIT's own comment).
+        continueToken: CONTINUE_TOKEN
       };
 
       google.script.run

@@ -592,18 +592,23 @@ function listSchoolsForScope(email, emailToken, whatsappToken) {
 }
 
 /**
- * Splits one semicolon-separated Exams restriction column (Schools/Blocks/
- * Clusters/Classes/Subjects - see getActiveExams) into { included,
- * excluded }. A value prefixed with "x" (e.g. "xBanikhet") is an EXCLUSION -
- * that one specific value is blocked, everything else stays allowed -
- * rather than the default INCLUSION meaning a plain value has ("only these
- * are allowed"). The leading "x" is stripped before storing. A column can
- * mix both freely (e.g. "Chamba; xBanikhet" makes no sense together and
- * isn't a supported combination worth guarding against - see
- * examLocationEligible_/filterSubjectsForExam_ for how excluded always
- * wins, checked before included). mapFn (optional) is applied to each
- * value after stripping "x" - used for Schools, whose values need
- * normalizeCode_ same as every other School Code column.
+ * LEGACY FORMAT ONLY (2026-08-30) - no longer used to read live Exams data;
+ * kept solely for migrateExamRestrictionColumnsPrompt_ to convert OLD data
+ * one time. Splits one semicolon-separated Exams restriction column
+ * (Schools/Blocks/Clusters/Classes/Subjects - see getActiveExams) into
+ * { included, excluded }. A value prefixed with "x" (e.g. "xBanikhet") was
+ * an EXCLUSION - that one specific value blocked, everything else allowed -
+ * rather than the default INCLUSION meaning a plain value had ("only these
+ * are allowed"), both packed into a single column. Replaced by two plain
+ * columns per dimension (" Allowed"/" Restricted" - see buildRestrictionPair_
+ * and getActiveExams) since the "x" prefix convention was confusing for
+ * whoever was actually typing values into the Exams sheet, and the two
+ * meanings were never a meaningful combination in the same column anyway
+ * (see examLocationEligible_/filterSubjectsForExam_ for how excluded always
+ * wins, checked before included - unchanged by this migration). mapFn
+ * (optional) is applied to each value after stripping "x" - used for
+ * Schools, whose values need normalizeCode_ same as every other School
+ * Code column.
  */
 function parseExamRestrictionColumn_(rawValues, mapFn) {
   const included = [];
@@ -617,6 +622,18 @@ function parseExamRestrictionColumn_(rawValues, mapFn) {
     (isExclusion ? excluded : included).push(mapFn ? mapFn(value) : value);
   });
   return { included: included, excluded: excluded };
+}
+
+/**
+ * Current format (2026-08-30) - builds one dimension's { included, excluded }
+ * restriction pair straight from its own two plain columns (no prefix
+ * convention to parse) - see getActiveExams for the two column names per
+ * dimension. mapFn (optional) is applied to each value - used for Schools,
+ * whose values need normalizeCode_ same as every other School Code column.
+ */
+function buildRestrictionPair_(includedRaw, excludedRaw, mapFn) {
+  const clean = list => (list || []).map(v => String(v || '').trim()).filter(Boolean).map(v => mapFn ? mapFn(v) : v);
+  return { included: clean(includedRaw), excluded: clean(excludedRaw) };
 }
 
 /**
@@ -661,12 +678,21 @@ function getActiveExams() {
   const idxDesignation = headers.indexOf('Designation');
   const idxLastDate = headers.indexOf('Last Date');
   const idxTitle = headers.indexOf('Title'); // public-facing name shown to responders; falls back to Exam Name if blank - same convention as Surveys.Title
-  const idxSchools = headers.indexOf('Schools');
-  const idxBlocks = headers.indexOf('Blocks');
-  const idxClusters = headers.indexOf('Clusters');
-  const idxClasses = headers.indexOf('Classes');
-  const idxSchoolCategories = headers.indexOf('School Categories');
-  const idxSubjects = headers.indexOf('Subjects');
+  // Restriction columns - two plain columns per dimension (2026-08-30; see
+  // buildRestrictionPair_/migrateExamRestrictionColumnsPrompt_), replacing
+  // the old single "x"-prefix-to-exclude column of the same base name.
+  const idxSchoolsAllowed = headers.indexOf('Schools Allowed');
+  const idxSchoolsRestricted = headers.indexOf('Schools Restricted');
+  const idxBlocksAllowed = headers.indexOf('Blocks Allowed');
+  const idxBlocksRestricted = headers.indexOf('Blocks Restricted');
+  const idxClustersAllowed = headers.indexOf('Clusters Allowed');
+  const idxClustersRestricted = headers.indexOf('Clusters Restricted');
+  const idxClassesAllowed = headers.indexOf('Classes Allowed');
+  const idxClassesRestricted = headers.indexOf('Classes Restricted');
+  const idxSchoolCategoriesAllowed = headers.indexOf('School Categories Allowed');
+  const idxSchoolCategoriesRestricted = headers.indexOf('School Categories Restricted');
+  const idxSubjectsAllowed = headers.indexOf('Subjects Allowed');
+  const idxSubjectsRestricted = headers.indexOf('Subjects Restricted');
   const today = stripTime_(new Date());
   return values.slice(1)
     .filter(r => {
@@ -694,14 +720,98 @@ function getActiveExams() {
         // sheet. Optional column: defaults to 100 if missing entirely.
         maxMarksDefault: idxMaxMarksDefault !== -1 ? (Number(r[idxMaxMarksDefault]) || 100) : 100,
         designationRoles: idxDesignation !== -1 ? parseRoleList_(r[idxDesignation]) : [],
-        schools: parseExamRestrictionColumn_(idxSchools !== -1 ? parseRoleList_(r[idxSchools]) : [], normalizeCode_),
-        blocks: parseExamRestrictionColumn_(idxBlocks !== -1 ? parseRoleList_(r[idxBlocks]) : []),
-        clusters: parseExamRestrictionColumn_(idxClusters !== -1 ? parseRoleList_(r[idxClusters]) : []),
-        classes: parseExamRestrictionColumn_(idxClasses !== -1 ? parseRoleList_(r[idxClasses]) : []),
-        schoolCategories: parseExamRestrictionColumn_(idxSchoolCategories !== -1 ? parseRoleList_(r[idxSchoolCategories]) : [], normalizeCode_),
-        subjects: parseExamRestrictionColumn_(idxSubjects !== -1 ? parseRoleList_(r[idxSubjects]) : [])
+        schools: buildRestrictionPair_(
+          idxSchoolsAllowed !== -1 ? parseRoleList_(r[idxSchoolsAllowed]) : [],
+          idxSchoolsRestricted !== -1 ? parseRoleList_(r[idxSchoolsRestricted]) : [],
+          normalizeCode_),
+        blocks: buildRestrictionPair_(
+          idxBlocksAllowed !== -1 ? parseRoleList_(r[idxBlocksAllowed]) : [],
+          idxBlocksRestricted !== -1 ? parseRoleList_(r[idxBlocksRestricted]) : []),
+        clusters: buildRestrictionPair_(
+          idxClustersAllowed !== -1 ? parseRoleList_(r[idxClustersAllowed]) : [],
+          idxClustersRestricted !== -1 ? parseRoleList_(r[idxClustersRestricted]) : []),
+        classes: buildRestrictionPair_(
+          idxClassesAllowed !== -1 ? parseRoleList_(r[idxClassesAllowed]) : [],
+          idxClassesRestricted !== -1 ? parseRoleList_(r[idxClassesRestricted]) : []),
+        schoolCategories: buildRestrictionPair_(
+          idxSchoolCategoriesAllowed !== -1 ? parseRoleList_(r[idxSchoolCategoriesAllowed]) : [],
+          idxSchoolCategoriesRestricted !== -1 ? parseRoleList_(r[idxSchoolCategoriesRestricted]) : [],
+          normalizeCode_),
+        subjects: buildRestrictionPair_(
+          idxSubjectsAllowed !== -1 ? parseRoleList_(r[idxSubjectsAllowed]) : [],
+          idxSubjectsRestricted !== -1 ? parseRoleList_(r[idxSubjectsRestricted]) : [])
       };
     });
+}
+
+/**
+ * One-time migration (Data Collection Engine > Migrate Exam Restriction Columns) -
+ * splits each of the Exams sheet's 6 old restriction columns (Schools,
+ * Blocks, Clusters, Classes, School Categories, Subjects - each packing
+ * BOTH "only these are allowed" and an "x"-prefixed "block just this one"
+ * into a single column, see parseExamRestrictionColumn_'s comment) into two
+ * new plain columns per dimension - "<Dimension> Allowed" and "<Dimension>
+ * Restricted" - with no prefix convention needed in either. Run ONCE from
+ * the Sheets menu after this code is deployed; getActiveExams reads the new
+ * columns from that point on, so run this before relying on any Exams
+ * restriction again.
+ *
+ * Safe to re-run: skips any dimension whose new columns already exist
+ * (checked fresh each iteration, since inserting/deleting columns shifts
+ * every later column's index) rather than re-splitting already-migrated
+ * data, and skips a dimension with no old column at all (never had a
+ * restriction configured). Each migrated dimension: reads the old column's
+ * data, splits it via the existing parseExamRestrictionColumn_ logic,
+ * inserts the two new columns immediately after the old one, writes the
+ * split values, then deletes the old column - so the sheet ends up with a
+ * clean replacement, not the old column left behind alongside the new ones.
+ */
+function migrateExamRestrictionColumnsPrompt_() {
+  const ui = SpreadsheetApp.getUi();
+  const sheet = mustGetSheet_(MARKS_CONFIG.EXAMS_SHEET);
+  const dimensions = ['Schools', 'Blocks', 'Clusters', 'Classes', 'School Categories', 'Subjects'];
+  const migrated = [];
+  const skipped = [];
+
+  dimensions.forEach(dim => {
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const allowedName = dim + ' Allowed';
+    const restrictedName = dim + ' Restricted';
+    if (headers.indexOf(allowedName) !== -1 || headers.indexOf(restrictedName) !== -1) {
+      skipped.push(dim + ' (already migrated)');
+      return;
+    }
+    const oldIdx = headers.indexOf(dim);
+    if (oldIdx === -1) {
+      skipped.push(dim + ' (no such column)');
+      return;
+    }
+
+    const lastRow = sheet.getLastRow();
+    const oldValues = lastRow > 1 ? sheet.getRange(2, oldIdx + 1, lastRow - 1, 1).getValues() : [];
+    const allowedColumn = [];
+    const restrictedColumn = [];
+    oldValues.forEach(r => {
+      const parsed = parseExamRestrictionColumn_(parseRoleList_(r[0])); // legacy "x"-prefix parser - see its own comment
+      allowedColumn.push([parsed.included.join('; ')]);
+      restrictedColumn.push([parsed.excluded.join('; ')]);
+    });
+
+    sheet.insertColumnsAfter(oldIdx + 1, 2);
+    sheet.getRange(1, oldIdx + 2, 1, 2).setValues([[allowedName, restrictedName]]);
+    if (lastRow > 1) {
+      sheet.getRange(2, oldIdx + 2, lastRow - 1, 1).setValues(allowedColumn);
+      sheet.getRange(2, oldIdx + 3, lastRow - 1, 1).setValues(restrictedColumn);
+    }
+    sheet.deleteColumn(oldIdx + 1);
+    migrated.push(dim);
+  });
+
+  if (migrated.length) clearMarksCaches(); // so getActiveExams re-reads the new column layout immediately, not the cached old one
+  ui.alert('Migrate Exam Restriction Columns',
+    (migrated.length ? 'Migrated: ' + migrated.join(', ') + '\n' : 'Nothing to migrate.\n') +
+    (skipped.length ? 'Skipped: ' + skipped.join(', ') : ''),
+    ui.ButtonSet.OK);
 }
 
 /**
@@ -1118,7 +1228,7 @@ function keepMarksSessionAlive(email, emailToken, whatsappToken) {
   const addr = String(email || '').trim().toLowerCase();
 
   const emailOk = isEmailVerified_(email, emailToken);
-  if (emailOk) cache.put('email_verified_' + addr, emailToken, CONFIG.EMAIL_OTP.VERIFIED_TOKEN_TTL_SECONDS);
+  if (emailOk) cache.put('email_verified_token_' + emailToken, addr, CONFIG.EMAIL_OTP.VERIFIED_TOKEN_TTL_SECONDS);
 
   const session = getVerifiedWhatsAppSession_(whatsappToken);
   if (session) cache.put('session_' + whatsappToken, JSON.stringify(session), CONFIG.WHATSAPP_OTP.SESSION_EXPIRY_MINUTES * 60);

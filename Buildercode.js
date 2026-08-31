@@ -46,7 +46,7 @@ function requireBuilderAccess_(email, emailToken, whatsappSessionToken) {
   const lowerRoles = roles.map(r => r.toLowerCase());
   const allowed = BUILDER_CONFIG.ALLOWED_ROLES.some(d => lowerRoles.includes(d.toLowerCase()));
   if (!allowed) {
-    throw new Error('The Survey Builder is only available to: ' + BUILDER_CONFIG.ALLOWED_ROLES.join(', ') + '.');
+    throw new Error('The Exam/Form Creator is only available to: ' + BUILDER_CONFIG.ALLOWED_ROLES.join(', ') + '.');
   }
   return roles;
 }
@@ -138,17 +138,23 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
   const roles = requireBuilderAccess_(email, emailToken, whatsappSessionToken);
 
   if (!surveyId) {
-    return {
-      surveyId: '', surveyName: '', title: '', instructions: '', designation: '', lastDate: '', active: false, locationHeading: '',
-      designationLabel: '', rolesLabel: '', classesLabel: '', requireVerification: false,
-      hasResponses: false, questions: [], designationOptions: getStaffTypeDesignationOptions_() // RegisterCode.gs
-    };
+    return Object.assign(
+      {
+        surveyId: '', surveyName: '', title: '', instructions: '', designation: '', lastDate: '', active: false, locationHeading: '',
+        designationLabel: '', rolesLabel: '', classesLabel: '', requireVerification: false,
+        schoolsAllowed: [], schoolsRestricted: [], blocksAllowed: [], blocksRestricted: [],
+        clustersAllowed: [], clustersRestricted: [], classesAllowed: [], classesRestricted: [],
+        schoolCategoriesAllowed: [], schoolCategoriesRestricted: [],
+        hasResponses: false, questions: [], designationOptions: getStaffTypeDesignationOptions_() // RegisterCode.gs
+      },
+      buildExamPickerOptions_() // Buildercode.gs - Schools/Blocks/Clusters/Classes/School Categories option lists + narrowing metadata; same picker data the Exam Builder uses, "subjects" here is simply unused
+    );
   }
 
   const isSuperUser = roles.map(r => r.toLowerCase()).includes('super user');
   const createdBy = getCreatedByForSurvey_(surveyId);
   if (!canEditSurvey_(email, isSuperUser, createdBy)) {
-    throw new Error('Only the Survey Creator who created this survey, or a Super User, can edit it.');
+    throw new Error('Only the Survey Creator who created this data collection, or a Super User, can edit it.');
   }
 
   const sheet = mustGetSheet_(CONFIG.SURVEYS_SHEET_NAME);
@@ -170,7 +176,7 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
   const idxRequireVerification = headers.indexOf('Require Verification');
 
   const row = values.slice(CONFIG.HEADER_ROW).find(r => String(r[idx['SurveyID']]).trim() === surveyId);
-  if (!row) throw new Error('Survey "' + surveyId + '" not found.');
+  if (!row) throw new Error('Data collection "' + surveyId + '" not found.');
 
   const lastDateRaw = row[idx['Last Date']];
   const lastDate = lastDateRaw ? new Date(lastDateRaw) : null;
@@ -205,7 +211,13 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
     })
     .sort((a, b) => a.order - b.order);
 
-  return {
+  const schools = readExamDimensionForEdit_(headers, row, 'Schools');
+  const blocks = readExamDimensionForEdit_(headers, row, 'Blocks');
+  const clusters = readExamDimensionForEdit_(headers, row, 'Clusters');
+  const classesRestriction = readExamDimensionForEdit_(headers, row, 'Classes');
+  const schoolCategories = readExamDimensionForEdit_(headers, row, 'School Categories');
+
+  return Object.assign({
     surveyId: surveyId,
     surveyName: String(row[idx['Survey Name']] || '').trim(),
     title: idxTitle !== -1 ? String(row[idxTitle] || '').trim() : '',
@@ -220,13 +232,18 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
     requireVerification: idxRequireVerification !== -1 ? parseYesNo_(row[idxRequireVerification], false) : false,
     hasResponses: checkSurveyHasResponses_(surveyId),
     questions: questions,
+    schoolsAllowed: schools.allowed, schoolsRestricted: schools.restricted,
+    blocksAllowed: blocks.allowed, blocksRestricted: blocks.restricted,
+    clustersAllowed: clusters.allowed, clustersRestricted: clusters.restricted,
+    classesAllowed: classesRestriction.allowed, classesRestricted: classesRestriction.restricted,
+    schoolCategoriesAllowed: schoolCategories.allowed, schoolCategoriesRestricted: schoolCategories.restricted,
     // Checkbox choices for the survey-level "Who can access this survey"
     // field (Builder.html) - same Staff_Type-derived vocabulary the
     // "Finish Registering" Designation/Role dropdowns use, so anything
     // pickable here is guaranteed to match what a real Responders row can
     // actually hold - see getStaffTypeDesignationOptions_ (RegisterCode.gs).
     designationOptions: getStaffTypeDesignationOptions_()
-  };
+  }, buildExamPickerOptions_()); // Buildercode.gs - same Schools/Blocks/Clusters/Classes/School Categories picker data + narrowing metadata the Exam Builder uses ("subjects" unused here)
 }
 
 /**
@@ -245,15 +262,15 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   const isSuperUser = roles.map(r => r.toLowerCase()).includes('super user');
 
   const surveyId = String(payload.surveyId || '').trim();
-  if (!surveyId) return { status: 'error', message: 'Survey ID is required.' };
-  if (!/^[A-Za-z0-9_-]+$/.test(surveyId)) return { status: 'error', message: 'Survey ID can only contain letters, numbers, hyphens, and underscores - no spaces.' };
+  if (!surveyId) return { status: 'error', message: 'Data Collection ID is required.' };
+  if (!/^[A-Za-z0-9_-]+$/.test(surveyId)) return { status: 'error', message: 'Data Collection ID can only contain letters, numbers, hyphens, and underscores - no spaces.' };
   const surveyName = String(payload.surveyName || '').trim();
-  if (!surveyName) return { status: 'error', message: 'Survey Name is required.' };
+  if (!surveyName) return { status: 'error', message: 'Data Collection Name is required.' };
   if (!payload.questions || payload.questions.length === 0) return { status: 'error', message: 'Add at least one question.' };
 
   const existingCreatedBy = getCreatedByForSurvey_(surveyId);
   if (existingCreatedBy && !canEditSurvey_(email, isSuperUser, existingCreatedBy)) {
-    return { status: 'error', message: 'Only the Survey Creator who created this survey, or a Super User, can edit it.' };
+    return { status: 'error', message: 'Only the Survey Creator who created this data collection, or a Super User, can edit it.' };
   }
 
   // Only a Super User can activate a survey - someone with the Survey Creator role can
@@ -317,6 +334,18 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   // response spreadsheet still gets shared with whoever ORIGINALLY built
   // it, not the most recent editor.
   if (idxCreatedBy !== -1 && isNewSurvey) surveyRow[idxCreatedBy] = email;
+
+  // Where this data collection is being collected - same 5 Allowed/
+  // Restricted dimension pairs (minus Subjects, which is Marks/Exam-
+  // specific) as the Exam Builder, optional columns, add them to Surveys
+  // yourself to enable each one. Enforced in submitSurveyResponse
+  // (SurveysCode.gs) via checkSurveyRestrictions_, mirroring
+  // examLocationEligible_ (Markscode.gs).
+  writeDimensionColumns_(headers, surveyRow, 'Schools', payload.schoolsAllowed, payload.schoolsRestricted);
+  writeDimensionColumns_(headers, surveyRow, 'Blocks', payload.blocksAllowed, payload.blocksRestricted);
+  writeDimensionColumns_(headers, surveyRow, 'Clusters', payload.clustersAllowed, payload.clustersRestricted);
+  writeDimensionColumns_(headers, surveyRow, 'Classes', payload.classesAllowed, payload.classesRestricted);
+  writeDimensionColumns_(headers, surveyRow, 'School Categories', payload.schoolCategoriesAllowed, payload.schoolCategoriesRestricted);
 
   if (isNewSurvey) {
     sheet.appendRow(surveyRow);
@@ -481,4 +510,304 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
 function queueOptionsForQuestion_(desiredOptionsByQuestionId, questionId, optionsText, type) {
   if (!['DROPDOWN', 'RADIO', 'CHECKBOX'].includes(String(type || '').toUpperCase())) return;
   desiredOptionsByQuestionId[questionId] = String(optionsText || '').split('\n').map(s => s.trim()).filter(Boolean);
+}
+
+/**
+ * ============================================================
+ * EXAM BUILDER (2026-08-30) - same idea as the Survey Builder above, for
+ * the Exams sheet (Markscode.gs). Same access gate (requireBuilderAccess_),
+ * same "list / edit-or-create" shape, added as a second tab in Builder.html
+ * rather than a separate app. Unlike Surveys, Exams have no per-row
+ * ownership (no "Created By" column) and no response-safety lock (an
+ * exam's restriction/eligibility columns are pure filters, not a schema
+ * that already-collected marks depend on) - so any Survey Creator/Super
+ * User can freely create or edit any exam.
+ *
+ * The 6 restriction dimensions (Schools/Blocks/Clusters/Classes/School
+ * Categories/Subjects) each live as an "<Dimension> Allowed"/"<Dimension>
+ * Restricted" column pair (buildRestrictionPair_, Markscode.gs) - real
+ * multi-select pickers here, sourced from live data (buildExamPickerOptions_
+ * below) instead of hand-typed semicolon lists, so nothing pickable here
+ * can typo-mismatch what's actually in the Schools/Subjects sheets.
+ */
+
+/**
+ * Live option lists for every Exam restriction picker - Schools/Blocks/
+ * Clusters straight from the same location hierarchy the LocationPicker
+ * itself uses (getLocationHierarchy_/getSchoolsData_, Utilities.gs), School
+ * Categories from Schools' own hand-maintained Category columns (shown by
+ * LABEL, stored by CODE - same convention examLocationEligible_ already
+ * expects, see buildRestrictionPair_'s normalizeCode_ mapping), Classes
+ * from the same district-wide list every other Classes picker in this
+ * project uses (ALL_CLASS_OPTIONS_, Utilities.gs), and Subjects straight
+ * off the Subjects sheet. Not cached - only called while the Exam Builder
+ * editor is actually open, not on every page load.
+ */
+function buildExamPickerOptions_() {
+  const tree = getLocationHierarchy_(); // Utilities.gs - Block -> Cluster -> [{name, code}]
+  const blocks = Object.keys(tree).sort();
+  // Each Cluster's own parent Block(s) - almost always exactly one, but
+  // built as a set rather than assumed unique in case the same Cluster
+  // name happens to appear under more than one Block - lets the client
+  // filter the Clusters picker down to whatever's implied by the currently
+  // checked Blocks (updateClustersRelevance_, Builder.html).
+  const blocksByCluster = {};
+  // Each school's own Block/Cluster (2026-08-31) - lets the client filter
+  // the Schools picker down to whatever's implied by the currently checked
+  // Blocks/Clusters/School Categories (updateSchoolsRelevance_, Builder.html),
+  // same "narrow one picker by another's selections" idea as Subjects/Classes.
+  const schoolsByCode = {};
+  blocks.forEach(block => {
+    Object.keys(tree[block]).forEach(cluster => {
+      if (!blocksByCluster[cluster]) blocksByCluster[cluster] = new Set();
+      blocksByCluster[cluster].add(block);
+      tree[block][cluster].forEach(s => { if (s.code) schoolsByCode[s.code] = { name: s.name, block: block, cluster: cluster }; });
+    });
+  });
+  const clusters = Object.keys(blocksByCluster).sort()
+    .map(name => ({ name: name, blocks: Array.from(blocksByCluster[name]) }));
+
+  const infoByCode = getSchoolsData_().infoByCode; // Utilities.gs
+  const categoryLabelByCode = {};
+  // Every Category code's own union of Classes across all schools that
+  // hold it (Schools' own hand-maintained per-school Classes column,
+  // getSchoolInfo_/getClassOptionsForSchool's same source) - lets the
+  // client narrow the Subjects picker to plausible classes the moment a
+  // School Category is picked, before any Class is explicitly checked at
+  // all (see updateSubjectRelevance_, Builder.html).
+  const classesByCategoryCode = {};
+  Object.keys(infoByCode).forEach(code => {
+    const info = infoByCode[code];
+    if (info.categoryCode && !categoryLabelByCode[info.categoryCode]) {
+      categoryLabelByCode[info.categoryCode] = info.categoryLabel || info.categoryCode;
+    }
+    if (info.categoryCode) {
+      if (!classesByCategoryCode[info.categoryCode]) classesByCategoryCode[info.categoryCode] = new Set();
+      (info.classes || []).forEach(c => classesByCategoryCode[info.categoryCode].add(c));
+    }
+  });
+  // Alphabetical by LABEL, not by the raw code (2026-08-31) - the code is
+  // only ever what's actually stored/matched (buildRestrictionPair_,
+  // Markscode.gs); everywhere a human reads this list, the label is what
+  // they see, so that's what should determine display order.
+  const schoolCategories = Object.keys(categoryLabelByCode)
+    .map(code => ({ code: code, label: categoryLabelByCode[code] }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const classesByCategoryCodeObj = {};
+  Object.keys(classesByCategoryCode).forEach(code => { classesByCategoryCodeObj[code] = Array.from(classesByCategoryCode[code]); });
+
+  const schools = Object.keys(schoolsByCode).sort()
+    .map(code => ({
+      code: code,
+      name: schoolsByCode[code].name,
+      block: schoolsByCode[code].block,
+      cluster: schoolsByCode[code].cluster,
+      // categoryCode also doubles as the key into classesByCategoryCode
+      // above when a specific school (not just a whole Category) is picked
+      // as Allowed - see refreshSubjectsVisibility_, Builder.html, for why
+      // that goes via Category rather than this school's own individual
+      // Classes field.
+      categoryCode: (infoByCode[code] && infoByCode[code].categoryCode) || ''
+    }));
+
+  const subjectsSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MARKS_CONFIG.SUBJECTS_SHEET); // Markscode.gs
+  let subjects = [];
+  if (subjectsSheet) {
+    const values = subjectsSheet.getDataRange().getValues();
+    const headers = values[0] || [];
+    const idxCode = headers.indexOf('Subject Code');
+    const idxName = headers.indexOf('Subject Name');
+    const idxClasses = headers.indexOf('Classes');
+    if (idxCode !== -1 && idxName !== -1) {
+      subjects = values.slice(1)
+        .filter(r => r[idxCode] && String(r[idxName] || '').trim().toLowerCase() !== 'all') // a Subject literally named "All" isn't a real, selectable subject - excluded entirely, not just from one Class group
+        .map(r => ({
+          code: String(r[idxCode]).trim(),
+          name: String(r[idxName] || '').trim(),
+          // Which Classes this subject applies to (blank = every class) -
+          // lets the client filter this picker down to plausible subjects
+          // once Classes/School Categories are picked elsewhere on this
+          // same exam, instead of showing all ~150+ subjects at once.
+          classes: idxClasses !== -1 ? String(r[idxClasses] || '').split(';').map(s => s.trim()).filter(Boolean) : []
+        }));
+    }
+  }
+
+  return {
+    blocks: blocks,
+    clusters: clusters,
+    schools: schools,
+    classes: ALL_CLASS_OPTIONS_, // Utilities.gs
+    schoolCategories: schoolCategories,
+    classesByCategoryCode: classesByCategoryCodeObj,
+    // Code -> readable label (e.g. "1" -> "Primary") - lets the client show
+    // Category names instead of raw codes in the Schools "Narrowed to"
+    // hint (a checked Category's stored VALUE is still its code, matching
+    // buildRestrictionPair_; this is purely for display).
+    categoryLabelByCode: categoryLabelByCode,
+    subjects: subjects
+  };
+}
+
+/** Lists every exam (active or not) for the Exam Builder's home screen. */
+function getAllExamsForBuilder(email, emailToken, whatsappSessionToken) {
+  requireBuilderAccess_(email, emailToken, whatsappSessionToken);
+
+  const sheet = mustGetSheet_(MARKS_CONFIG.EXAMS_SHEET); // Markscode.gs
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0];
+  const idx = colIndexes_(headers, ['Exam ID', 'Exam Name', 'Active']);
+  const idxTitle = headers.indexOf('Title');
+
+  return values.slice(1)
+    .filter(r => r[idx['Exam ID']])
+    .map(r => {
+      const title = idxTitle !== -1 ? String(r[idxTitle] || '').trim() : '';
+      return {
+        examId: String(r[idx['Exam ID']]).trim(),
+        name: title || String(r[idx['Exam Name']] || '').trim(),
+        active: parseYesNo_(r[idx['Active']], false)
+      };
+    });
+}
+
+/** One dimension's { allowed, restricted } straight off the sheet row - see buildRestrictionPair_'s twin comment in Markscode.gs. Generic - used for both the Exam and the Data Collection (Survey) Builder. */
+function readExamDimensionForEdit_(headers, row, dimName) {
+  const idxAllowed = headers.indexOf(dimName + ' Allowed');
+  const idxRestricted = headers.indexOf(dimName + ' Restricted');
+  return {
+    allowed: idxAllowed !== -1 ? parseRoleList_(row[idxAllowed]) : [],
+    restricted: idxRestricted !== -1 ? parseRoleList_(row[idxRestricted]) : []
+  };
+}
+
+/** Writes one dimension's Allowed/Restricted pair into `row` (in place) at whatever columns `headers` has for "<dimName> Allowed"/"<dimName> Restricted" - a no-op per column if that sheet doesn't have it yet, same optional-column convention as every other Builder field. Generic - shared by saveExamFromBuilder and saveSurveyFromBuilder. */
+function writeDimensionColumns_(headers, row, dimName, allowedArr, restrictedArr) {
+  const idxAllowed = headers.indexOf(dimName + ' Allowed');
+  const idxRestricted = headers.indexOf(dimName + ' Restricted');
+  if (idxAllowed !== -1) row[idxAllowed] = (allowedArr || []).join('; ');
+  if (idxRestricted !== -1) row[idxRestricted] = (restrictedArr || []).join('; ');
+}
+
+/** Returns the full exam for editing, or a blank template + picker option lists if examId is empty (new exam). */
+function getExamForEdit(email, emailToken, whatsappSessionToken, examId) {
+  requireBuilderAccess_(email, emailToken, whatsappSessionToken);
+
+  const base = Object.assign(
+    {
+      examId: '', examName: '', title: '', session: '', active: false, startDate: '', lastDate: '', designation: '',
+      schoolsAllowed: [], schoolsRestricted: [], blocksAllowed: [], blocksRestricted: [],
+      clustersAllowed: [], clustersRestricted: [], classesAllowed: [], classesRestricted: [],
+      schoolCategoriesAllowed: [], schoolCategoriesRestricted: [], subjectsAllowed: [], subjectsRestricted: []
+    },
+    buildExamPickerOptions_(),
+    { designationOptions: getStaffTypeDesignationOptions_() } // RegisterCode.gs - same vocabulary Survey Builder's own Designation picker uses
+  );
+  if (!examId) return base;
+
+  const sheet = mustGetSheet_(MARKS_CONFIG.EXAMS_SHEET);
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0];
+  const idx = colIndexes_(headers, ['Exam ID', 'Exam Name', 'Academic Session', 'Active']);
+  const idxDesignation = headers.indexOf('Designation');
+  const idxStartDate = headers.indexOf('Start Date');
+  const idxLastDate = headers.indexOf('Last Date');
+  const idxTitle = headers.indexOf('Title');
+
+  const row = values.slice(1).find(r => String(r[idx['Exam ID']]).trim() === examId);
+  if (!row) throw new Error('Exam "' + examId + '" not found.');
+
+  const startDateRaw = idxStartDate !== -1 ? row[idxStartDate] : null;
+  const startDate = startDateRaw ? new Date(startDateRaw) : null;
+  const lastDateRaw = idxLastDate !== -1 ? row[idxLastDate] : null;
+  const lastDate = lastDateRaw ? new Date(lastDateRaw) : null;
+
+  const schools = readExamDimensionForEdit_(headers, row, 'Schools');
+  const blocks = readExamDimensionForEdit_(headers, row, 'Blocks');
+  const clusters = readExamDimensionForEdit_(headers, row, 'Clusters');
+  const classes = readExamDimensionForEdit_(headers, row, 'Classes');
+  const schoolCategories = readExamDimensionForEdit_(headers, row, 'School Categories');
+  const subjects = readExamDimensionForEdit_(headers, row, 'Subjects');
+
+  return Object.assign({}, base, {
+    examId: examId,
+    examName: String(row[idx['Exam Name']] || '').trim(),
+    title: idxTitle !== -1 ? String(row[idxTitle] || '').trim() : '',
+    session: String(row[idx['Academic Session']] || '').trim(),
+    active: parseYesNo_(row[idx['Active']], false),
+    startDate: startDate ? Utilities.formatDate(startDate, Session.getScriptTimeZone(), 'yyyy-MM-dd') : '',
+    lastDate: lastDate ? Utilities.formatDate(lastDate, Session.getScriptTimeZone(), 'yyyy-MM-dd') : '',
+    designation: idxDesignation !== -1 ? String(row[idxDesignation] || '').trim() : '',
+    schoolsAllowed: schools.allowed, schoolsRestricted: schools.restricted,
+    blocksAllowed: blocks.allowed, blocksRestricted: blocks.restricted,
+    clustersAllowed: clusters.allowed, clustersRestricted: clusters.restricted,
+    classesAllowed: classes.allowed, classesRestricted: classes.restricted,
+    schoolCategoriesAllowed: schoolCategories.allowed, schoolCategoriesRestricted: schoolCategories.restricted,
+    subjectsAllowed: subjects.allowed, subjectsRestricted: subjects.restricted
+  });
+}
+
+/**
+ * Creates or updates an exam. payload mirrors getExamForEdit's own shape
+ * (examId, examName, title, session, active, lastDate, designation, plus
+ * an *Allowed/*Restricted array pair per dimension). Exam ID can't be
+ * changed once created (Builder.html disables the field when editing) -
+ * Marks_Class1..12 rows are keyed by Exam ID, same immutability reasoning
+ * as Survey ID once responses exist.
+ *
+ * Deliberately does NOT touch "Max Marks Default" (2026-08-31) - it's
+ * informational only, never used for actual per-cell mark validation
+ * (that comes from each subject's own Maximum Marks in the Subjects
+ * sheet, see getActiveExams' own comment in Markscode.gs) and isn't shown
+ * anywhere in Marks Collection either, so the Exam Builder no longer
+ * collects it - whatever's already in that column (existing exams) or
+ * blank (new ones) is left as-is; getActiveExams already treats a blank
+ * cell there as 100 regardless.
+ */
+function saveExamFromBuilder(email, emailToken, whatsappSessionToken, payload) {
+  requireBuilderAccess_(email, emailToken, whatsappSessionToken);
+
+  const examId = String(payload.examId || '').trim();
+  if (!examId) return { status: 'error', message: 'Exam ID is required.' };
+  const examName = String(payload.examName || '').trim();
+  if (!examName) return { status: 'error', message: 'Exam Name is required.' };
+
+  const sheet = mustGetSheet_(MARKS_CONFIG.EXAMS_SHEET);
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0];
+  const idx = colIndexes_(headers, ['Exam ID', 'Exam Name', 'Academic Session', 'Active']);
+  const idxDesignation = headers.indexOf('Designation');
+  const idxStartDate = headers.indexOf('Start Date');
+  const idxLastDate = headers.indexOf('Last Date');
+  const idxTitle = headers.indexOf('Title');
+
+  const existingRowOffset = values.slice(1).findIndex(r => String(r[idx['Exam ID']]).trim() === examId);
+  const isNewExam = existingRowOffset === -1;
+
+  const row = new Array(headers.length).fill('');
+  if (!isNewExam) values[1 + existingRowOffset].forEach((v, i) => { row[i] = v; });
+  row[idx['Exam ID']] = examId;
+  row[idx['Exam Name']] = examName;
+  row[idx['Academic Session']] = payload.session || '';
+  row[idx['Active']] = payload.active ? 'TRUE' : 'FALSE';
+  if (idxDesignation !== -1) row[idxDesignation] = payload.designation || '';
+  if (idxStartDate !== -1) row[idxStartDate] = payload.startDate ? new Date(payload.startDate) : '';
+  if (idxLastDate !== -1) row[idxLastDate] = payload.lastDate ? new Date(payload.lastDate) : '';
+  if (idxTitle !== -1) row[idxTitle] = payload.title || '';
+
+  writeDimensionColumns_(headers, row, 'Schools', payload.schoolsAllowed, payload.schoolsRestricted);
+  writeDimensionColumns_(headers, row, 'Blocks', payload.blocksAllowed, payload.blocksRestricted);
+  writeDimensionColumns_(headers, row, 'Clusters', payload.clustersAllowed, payload.clustersRestricted);
+  writeDimensionColumns_(headers, row, 'Classes', payload.classesAllowed, payload.classesRestricted);
+  writeDimensionColumns_(headers, row, 'School Categories', payload.schoolCategoriesAllowed, payload.schoolCategoriesRestricted);
+  writeDimensionColumns_(headers, row, 'Subjects', payload.subjectsAllowed, payload.subjectsRestricted);
+
+  if (isNewExam) {
+    sheet.appendRow(row);
+  } else {
+    sheet.getRange(2 + existingRowOffset, 1, 1, row.length).setValues([row]);
+  }
+
+  clearMarksCaches(); // Markscode.gs - so the new/edited exam shows up immediately, not after the 15-minute cache
+  return { status: 'success', examId: examId };
 }

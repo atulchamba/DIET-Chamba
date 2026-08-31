@@ -94,7 +94,7 @@ const REGISTER_CHOICE_TYPES = ['DROPDOWN', 'RADIO', 'CHECKBOX'];
 
 /**
  * One-time setup for the "Finish Registering" survey - idempotent (safe to
- * re-run any time, e.g. from the "Survey Engine > Set Up 'Finish
+ * re-run any time, e.g. from the "Data Collection Engine > Set Up 'Finish
  * Registering' Survey" menu item) - re-running it is also how you pick up
  * a change to Hierarchy or the Subjects sheet, or repair a hand-editing
  * slip. Designation is deliberately left blank on the Surveys row itself -
@@ -198,7 +198,7 @@ function setupRegisterSurvey_() {
   syncRegisterCheckboxOptions_();
   clearAllCaches(); // Utilities.gs
 
-  ui.alert('Done', '"Finish Registering" survey is set up (or already was), and its Designation/Role/Subjects/Classes choices are synced from StaffTypeApprover and Subjects - check the Surveys/Questions sheets, or open it in Builder to review/edit it like any other survey.', ui.ButtonSet.OK);
+  ui.alert('Done', '"Finish Registering" data collection is set up (or already was), and its Designation/Role/Subjects/Classes choices are synced from StaffTypeApprover and Subjects - check the Surveys/Questions sheets, or open it in Builder to review/edit it like any other data collection.', ui.ButtonSet.OK);
 }
 
 /** Distinct Subject Name values from the Subjects sheet, alphabetically - Marks Collection's own canonical subject list (see MARKS_CONFIG.SUBJECTS_SHEET, Markscode.gs), reused here rather than a second list to keep in sync. subjectMatchesAssigned_ (Markscode.gs) already accepts either Subject Code or Subject Name, so using the more readable Name for this checkbox is safe. */
@@ -414,7 +414,7 @@ function getTeacherLookupSheet_() {
 }
 
 /**
- * One-time/repeatable (Survey Engine > Build "TeacherLookup" Sheet (fast
+ * One-time/repeatable (Data Collection Engine > Build "TeacherLookup" Sheet (fast
  * register lookup)) tool - derives a slim 6-column "TeacherLookup" sheet
  * (~7,700 rows, same as Teachers, but only TEACHER_LOOKUP_COLUMNS_ instead
  * of all ~26) from the full Teachers sheet, alongside it in whichever
@@ -484,7 +484,7 @@ function getReferenceDataFolder_() {
 }
 
 /**
- * One-time (Survey Engine > Move "Teachers" Sheet to Separate Spreadsheet)
+ * One-time (Data Collection Engine > Move "Teachers" Sheet to Separate Spreadsheet)
  * migration - moves the ~7,700-row Teachers sheet's data out of the
  * central spreadsheet into its own file ("Teachers Data", filed into the
  * "All Purpose Google Form" Drive folder - see getReferenceDataFolder_
@@ -1433,6 +1433,177 @@ function approveRegistration_(row, headers, verifierEmail, verifiedAt, finalDesi
 
   sendRoutedEmail_(block, email, 'Your ' + CONFIG.APP_TITLE + ' account is approved', // Auth.gs
     'Good news! Your registration has been reviewed and approved. You now have full access - message "mydata" to our WhatsApp number to get started.'
+  );
+}
+
+/**
+ * "Edit My Profile" (2026-08-30) - builds the prefill for a RETURNING
+ * responder re-visiting "Finish Registering" to correct their own already-
+ * approved details, sourced from their OWN current Responders row (instead
+ * of a Teachers-sheet lookup, which is what a brand-new "register <code>
+ * <name> <email>" match uses - see handleRegisterKeyword_/
+ * applyRegisterPrefill_ in Index.html). Same `prefill` shape that path
+ * produces, PLUS role/subjects/classes, which a first-time Teachers-code
+ * match never had to offer since the Teachers sheet doesn't carry them.
+ *
+ * Deliberately single-row-only: a multi-school teacher has one Responders
+ * row PER SCHOOL, each with potentially different Subjects/Classes (see
+ * CLAUDE.md's "Multi-school teachers" note) - there's no way for a single
+ * "Edit My Profile" tap to know which of their schools it's meant to edit,
+ * so this returns { ok:false, reason:'multiple' } rather than guessing.
+ * handleEditProfileTap_ (Auth.gs) bounces that to a "contact the admin"
+ * message, the same fallback already used for an ambiguous WhatsApp number.
+ */
+function buildProfileEditPrefill_(email) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.RESPONDERS_SHEET_NAME);
+  if (!sheet) return { ok: false, reason: 'none' };
+  const values = sheet.getDataRange().getValues();
+  const headers = values[CONFIG.HEADER_ROW - 1];
+  const idxEmail = findColumnIndexCI_(headers, CONFIG.COL_EMAIL); // findColumnIndexCI_ is in MarksCode.gs
+  if (idxEmail === -1) return { ok: false, reason: 'none' };
+
+  const normEmail = String(email || '').trim().toLowerCase();
+  const matches = values.slice(CONFIG.HEADER_ROW).filter(r => String(r[idxEmail] || '').trim().toLowerCase() === normEmail);
+  if (matches.length === 0) return { ok: false, reason: 'none' };
+  if (matches.length > 1) return { ok: false, reason: 'multiple' };
+
+  const row = matches[0];
+  const val_ = name => {
+    const idx = findColumnIndexCI_(headers, name);
+    return idx !== -1 ? String(row[idx] || '') : '';
+  };
+  return {
+    ok: true,
+    prefill: {
+      name: val_('Teaching_Staff_Name'),
+      designation: val_(CONFIG.COL_DESIGNATION),
+      role: val_(CONFIG.COL_ROLE),
+      schoolCode: val_('UDISE_CODE'),
+      subjects: val_('Sub_Taught'),
+      classes: val_('Assigned Classes')
+    }
+  };
+}
+
+/**
+ * "Edit My Profile"'s immediate-effect tier (2026-08-30) - Name/Subjects/
+ * Classes carry no access-control weight, so they're written to the
+ * existing Responders row the moment the edit is SUBMITTED, without
+ * waiting for a senior's approval - see submitSurveyResponse's
+ * isProfileEditSubmission branch (SurveysCode.gs) for the call site.
+ * School Code/Designation/Role are the OTHER half of the split-approval
+ * design - those still wait for applyProfileEditApproval_ below, via the
+ * normal Verify queue, since they drive who can see/enter what.
+ *
+ * No-ops (rather than guessing) unless `email` matches EXACTLY ONE
+ * Responders row - mirrors buildProfileEditPrefill_'s own single-row-only
+ * restriction; by the time a submission reaches here it should already be
+ * exactly one (handleEditProfileTap_ only ever sent the link when it was),
+ * but re-checked defensively in case a second row appeared in between.
+ */
+function applyProfileEditSafeFields_(email, fields) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.RESPONDERS_SHEET_NAME);
+  if (!sheet) return;
+  const values = sheet.getDataRange().getValues();
+  const headers = values[CONFIG.HEADER_ROW - 1];
+  const idxEmail = findColumnIndexCI_(headers, CONFIG.COL_EMAIL); // findColumnIndexCI_ is in MarksCode.gs
+  if (idxEmail === -1) return;
+
+  const normEmail = String(email || '').trim().toLowerCase();
+  const matchingRows = [];
+  values.slice(CONFIG.HEADER_ROW).forEach((r, i) => {
+    if (String(r[idxEmail] || '').trim().toLowerCase() === normEmail) matchingRows.push(CONFIG.HEADER_ROW + i + 1); // 1-based sheet row
+  });
+  if (matchingRows.length !== 1) return;
+
+  const sheetRow = matchingRows[0];
+  function setCell_(colName, value) {
+    const idx = headers.indexOf(colName);
+    if (idx !== -1 && value) sheet.getRange(sheetRow, idx + 1).setValue(value);
+  }
+  setCell_('Teaching_Staff_Name', fields.name);
+  setCell_('Sub_Taught', fields.subjects);
+  setCell_('Assigned Classes', fields.classes);
+
+  clearAllCaches(); // Utilities.gs
+  clearMarksCaches(); // Markscode.gs
+}
+
+/**
+ * "Edit My Profile"'s approval-gated tier (2026-08-30) - called from
+ * saveVerification (VerifyCode.gs) in place of approveRegistration_ when
+ * this "Finish Registering" submission's email already has a Responders
+ * row (i.e. this is an edit of an existing responder, not a first-time
+ * registration - approveRegistration_ itself refuses to touch a row that
+ * already exists, by design, so it can never accidentally run this path).
+ * UPDATES the single existing row in place instead of appending a new one -
+ * see buildProfileEditPrefill_'s comment for why this is single-row-only
+ * and what happens for a multi-school teacher (that case never reaches
+ * here at all: handleEditProfileTap_ never sends the edit link in the
+ * first place, so no submission - and thus no approval - to act on).
+ *
+ * Name/Subjects/Classes were already applied immediately at submission
+ * time (applyProfileEditSafeFields_ above) - reapplied here too (harmless,
+ * idempotent) in case the approver hand-edited one of them on the Verify
+ * screen before approving. Designation/Role/School Code/Cluster/School
+ * Name are the fields this approval step actually exists to gate.
+ */
+function applyProfileEditApproval_(row, headers, verifierEmail, verifiedAt, finalDesignation, finalRole) {
+  const respVal_ = name => {
+    const idx = headers.indexOf(name);
+    return idx !== -1 ? row[idx] : '';
+  };
+
+  const email = String(respVal_("Responder's Email") || '').trim().toLowerCase();
+  if (!email) return;
+
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.RESPONDERS_SHEET_NAME);
+  if (!sheet) return;
+
+  const values = sheet.getDataRange().getValues();
+  const rHeaders = values[CONFIG.HEADER_ROW - 1];
+  const idxRosterEmail = rHeaders.indexOf(CONFIG.COL_EMAIL);
+  if (idxRosterEmail === -1) return;
+
+  const matchingRows = [];
+  values.slice(CONFIG.HEADER_ROW).forEach((r, i) => {
+    if (String(r[idxRosterEmail] || '').trim().toLowerCase() === email) matchingRows.push(CONFIG.HEADER_ROW + i + 1);
+  });
+  if (matchingRows.length !== 1) return; // 0 shouldn't happen (this function only ever runs when a row was confirmed to exist); >1 is now-ambiguous - leave for manual handling rather than guess which row
+
+  const sheetRow = matchingRows[0];
+  const def = getSurveyDefinition(REGISTER_SURVEY_CONFIG.SURVEY_ID); // SurveysCode.gs - cached
+  const fixedColumnCount = responseFixedColumnCount_(headers); // SurveysCode.gs
+  const answerFor_ = questionId => {
+    const qIdx = def.questions.findIndex(q => q.questionId === questionId);
+    return qIdx === -1 ? '' : (row[fixedColumnCount + qIdx] || '');
+  };
+
+  function setCell_(colName, value) {
+    const idx = rHeaders.indexOf(colName);
+    if (idx !== -1 && value) sheet.getRange(sheetRow, idx + 1).setValue(value);
+  }
+  const idxBlockCI = findColumnIndexCI_(rHeaders, 'Block_Name_&_Code');
+  const block = String(respVal_("Responder's Block") || '').trim();
+
+  setCell_('Teaching_Staff_Name', answerFor_(REGISTER_SURVEY_CONFIG.Q_NAME));
+  setCell_('Sub_Taught', answerFor_(REGISTER_SURVEY_CONFIG.Q_SUBJECTS));
+  setCell_('Assigned Classes', answerFor_(REGISTER_SURVEY_CONFIG.Q_CLASSES));
+
+  setCell_(CONFIG.COL_DESIGNATION, finalDesignation);
+  setCell_(CONFIG.COL_ROLE, finalRole);
+  setCell_('UDISE_CODE', respVal_("Responder's School Code"));
+  setCell_('Cluster Name', respVal_("Responder's Cluster"));
+  setCell_('School_Name', respVal_("Responder's School Name"));
+  if (idxBlockCI !== -1 && block) sheet.getRange(sheetRow, idxBlockCI + 1).setValue(block);
+  setCell_('Verified By', verifierEmail);
+  setCell_('Verified At', verifiedAt || new Date());
+
+  clearAllCaches(); // Utilities.gs - Survey Engine caches (email_role_map_v1, etc.)
+  clearMarksCaches(); // Markscode.gs - see approveRegistration_'s own comment for why this is needed separately
+
+  sendRoutedEmail_(block, email, 'Your ' + CONFIG.APP_TITLE + ' profile update is approved', // Auth.gs
+    'Good news! The profile changes you submitted have been reviewed and approved.'
   );
 }
 

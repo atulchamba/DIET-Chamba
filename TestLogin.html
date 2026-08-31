@@ -1,5 +1,5 @@
 <!--
-  TestLogin.html - dialog for "Survey Engine > Log In As... (Test Any
+  TestLogin.html - dialog for "Data Collection Engine > Log In As... (Test Any
   Role)" (showTestLoginDialog_, Auth.gs). Lets an admin pick a
   Designation/Role/Classes and a Block/Cluster/School from dropdowns
   instead of typing them, then mints a one-time login link (mintTestLogin,
@@ -48,7 +48,7 @@
 
   <label for="role">Additional Role</label>
   <select id="role"><option value="">-- None --</option></select>
-  <div class="hint">Pick at least a Designation or a Role. "Survey Creator" (as Role or Designation) grants Survey Builder access.</div>
+  <div class="hint">Pick at least a Designation or a Role. "Survey Creator" (as Role or Designation) grants Exam/Form Creator access.</div>
 
   <label>Location <span class="hint" style="display:inline; margin:0;">(only needed for a School Level role - Principal/HT/CHT/Teacher/etc; leave at "-- Block --" for District/Block/Cluster-level roles like Super User, DDE, BPO, Cluster Head)</span></label>
   <div class="row">
@@ -63,14 +63,14 @@
 
   <label for="app">App</label>
   <select id="app">
-    <option value="">Survey Picker</option>
+    <option value="">Data Collection Picker</option>
     <option value="marks">Marks Collection</option>
     <option value="verify">Verify Responses</option>
-    <option value="builder">Survey Builder</option>
+    <option value="builder">Exam/Form Creator</option>
   </select>
 
   <div id="surveyRow" style="display:none;">
-    <label for="survey">Jump straight into a Survey <span class="hint" style="display:inline; margin:0;">(optional - leave at "-- None --" to land on the picker instead)</span></label>
+    <label for="survey">Jump straight into a Data Collection <span class="hint" style="display:inline; margin:0;">(optional - leave at "-- None --" to land on the picker instead)</span></label>
     <select id="survey"><option value="">-- None --</option></select>
   </div>
 

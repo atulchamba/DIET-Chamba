@@ -58,17 +58,17 @@ const CONFIG = {
   // sets "Yes" on by hand.
   COL_PENDING_APPROVAL: 'Pending Approval',
 
-  APP_TITLE: 'Survey Forms',
+  APP_TITLE: 'Data Collection Forms', // display name only (2026-08-31, was "Survey Forms") - the "Survey"/SurveyID naming in code, sheet columns, and the "Survey Creator" role is deliberately unchanged, see CLAUDE.md
   CACHE_SECONDS: 21600, // 6 hours
 
-  UNAUTHORIZED_EMAIL_MESSAGE: 'This email ID is not authorised for this survey, please enter the email ID of your school as shared on the UDISE+ Portal.',
+  UNAUTHORIZED_EMAIL_MESSAGE: 'This email ID is not authorised for this data collection, please enter the email ID of your school as shared on the UDISE+ Portal.',
 
   EMAIL_OTP: { LENGTH: 6, EXPIRY_SECONDS: 300, VERIFIED_TOKEN_TTL_SECONDS: 3600 },
   WHATSAPP_OTP: { SESSION_EXPIRY_MINUTES: 15 },
   PRESENCE: { HEARTBEAT_INTERVAL_SECONDS: 25, STALE_AFTER_SECONDS: 75 },
 
   PHOTO_UPLOAD: {
-    DRIVE_FOLDER_NAME: 'Survey Photos', // root folder in Drive; a subfolder per SurveyID is created inside it
+    DRIVE_FOLDER_NAME: 'Survey Photos', // root folder in Drive; a subfolder per SurveyID is created inside it - NOT renamed (2026-08-31 Data Collection terminology pass) - DriveApp.getFoldersByName looks this up by exact string, so changing it would orphan every photo already uploaded under the existing folder instead of reusing it
     MAX_FILE_SIZE_BYTES: 5 * 1024 * 1024 // 5 MB
   }
 };
@@ -117,7 +117,7 @@ function getSchoolsSheet_() {
 }
 
 /**
- * One-time (Survey Engine > Move "Schools" Sheet to Separate Spreadsheet)
+ * One-time (Data Collection Engine > Move "Schools" Sheet to Separate Spreadsheet)
  * migration - moves the Schools sheet's data out of the central
  * spreadsheet into its own file ("Schools Data", filed into the
  * "All Purpose Google Form" Drive folder via getReferenceDataFolder_,
@@ -211,7 +211,7 @@ function migrateSchoolsSheetPrompt_() {
   ui.alert('Migration Complete',
     'Copied ' + (originalRows - 1) + ' school row(s) to "Schools Data":\n' + newSpreadsheet.getUrl() +
     '\n\nEvery Schools-sheet reader (including Marks Collection, which reuses this same sheet - see Markscode.gs) now reads from there instead. ' +
-    'Verify it (open any survey that shows Location, check Marks Collection\'s Block/Cluster/School dropdowns), then delete the central spreadsheet\'s own "' +
+    'Verify it (open any data collection that shows Location, check Marks Collection\'s Block/Cluster/School dropdowns), then delete the central spreadsheet\'s own "' +
     CONFIG.SCHOOLS_SHEET_NAME + '" sheet yourself once you\'re satisfied - this tool deliberately leaves it in place.',
     ui.ButtonSet.OK);
 }
@@ -513,12 +513,12 @@ function escapeHtmlServer_(str) {
 
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('Survey Engine')
-    .addItem('Show Live Responder Count for a Survey', 'showLiveResponderCountPrompt')
+    .createMenu('Data Collection Engine')
+    .addItem('Show Live Responder Count for a Data Collection', 'showLiveResponderCountPrompt')
     .addSeparator()
     .addItem('Clear ALL Caches (everything, every sheet)', 'clearEverythingFromMenu_')
     .addSeparator()
-    .addItem('Clear Surveys/Questions/Options Cache', 'clearAllCachesFromMenu_')
+    .addItem('Clear Data Collections/Questions/Options Cache', 'clearAllCachesFromMenu_')
     .addItem('Clear Marks Collection Cache', 'clearMarksCachesFromMenu_')
     .addItem('Clear BlockDataSheets Cache', 'clearBlockDataCacheFromMenu_')
     .addItem('Clear BlockMailRelays Cache', 'clearBlockRelayCacheFromMenu_')
@@ -526,7 +526,9 @@ function onOpen() {
     .addItem('Clear "mydata" Rate Limit for a Phone Number', 'clearMyDataRateLimitPrompt_')
     .addItem('Clear "register" Rate Limit for a Phone Number', 'clearRegisterRateLimitPrompt_')
     .addSeparator()
-    .addItem('Set Up "Finish Registering" Survey', 'setupRegisterSurvey_')
+    .addItem('Show "MyData" QR Code', 'showMyDataQrCode')
+    .addSeparator()
+    .addItem('Set Up "Finish Registering" Data Collection', 'setupRegisterSurvey_')
     .addItem('Show Pending Registrations', 'showPendingRegistrationsPrompt_')
     .addSeparator()
     .addItem('List Distinct Staff_Type Values (Teachers sheet)', 'listDistinctStaffTypesPrompt_')
@@ -534,6 +536,7 @@ function onOpen() {
     .addItem('Move "Teachers" Sheet to Separate Spreadsheet', 'migrateTeachersSheetPrompt_')
     .addItem('Build "TeacherLookup" Sheet (fast register lookup)', 'buildTeacherLookupSheetPrompt_')
     .addItem('Move "Schools" Sheet to Separate Spreadsheet', 'migrateSchoolsSheetPrompt_')
+    .addItem('Migrate Exam Restriction Columns (Allowed/Restricted)', 'migrateExamRestrictionColumnsPrompt_')
     .addItem('Test "register" Command (dry run)', 'testRegisterLookupPrompt_')
     .addItem('Debug Last WhatsApp Message', 'debugLastRegisterAttemptPrompt_')
     .addSeparator()
@@ -542,7 +545,7 @@ function onOpen() {
 }
 
 /**
- * Menu helper (Survey Engine > Debug Person's Access) - looks up every
+ * Menu helper (Data Collection Engine > Debug Person's Access) - looks up every
  * Responders row matching a typed email or name (partial match), and shows
  * exactly what's stored (Designation/Role/School Code/Block/Pending
  * Approval) plus who StaffTypeApprover says would approve them
@@ -551,15 +554,17 @@ function onOpen() {
  * check WHY someone isn't showing up as an expected approver, instead of
  * guessing from the sheet UI by eye.
  */
-function debugPersonAccessPrompt_() {
-  const ui = SpreadsheetApp.getUi();
-  const resp = ui.prompt('Debug Person\'s Access', 'Enter their email, name, Designation, or Role (partial match is fine):', ui.ButtonSet.OK_CANCEL);
-  if (resp.getSelectedButton() !== ui.Button.OK) return;
-  const query = resp.getResponseText().trim().toLowerCase();
-  if (!query) return;
+/**
+ * Shared by the Sheets menu (debugPersonAccessPrompt_ below) and the
+ * WhatsApp Admin Menu (handleAdminPersonAccess_, Auth.gs). Returns plain
+ * text - callers decide how to show/title it.
+ */
+function buildPersonAccessReport_(queryRaw) {
+  const query = String(queryRaw || '').trim().toLowerCase();
+  if (!query) return 'No query entered.';
 
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.RESPONDERS_SHEET_NAME);
-  if (!sheet) { ui.alert('Responders sheet not found.'); return; }
+  if (!sheet) return 'Responders sheet not found.';
 
   const values = sheet.getDataRange().getValues();
   const headers = values[CONFIG.HEADER_ROW - 1];
@@ -579,7 +584,7 @@ function debugPersonAccessPrompt_() {
     return email.includes(query) || name.includes(query) || designation.includes(query) || role.includes(query);
   });
 
-  if (matches.length === 0) { ui.alert('No Responders row matches "' + query + '".'); return; }
+  if (matches.length === 0) return 'No Responders row matches "' + query + '".';
 
   const lines = matches.map(r => {
     const designation = idxDesignation !== -1 ? String(r[idxDesignation] || '') : '';
@@ -616,11 +621,18 @@ function debugPersonAccessPrompt_() {
       '\nApprover: ' + approverInfo;
   });
 
-  ui.alert('Debug Person\'s Access (' + matches.length + ' row(s))', lines.join('\n\n---\n\n'), ui.ButtonSet.OK);
+  return matches.length + ' row(s) matched:\n\n' + lines.join('\n\n---\n\n');
+}
+
+function debugPersonAccessPrompt_() {
+  const ui = SpreadsheetApp.getUi();
+  const resp = ui.prompt('Debug Person\'s Access', 'Enter their email, name, Designation, or Role (partial match is fine):', ui.ButtonSet.OK_CANCEL);
+  if (resp.getSelectedButton() !== ui.Button.OK) return;
+  ui.alert('Debug Person\'s Access', buildPersonAccessReport_(resp.getResponseText()), ui.ButtonSet.OK);
 }
 
 /**
- * Menu helper (Survey Engine > Test "register" Command) - runs the exact
+ * Menu helper (Data Collection Engine > Test "register" Command) - runs the exact
  * same parsing/Teachers-sheet-lookup/Designation-translation/already-used
  * pipeline handleRegisterKeyword_ (Auth.gs) uses, against text you type in
  * here, WITHOUT sending any email or WhatsApp message and without writing
@@ -630,21 +642,19 @@ function debugPersonAccessPrompt_() {
  * instead of actually messaging the WhatsApp number and triggering a real
  * send.
  */
-function testRegisterLookupPrompt_() {
-  const ui = SpreadsheetApp.getUi();
-  const resp = ui.prompt('Test "register" Command (dry run)',
-    'Enter the text after "register " exactly as you\'d message it - e.g.\nTP48476808 MANISH KUMAR manish@example.com\nor just\nyouremail@example.com',
-    ui.ButtonSet.OK_CANCEL);
-  if (resp.getSelectedButton() !== ui.Button.OK) return;
-
+/**
+ * Shared by the Sheets menu (testRegisterLookupPrompt_ below) and the
+ * WhatsApp Admin Menu (handleAdminTestRegister_, Auth.gs). Returns plain
+ * text - callers decide how to show/title it.
+ */
+function buildTestRegisterReport_(argTextRaw) {
   // Tolerates a leading "register " typed by habit (e.g. pasting the exact
   // WhatsApp message rather than just the part after the keyword) - stripped
   // before parsing so either form works here.
-  const argText = resp.getResponseText().trim().replace(/^register\s+/i, '');
+  const argText = String(argTextRaw || '').trim().replace(/^register\s+/i, '');
   const parsed = parseRegisterArgs_(argText); // Auth.gs
   if (!parsed) {
-    ui.alert('Not Recognized', 'This doesn\'t match either accepted format:\nregister youremail@example.com\nor\nregister <code> <name> <email>', ui.ButtonSet.OK);
-    return;
+    return 'Not recognized - this doesn\'t match either accepted format:\nregister youremail@example.com\nor\nregister <code> <name> <email>';
   }
 
   const lines = ['Parsed as: ' + JSON.stringify(parsed)];
@@ -659,12 +669,22 @@ function testRegisterLookupPrompt_() {
     lines.push('(plain email format - no Teachers-sheet lookup happens)');
   }
 
-  Logger.log(lines.join('\n\n'));
-  ui.alert('Test Result', lines.join('\n\n'), ui.ButtonSet.OK);
+  const report = lines.join('\n\n');
+  Logger.log(report);
+  return report;
+}
+
+function testRegisterLookupPrompt_() {
+  const ui = SpreadsheetApp.getUi();
+  const resp = ui.prompt('Test "register" Command (dry run)',
+    'Enter the text after "register " exactly as you\'d message it - e.g.\nTP48476808 MANISH KUMAR manish@example.com\nor just\nyouremail@example.com',
+    ui.ButtonSet.OK_CANCEL);
+  if (resp.getSelectedButton() !== ui.Button.OK) return;
+  ui.alert('Test Result', buildTestRegisterReport_(resp.getResponseText()), ui.ButtonSet.OK);
 }
 
 /**
- * One-off diagnostic (Survey Engine > List Distinct Staff_Type Values) -
+ * One-off diagnostic (Data Collection Engine > List Distinct Staff_Type Values) -
  * lists every distinct Staff_Type value on the Teachers sheet with a row
  * count for each, sorted by the numeric prefix where the value has one
  * (e.g. "6-Principal" before "20-TGT (NM)"). Needed to design the
@@ -675,14 +695,19 @@ function testRegisterLookupPrompt_() {
  * itself. Also logged (Logger.log) in case the alert's text is too long
  * to read comfortably in the popup - View > Executions > this run > Logs.
  */
-function listDistinctStaffTypesPrompt_() {
-  const ui = SpreadsheetApp.getUi();
+/**
+ * Shared by the Sheets menu (listDistinctStaffTypesPrompt_ below) and the
+ * WhatsApp Admin Menu (handleAdminStaffTypes_, Auth.gs). Returns plain text
+ * (already includes the count in its own first line) - callers decide how
+ * to show/title it.
+ */
+function buildDistinctStaffTypesReport_() {
   const sheet = getTeachersSheet_(); // RegisterCode.gs
-  if (!sheet) { ui.alert('No "Teachers" sheet found.'); return; }
+  if (!sheet) return 'No "Teachers" sheet found.';
 
   const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   const idxStaffType = headers.indexOf('Staff_Type');
-  if (idxStaffType === -1) { ui.alert('No "Staff_Type" column found on the Teachers sheet.'); return; }
+  if (idxStaffType === -1) return 'No "Staff_Type" column found on the Teachers sheet.';
 
   const values = sheet.getRange(2, idxStaffType + 1, sheet.getLastRow() - 1, 1).getValues();
   const counts = {};
@@ -699,8 +724,15 @@ function listDistinctStaffTypesPrompt_() {
   });
 
   const lines = sorted.map(k => k + ' - ' + counts[k] + ' row(s)');
-  Logger.log('Distinct Staff_Type values (' + sorted.length + '):\n' + lines.join('\n'));
-  ui.alert('Distinct Staff_Type Values (' + sorted.length + ')', lines.join('\n'), ui.ButtonSet.OK);
+  const report = 'Distinct Staff_Type values (' + sorted.length + '):\n' + lines.join('\n');
+  Logger.log(report);
+  return report;
+}
+
+function listDistinctStaffTypesPrompt_() {
+  const ui = SpreadsheetApp.getUi();
+  const report = buildDistinctStaffTypesReport_();
+  ui.alert('Distinct Staff_Type Values', report, ui.ButtonSet.OK);
 }
 
 /**
@@ -720,20 +752,20 @@ function clearEverythingFromMenu_() {
 
 /**
  * Menu wrapper around clearAllCaches() - after editing Surveys, Questions,
- * or Options, click Survey Engine > Clear All Caches instead of waiting up
+ * or Options, click Data Collection Engine > Clear All Caches instead of waiting up
  * to 6 hours for the cache to refresh on its own, or opening the Apps
  * Script editor to run it manually. Shows a confirmation toast so a click
  * isn't just silent.
  */
 function clearAllCachesFromMenu_() {
   clearAllCaches();
-  SpreadsheetApp.getActiveSpreadsheet().toast('Survey/Question/Option caches cleared - changes will show up immediately.', 'Done', 5);
+  SpreadsheetApp.getActiveSpreadsheet().toast('Data Collection/Question/Option caches cleared - changes will show up immediately.', 'Done', 5);
 }
 
 /**
  * Menu wrapper around clearMarksCaches() (defined in MarksCode.gs, same
  * project) - after editing Students, Subjects, Exams, or Responders, click
- * Survey Engine > Clear Marks Collection Caches for an instant refresh.
+ * Data Collection Engine > Clear Marks Collection Caches for an instant refresh.
  */
 function clearMarksCachesFromMenu_() {
   clearMarksCaches();
@@ -754,7 +786,7 @@ function clearBlockRelayCacheFromMenu_() {
 
 function showLiveResponderCountPrompt() {
   const ui = SpreadsheetApp.getUi();
-  const resp = ui.prompt('Live Responder Count', 'Enter the SurveyID to check:', ui.ButtonSet.OK_CANCEL);
+  const resp = ui.prompt('Live Responder Count', 'Enter the Data Collection ID to check:', ui.ButtonSet.OK_CANCEL);
   if (resp.getSelectedButton() !== ui.Button.OK) return;
   const surveyId = resp.getResponseText().trim();
   const count = getActiveResponderCount(surveyId);
@@ -984,23 +1016,42 @@ function validateAnswerAgainstRule_(type, rule, value) {
  * no Responders row at all (an unrecognized identity, or a District-level
  * admin/verifier with no row) - the strip is simply omitted client-side
  * in that case.
+ *
+ * cluster/categoryCode/assignedClasses (2026-08-31) - added alongside the
+ * display fields above so Index.html can proactively warn a responder
+ * BEFORE they fill out a data collection form that its own Blocks/
+ * Clusters/Schools/School Categories/Classes restrictions (Data Collection
+ * Builder, Buildercode.gs) don't cover their primary school - a client-side
+ * mirror of checkSurveyRestrictions_ (SurveysCode.gs), same "UX
+ * convenience, server still re-checks for real" relationship
+ * updateExamRestrictionGate_ (MarksIndex.html) has to examLocationEligible_.
+ * Only ever the PRIMARY (first) school assignment, same as schoolName/
+ * schoolCode/block above - a genuinely precise check needs every school a
+ * multi-school responder holds, which is what the server-side check
+ * actually does; this is deliberately just a heads-up, not the authority.
  */
 function getResponderIdentitySummary_(email) {
   const scope = getRoleScope_(email); // MarksCode.gs
   if (!scope || !scope.name) return null;
 
   const designation = scope.designations[0] || scope.assignedRoles[0] || '';
-  let schoolName = '', schoolCode = '', block = '';
+  let schoolName = '', schoolCode = '', block = '', cluster = '', categoryCode = '', assignedClasses = [];
   if (scope.schoolAssignments.length > 0) {
     schoolCode = scope.schoolAssignments[0].schoolCode;
     const meta = getSchoolMeta_(schoolCode); // MarksCode.gs
     schoolName = meta.name;
     block = meta.block;
+    cluster = meta.cluster;
+    categoryCode = getSchoolCategoryCode_(schoolCode) || ''; // RegisterCode.gs
+    assignedClasses = scope.schoolAssignments[0].assignedClasses || [];
   } else if (scope.blocks.length > 0) {
     block = scope.blocks[0];
   }
 
-  return { name: scope.name, designation: designation, schoolName: schoolName, schoolCode: schoolCode, block: block };
+  return {
+    name: scope.name, designation: designation, schoolName: schoolName, schoolCode: schoolCode, block: block,
+    cluster: cluster, categoryCode: categoryCode, assignedClasses: assignedClasses
+  };
 }
 
 function parseBool_(v) {

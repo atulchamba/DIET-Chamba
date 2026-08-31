@@ -109,7 +109,7 @@
   <div id="listScreen" style="display:none;">
     <div class="card">
       <h1>Pending Verifications</h1>
-      <p class="hint">Responses awaiting your review, across every survey that requires it.</p>
+      <p class="hint">Responses awaiting your review, across every data collection that requires it.</p>
       <div id="pendingList"></div>
     </div>
   </div>
@@ -194,8 +194,6 @@
     prepareWhatsAppLink_();
   }
 
-  tryDeviceLogin_();
-
   function prepareWhatsAppLink_() {
     const waStartLink = document.getElementById('waStartLink');
     google.script.run.withSuccessHandler(function (businessNumber) {
@@ -240,7 +238,16 @@
       enterApp();
     }).withFailureHandler(function () {}).verifyContinueToken(CONTINUE_TOKEN);
   }
-  tryContinueTokenLogin_();
+  // A CONTINUE_TOKEN always wins over a remembered device - see
+  // MarksIndex.html's twin comment (ported from Index.html's own
+  // tryContinueTokenLoginOnPicker_) for why running both unconditionally
+  // caused "Please verify your Email ID first" for a responder who already
+  // had a remembered device in this browser tab.
+  if (CONTINUE_TOKEN) {
+    tryContinueTokenLogin_();
+  } else {
+    tryDeviceLogin_();
+  }
 
   document.getElementById('forgetDeviceBtn').addEventListener('click', forgetThisDevice_);
   document.getElementById('forgetDeviceNowBtn').addEventListener('click', forgetThisDevice_);
