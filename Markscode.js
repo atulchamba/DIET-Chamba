@@ -139,7 +139,6 @@ const MARKS_CONFIG = {
     'Teacher': ['TGT (ART)', 'TGT (M)', 'TGT (NM)', 'Language Teacher', 'Shastri', 'Drawing Master', 'PET', 'DPE',
       'IT Teacher', 'Art & Craft Teacher', 'Yoga Teacher', 'Home Science Teacher', 'Music Teacher', 'Urdu Teacher', 'Punjabi Teacher',
       'Special Educator', 'Other Teacher', 'Lecturer', 'Lecturer (School New)', 'JBT', 'NTT'],
-    'Block Officer': ['BPO'],
     // District-wide academic/administrative posts (DISTRICT_WIDE_DESIGNATIONS_,
     // RegisterCode.gs) - not tied to any single School Code/Block, so
     // treated as view-only everywhere rather than District Administrator's
@@ -147,12 +146,25 @@ const MARKS_CONFIG = {
     // district-wide access specifically when a Viewer has neither a School
     // Code nor a Block on file (true for these posts, since they never go
     // through the Location picker at all - see isDistrictWideDesignation_).
+    // BEEO/BPO (BLOCK_WIDE_DESIGNATIONS_) and Principal Cluster School
+    // (CLUSTER_WIDE_DESIGNATIONS_, RegisterCode.gs) are listed here too,
+    // 2026-09-01 - each gets view-only access scoped to their OWN Block/
+    // Cluster instead of the whole district, per canView_'s Viewer branch.
+    // BPO used to be its own 'Block Officer' role/alias (now retired - the
+    // Block Officer role has no live alias left, so it never actually
+    // matches anyone in practice unless a raw Designation is literally the
+    // string "Block Officer") - moved here so it goes through the same
+    // Block-wide-designation branch as BEEO rather than the old
+    // schoolAssignments-first Block Officer logic.
     'Viewer': [
       'Deputy Director of Education (Elementary)',
       'Deputy Director of Education (Higher)',
       'Deputy Director of Education (Quality)',
       'DIET Lecturer',
-      'DIET Principal'
+      'DIET Principal',
+      'BEEO',
+      'BPO',
+      'Principal Cluster School'
     ]
     // Deliberately NOT mapped here (get zero Marks Collection scope on
     // their own, unless the SAME person also holds one of the above): the
@@ -257,6 +269,7 @@ function getRoleScope_(email) {
   const idxRole = findColumnIndexCI_(headers, CONFIG.COL_ROLE); // additional assigned duty - either is sufficient, see below
   const idxSchool = findColumnIndexCI_(headers, 'UDISE_CODE');
   const idxBlock = findColumnIndexCI_(headers, 'Block_Name_&_Code'); // whitespace/case-tolerant, matches the convention every other Responders reader uses for this column
+  const idxCluster = findColumnIndexCI_(headers, 'Cluster Name'); // same column RegisterCode.gs's setIfPresent_/setCell_ calls write to - read here for CLUSTER_WIDE_DESIGNATIONS_ (RegisterCode.gs), same pattern as idxBlock above
   const idxClasses = findColumnIndexCI_(headers, 'Assigned Classes');
   const idxName = findColumnIndexCI_(headers, 'Teaching_Staff_Name');
   const idxSubjects = findColumnIndexCI_(headers, 'Sub_Taught');
@@ -270,6 +283,7 @@ function getRoleScope_(email) {
   const designations = []; // Designation-only, for display (e.g. welcome screen) - permission checks still use the merged `roles` above
   const assignedRoles = []; // Role-only (delegated/additional duty), for display
   const blocks = [];
+  const clusters = [];
   const schoolAssignments = [];
   let name = '';
   matchingRows.forEach(row => {
@@ -299,6 +313,9 @@ function getRoleScope_(email) {
     const block = idxBlock !== -1 ? String(row[idxBlock] || '').trim() : '';
     if (block && !blocks.some(b => b.toLowerCase() === block.toLowerCase())) blocks.push(block);
 
+    const cluster = idxCluster !== -1 ? String(row[idxCluster] || '').trim() : '';
+    if (cluster && !clusters.some(c => c.toLowerCase() === cluster.toLowerCase())) clusters.push(cluster);
+
     if (!name && idxName !== -1) {
       const rowName = String(row[idxName] || '').trim();
       if (rowName) name = rowName;
@@ -325,7 +342,7 @@ function getRoleScope_(email) {
     }
   });
 
-  const scope = { email: addr, name: name, roles: roles, designations: designations, assignedRoles: assignedRoles, blocks: blocks, schoolAssignments: schoolAssignments };
+  const scope = { email: addr, name: name, roles: roles, designations: designations, assignedRoles: assignedRoles, blocks: blocks, clusters: clusters, schoolAssignments: schoolAssignments };
   try { cache.put(cacheKey, JSON.stringify(scope), MARKS_CONFIG.CACHE_SECONDS); } catch (e) {
     Logger.log('marks scope cache put failed: ' + e);
   }
@@ -443,6 +460,47 @@ function canView_(scope, schoolCode) {
       DISTRICT_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === String(v).trim().toLowerCase()) // RegisterCode.gs
     );
     if (isDistrictWidePost) return true;
+
+    // Block-wide posts (BLOCK_WIDE_DESIGNATIONS_ - BEEO/BPO, RegisterCode.gs,
+    // 2026-09-01) - unlike District-wide above, WHICH Block still comes from
+    // their own Block field (scope.blocks), so a post with none on file
+    // fails closed instead of silently falling through to the full-district
+    // default below (same fail-closed reasoning the old Block Officer branch
+    // used - an administrative post like this should always have a Block).
+    const isBlockWidePost = scope.designations.concat(scope.assignedRoles).some(v =>
+      BLOCK_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === String(v).trim().toLowerCase()) // RegisterCode.gs
+    );
+    if (isBlockWidePost) {
+      if (!scope.blocks || !scope.blocks.length) return false;
+      const inBlock = scope.blocks.some(b => getSchoolMeta_(school).block.trim().toLowerCase() === b.trim().toLowerCase());
+      if (!inBlock) return false;
+      // BEEO specifically (not BPO) is further narrowed to Primary/Middle -
+      // see BEEO_EXCLUDED_SCHOOL_CATEGORY_CODES_, RegisterCode.gs.
+      const isBeeo = scope.designations.concat(scope.assignedRoles).some(v => String(v).trim().toLowerCase() === 'beeo');
+      if (isBeeo) {
+        const categoryCode = getSchoolCategoryCode_(school); // RegisterCode.gs
+        if (categoryCode && BEEO_EXCLUDED_SCHOOL_CATEGORY_CODES_.includes(categoryCode)) return false; // RegisterCode.gs
+      }
+      return true;
+    }
+
+    // Cluster-wide posts (CLUSTER_WIDE_DESIGNATIONS_ - Principal Cluster
+    // School, RegisterCode.gs, 2026-09-01) - same fail-closed pattern as
+    // Block-wide above, one level down: WHICH Cluster comes from their own
+    // "Cluster Name" field (scope.clusters), not hardcoded.
+    const isClusterWidePost = scope.designations.concat(scope.assignedRoles).some(v =>
+      CLUSTER_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === String(v).trim().toLowerCase()) // RegisterCode.gs
+    );
+    if (isClusterWidePost) {
+      // scope.clusters may be missing entirely on a scope object cached
+      // before this field existed (marks_scope cache, up to
+      // MARKS_CONFIG.CACHE_SECONDS old) - guard rather than crash; it'll
+      // pick up the real value once that cache entry naturally expires (or
+      // clearMarksCaches() is run).
+      if (!scope.clusters || !scope.clusters.length) return false;
+      return scope.clusters.some(c => getSchoolMeta_(school).cluster.trim().toLowerCase() === c.trim().toLowerCase());
+    }
+
     if (scope.schoolAssignments.length) return scopeHasSchool_(scope, schoolCode);
     if (scope.blocks.length) return scope.blocks.some(b => getSchoolMeta_(school).block.trim().toLowerCase() === b.trim().toLowerCase());
     return true; // no School Code and no Block on file either - district-wide by default for an ordinary Viewer too
@@ -1034,7 +1092,12 @@ function getSubjectsForClassExam_(classNum, examName) {
         // Biology) - leaving those blank is the intended way to mark them
         // as electives, not an oversight to be defaulted the other way.
         compulsory: idxCompulsory === -1 ? true : parseYesNo_(r[idxCompulsory], false)
-      }));
+      }))
+      // A Subject Name of "All" is a total-of-all-subjects row, not a real
+      // subject to collect marks for - excluded here (the single shared
+      // source getMarksGrid/saveMarksGrid both resolve subjects through) so
+      // it never appears as a markable column, no matter which exam/class.
+      .filter(s => s.name.toLowerCase() !== 'all');
   }
   // idxExamCol === -1 means this Exam Name has no matching column in
   // Subjects at all yet - returns [] (same "nothing configured for this
@@ -1107,6 +1170,12 @@ function getActiveStudentsForSchool_(schoolCode) {
   const idx = colIndexes_(headers, ['Student ID', 'Name', 'School Code', 'Class', 'Section', 'Gender', 'Status']);
   const idxRoll = headers.indexOf('Roll Number');
   const idxSubjects = headers.indexOf('Subjects'); // elective Subject Codes, semicolon-separated
+  // Optional column - 1=SC, 2=ST, 3=OBC, 4=General (see socialCategoryLabel_,
+  // ReportsCode.gs). Not every Block's Students sheet has this yet; blank/
+  // missing just means the Reports dashboard's Category donut can't chart
+  // that student, same "fails open, no error" convention as every other
+  // optional column here (Roll Number, Subjects, ...).
+  const idxCategory = headers.indexOf('Social Category');
 
   // Group every active student by their (normalized) School Code in one
   // pass, so every school in this Block's sheet gets built and cached
@@ -1124,7 +1193,8 @@ function getActiveStudentsForSchool_(schoolCode) {
       section: String(r[idx['Section']] || '').trim(),
       gender: String(r[idx['Gender']] || '').trim(),
       rollNumber: idxRoll !== -1 ? String(r[idxRoll] || '').trim() : '',
-      electives: idxSubjects !== -1 ? parseRoleList_(r[idxSubjects]) : []
+      electives: idxSubjects !== -1 ? parseRoleList_(r[idxSubjects]) : [],
+      socialCategory: idxCategory !== -1 ? String(r[idxCategory] || '').trim() : ''
     });
   });
 

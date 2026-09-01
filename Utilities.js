@@ -253,7 +253,7 @@ function stripUdiseLeadingZero_(v) {
  */
 function getSchoolsData_() {
   const cache = CacheService.getScriptCache();
-  const cached = cache.get('schools_data_v1');
+  const cached = getChunkedCache_(cache, 'schools_data_v1'); // this file, below
   if (cached) return JSON.parse(cached);
 
   // "Schools" is the raw UDISE+ export format directly (what used to be
@@ -344,8 +344,52 @@ function getSchoolsData_() {
   }
 
   const result = { tree: tree, infoByCode: infoByCode };
-  try { cache.put('schools_data_v1', JSON.stringify(result), CONFIG.CACHE_SECONDS); } catch (e) {}
+  try { putChunkedCache_(cache, 'schools_data_v1', JSON.stringify(result), CONFIG.CACHE_SECONDS); } catch (e) {}
   return result;
+}
+
+/**
+ * CacheService caps each key at ~100KB - "schools_data_v1" (the full
+ * Block/Cluster/School tree PLUS per-school Category/Classes/Designations
+ * for all ~1,800 schools in the district) comfortably exceeds that.
+ * (2026-09-01 finding: the plain cache.put() this replaced was silently
+ * failing on EVERY call via its try/catch, so getSchoolsData_ - and
+ * therefore getLocationHierarchy_/getSchoolInfo_, used throughout the
+ * Location picker, Marks Collection, and Survey/Exam restrictions - was
+ * doing a full fresh "Schools" sheet read on every single call, not once
+ * per CONFIG.CACHE_SECONDS as intended. A dummy-data generator hammering
+ * getSchoolMeta_/getSchoolInfo_ once per unique school in a tight loop is
+ * what actually exposed this as a 6-minute timeout, but the bug was
+ * silently slowing the live app too.) Splits the JSON string across as
+ * many CACHE_CHUNK_SIZE_-sized keys as needed, plus one small manifest key
+ * recording the chunk count, and reassembles on read - generic enough to
+ * reuse for any other cache value that risks the same limit.
+ */
+const CACHE_CHUNK_SIZE_ = 90000; // stay safely under CacheService's ~100KB per-key cap
+
+function putChunkedCache_(cache, keyPrefix, value, ttlSeconds) {
+  const chunks = [];
+  for (let i = 0; i < value.length; i += CACHE_CHUNK_SIZE_) chunks.push(value.slice(i, i + CACHE_CHUNK_SIZE_));
+  const payload = {};
+  payload[keyPrefix + '_n'] = String(chunks.length);
+  chunks.forEach((c, i) => { payload[keyPrefix + '_c' + i] = c; });
+  cache.putAll(payload, ttlSeconds);
+}
+
+function getChunkedCache_(cache, keyPrefix) {
+  const nStr = cache.get(keyPrefix + '_n');
+  if (!nStr) return null;
+  const n = Number(nStr);
+  const keys = [];
+  for (let i = 0; i < n; i++) keys.push(keyPrefix + '_c' + i);
+  const parts = cache.getAll(keys);
+  const chunks = [];
+  for (let i = 0; i < n; i++) {
+    const part = parts[keyPrefix + '_c' + i];
+    if (part === undefined || part === null) return null; // a chunk expired/evicted independently of the others - treat as a full miss and rebuild, rather than reassembling a corrupt/partial value
+    chunks.push(part);
+  }
+  return chunks.join('');
 }
 
 /** Block -> Cluster -> [{name, code}] tree - unchanged external shape/behavior for every existing caller (SurveysCode.gs, Auth.gs, Markscode.gs, Setupblockspreadsheets.gs); now backed by getSchoolsData_ above instead of its own separate sheet read. */
@@ -835,6 +879,7 @@ function clearAllCaches() {
   cache.remove('schools_data_v1');
   cache.remove('email_role_map_v1');
   cache.remove('whatsapp_number_map_v1');
+  cache.remove('staff_type_approver_rows_v1'); // getStaffTypeApproverRows_, RegisterCode.gs
 
   // survey_def_ is cached per-survey, so loop over every SurveyID currently in
   // the Surveys sheet (active or not) and clear each one.
@@ -883,6 +928,8 @@ function onEdit(e) {
       // clearAllCaches() from the editor's function dropdown.
     } else if (sheetName === CONFIG.SCHOOLS_SHEET_NAME) {
       cache.remove('schools_data_v1');
+    } else if (sheetName === STAFF_TYPE_APPROVER_SHEET_) { // RegisterCode.gs
+      cache.remove('staff_type_approver_rows_v1');
     }
 
     // Marks Collection module (MarksCode.gs) - Students/Subjects/Responders

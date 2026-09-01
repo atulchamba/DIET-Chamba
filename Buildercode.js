@@ -408,11 +408,19 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
     if (isExisting && hasResponses) {
       // LOCKED: this survey already has responses - Question text/Type
       // stay exactly as they were; only update the fields that don't
-      // affect the Responses sheet's already-built header row.
+      // affect the Responses sheet's already-built header row. Patches a
+      // COPY of the row's CURRENT sheet values (qValues[rowNum-1], already
+      // read above) and writes it back in ONE setValues() call instead of
+      // one setValue() per changed field (2026-09-01 perf fix) - same
+      // pattern the non-locked branch below already uses; this branch just
+      // never got it since it only touches 3 of the row's fields rather
+      // than rebuilding the whole row.
       const rowNum = existingQuestionRows[questionId];
-      if (qIdxDesignation !== -1) qSheet.getRange(rowNum, qIdxDesignation + 1).setValue(q.designation || '');
-      if (qIdxValidation !== -1) qSheet.getRange(rowNum, qIdxValidation + 1).setValue(encodeValidationRule_(buildValidationRule_(q)));
-      qSheet.getRange(rowNum, qIdx['Required'] + 1).setValue(q.required ? 'TRUE' : 'FALSE');
+      const lockedRow = qValues[rowNum - 1].slice();
+      if (qIdxDesignation !== -1) lockedRow[qIdxDesignation] = q.designation || '';
+      if (qIdxValidation !== -1) lockedRow[qIdxValidation] = encodeValidationRule_(buildValidationRule_(q));
+      lockedRow[qIdx['Required']] = q.required ? 'TRUE' : 'FALSE';
+      qSheet.getRange(rowNum, 1, 1, lockedRow.length).setValues([lockedRow]);
       queueOptionsForQuestion_(desiredOptionsByQuestionId, questionId, q.options, q.type);
       submittedIds.add(questionId);
       return;

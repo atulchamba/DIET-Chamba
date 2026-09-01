@@ -765,7 +765,7 @@
       return;
     }
     container.innerHTML = sections.map(s =>
-      '<button type="button" class="picker-pill" data-section="' + escapeXml_(s) + '">' + escapeXml_(s) + '</button>'
+      '<button type="button" class="picker-pill" data-section="' + escapeXml_(s) + '">' + escapeXml_(sectionLabel_(s)) + '</button>'
     ).join('');
     container.querySelectorAll('.picker-pill').forEach(btn => {
       btn.addEventListener('click', function () { selectSection(btn.dataset.section); });
@@ -1238,7 +1238,7 @@
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     });
 
-    const filename = ('Marks_' + (g.schoolName || 'School') + '_Class' + ctx.classNum + ctx.section + '_' + ctx.examId + '.xlsx')
+    const filename = ('Marks_' + (g.schoolName || 'School') + '_Class' + ctx.classNum + (ctx.section ? sectionLabel_(ctx.section) : '') + '_' + ctx.examId + '.xlsx')
       .replace(/[^\w.\-]+/g, '_');
     triggerBlobDownload_(blob, filename);
   }
@@ -1480,6 +1480,17 @@
     return String(str).replace(/[&<>"']/g, function (ch) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[ch];
     });
+  }
+
+  // Students.Section is coded (1=A, 2=B, 3=C, 4=D, 5=E - confirmed with DIET
+  // Chamba 2026-09-01). Label-only, same convention as Reports.html's own
+  // copy of this - the Section pill's data-section (and every server call
+  // that uses it) keeps the raw code, since that's what
+  // getClassSectionsForSchool/getStudentsForClassSection_ (Markscode.gs)
+  // actually compare against; only the text shown to a human changes.
+  const SECTION_LABELS_ = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E' };
+  function sectionLabel_(raw) {
+    return SECTION_LABELS_[String(raw).trim()] || raw;
   }
 
   function triggerBlobDownload_(blob, filename) {

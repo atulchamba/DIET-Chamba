@@ -648,6 +648,7 @@ function handleMyDataKeyword_(phone) {
   const rows = [
     { id: 'survey', title: 'Submit Data' },
     { id: 'marks', title: 'Submit Exam Marks' },
+    { id: 'reports', title: 'Performance Reports', description: 'Student marks by class, compared across exams' },
     { id: 'editprofile', title: 'Edit My Profile' },
     { id: 'changeemail', title: 'Change My Email' },
     // Same 'register' id/handler the "unrecognized number" menu above
@@ -731,6 +732,7 @@ function describeMenuAppLink_(queryParams) {
     return exam ? 'entering marks for "' + exam.name + '"' : 'Marks Collection';
   }
   if (q.app === 'marks') return 'Marks Collection (Enter Marks)';
+  if (q.app === 'reports') return 'Student Performance Reports';
   if (q.app === 'builder') return 'the Exam/Form Creator';
   return 'the data collection picker (Submit a Form)';
 }
@@ -1643,6 +1645,7 @@ function doPost(e) {
         case 'changeemail': return promptForChangeEmailInput_(interactive.phone);
         case 'survey': return handleSurveyMenuTap_(interactive.phone);
         case 'marks': return handleExamMenuTap_(interactive.phone);
+        case 'reports': return handleMenuAppLink_(interactive.phone, { app: 'reports' });
         case 'editprofile': return handleEditProfileTap_(interactive.phone);
         // "Quit" row (handleMyDataKeyword_'s menu) - no-op exit, just a
         // polite close-out since WhatsApp lists have no native "cancel".

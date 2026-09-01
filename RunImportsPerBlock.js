@@ -48,7 +48,8 @@ function importTissa()     { importStudentsFromSourceSheet('TISSA'); }
  */
 function runAllBlockImports() {
   const blocks = [
-     'SUNDLA', 'TISSA'
+    'BANIKHET', 'BHARMOUR', 'CHAMBA', 'CHOWARI', 'GAROLA', 'GEHRA', 'HARDASPURA',
+    'KALHEL', 'KIANI', 'MEHLA', 'PANGI', 'SALOONI', 'SIHUNTA', 'SUNDLA', 'TISSA'
   ];
   blocks.forEach(block => {
     Logger.log('--- Importing ' + block + ' ---');

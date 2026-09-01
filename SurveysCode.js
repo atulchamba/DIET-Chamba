@@ -203,6 +203,16 @@ function doGet(e) {
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
 
+  if (app === 'reports') {
+    const reportsTemplate = HtmlService.createTemplateFromFile('Reports');
+    reportsTemplate.baseUrl = ScriptApp.getService().getUrl();
+    reportsTemplate.continueToken = (e && e.parameter && e.parameter.continue) ? String(e.parameter.continue).trim() : '';
+    return reportsTemplate.evaluate()
+      .setTitle('Student Performance Reports')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
+
   if (app === 'marks') {
     const marksTemplate = HtmlService.createTemplateFromFile('MarksIndex');
     marksTemplate.baseUrl = ScriptApp.getService().getUrl();

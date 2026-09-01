@@ -643,6 +643,36 @@ const DISTRICT_WIDE_DESIGNATIONS_ = [
   'DIET Principal'
 ];
 
+// Designations whose post covers every School within ONE Block, rather than
+// the whole district - BEEO/BPO, administrative-tier posts with no single
+// School Code of their own (see saveVerification's/getApproverForStaffType_'s
+// comments elsewhere for the same BEEO/BPO no-School-Code pattern in the
+// approval-routing system - this is the separate Marks Collection/Reports
+// access grant, not that). WHICH Block is read from their own Block field on
+// Responders at check time (scope.blocks - canView_'s Viewer branch,
+// Markscode.gs / reportableSchoolCodes_, ReportsCode.gs), not hardcoded here.
+const BLOCK_WIDE_DESIGNATIONS_ = ['BEEO', 'BPO'];
+
+// BEEO's Block-wide view is narrower than BPO's: every school in their Block
+// EXCEPT these School_Category_Codes (5 = GSSSS, 7 = GHS - confirmed with
+// DIET Chamba 2026-09-01) - i.e. Primary/Middle only, not High/Senior
+// Secondary. BPO has no such restriction. Checked specifically against the
+// literal "BEEO" designation (not just "holds a Block-wide post" generally)
+// - see canView_'s Viewer branch, Markscode.gs, and reportableSchoolCodes_,
+// ReportsCode.gs.
+const BEEO_EXCLUDED_SCHOOL_CATEGORY_CODES_ = ['5', '7'];
+
+// Designations whose post covers every School within ONE Cluster - read from
+// their own "Cluster Name" field on Responders (scope.clusters), same
+// convention as BLOCK_WIDE_DESIGNATIONS_ above just one level down the
+// hierarchy. Exact string per 2026-09-01 confirmation - NOT the older,
+// retired "Principal (Cluster School)" self-registration special case (see
+// translateStaffTypeToDesignation_'s 2026-08-29 comment) - this is checked
+// against whatever literally sits in a Responders row's Designation/Role
+// column, regardless of how it got there (self-registration or a manual
+// sheet edit).
+const CLUSTER_WIDE_DESIGNATIONS_ = ['Principal Cluster School'];
+
 /**
  * True if the "Finish Registering" self-claimed Designation or any
  * Additional Role matches DISTRICT_WIDE_DESIGNATIONS_ (case-insensitive) -
@@ -701,6 +731,49 @@ function translateStaffTypeToDesignation_(staffType, schoolCategoryCode) {
 const STAFF_TYPE_APPROVER_SHEET_ = 'StaffTypeApprover';
 
 /**
+ * Single cached read of the StaffTypeApprover sheet - getApproverForStaffType_,
+ * getApproverForStaffTypeAnyCategory_, getStaffTypesForCategory_, and
+ * getStaffTypeDesignationOptions_ all filter this ONE read instead of each
+ * doing its own sheet.getDataRange().getValues() (2026-09-01 perf fix, same
+ * pattern as listActiveSurveys/handleSurveyMenuTap_ - Auth.gs/SurveysCode.gs).
+ * This sheet is static within a request, but was being re-read from scratch
+ * on every one of normalizeToStaffType_'s up-to-5 escalation hops x up-to-3
+ * Designation/Role values, PER pending response row on the Verify Responses
+ * list load (VerifyCode.gs) - 30-45+ fresh reads of the same sheet for one
+ * page load. Cached under CONFIG.CACHE_SECONDS (Utilities.gs, 6h) like every
+ * comparable lookup elsewhere in this project; onEdit (Utilities.gs) busts
+ * it immediately on any StaffTypeApprover edit, and clearAllCaches() covers
+ * it too. checkStaffTypeApproverLabelCollisions() (below) deliberately does
+ * its OWN direct read instead - a manual post-edit diagnostic should see the
+ * sheet as it is right now, not a stale cached copy.
+ */
+function getStaffTypeApproverRows_() {
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'staff_type_approver_rows_v1';
+  const cached = cache.get(cacheKey);
+  if (cached) return JSON.parse(cached);
+
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
+  let rows = [];
+  if (sheet) {
+    const values = sheet.getDataRange().getValues();
+    const headers = values[0] || [];
+    const idxCat = findColumnIndexCI_(headers, 'School_Category_Code');
+    const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // 2026-08-29: StaffTypeApprover's own header was renamed from "Staff Type" to "Staff_Type"
+    const idxApprover = findColumnIndexCI_(headers, 'Approver');
+    if (idxCat !== -1 && idxStaffType !== -1) {
+      rows = values.slice(1).map(r => ({
+        category: String(r[idxCat] || '').trim(),
+        staffType: String(r[idxStaffType] || '').trim(),
+        approver: idxApprover !== -1 ? String(r[idxApprover] || '').trim() : ''
+      }));
+    }
+  }
+  try { cache.put(cacheKey, JSON.stringify(rows), CONFIG.CACHE_SECONDS); } catch (e) {}
+  return rows;
+}
+
+/**
  * Looks up who approves a given (School_Category_Code, Staff_Type) pair,
  * from the hand-maintained "StaffTypeApprover" sheet (School_Category_Code |
  * Staff Type | Approver) - the final human-editable authority now that the
@@ -709,22 +782,13 @@ const STAFF_TYPE_APPROVER_SHEET_ = 'StaffTypeApprover';
  * '' if no row matches (nothing configured for this combination yet).
  */
 function getApproverForStaffType_(schoolCategoryCode, staffType) {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
-  if (!sheet) return '';
-  const values = sheet.getDataRange().getValues();
-  const headers = values[0] || [];
-  const idxCat = findColumnIndexCI_(headers, 'School_Category_Code');
-  const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // 2026-08-29: StaffTypeApprover's own header was renamed from "Staff Type" to "Staff_Type"
-  const idxApprover = findColumnIndexCI_(headers, 'Approver');
-  if (idxCat === -1 || idxStaffType === -1 || idxApprover === -1) return '';
-
   const targetCat = normalizeCode_(schoolCategoryCode); // Markscode.gs
   const targetStaffType = String(staffType || '').trim().toLowerCase();
-  const row = values.slice(1).find(r =>
-    normalizeCode_(r[idxCat]) === targetCat &&
-    String(r[idxStaffType] || '').trim().toLowerCase() === targetStaffType
+  const row = getStaffTypeApproverRows_().find(r =>
+    normalizeCode_(r.category) === targetCat &&
+    r.staffType.toLowerCase() === targetStaffType
   );
-  return row ? String(row[idxApprover] || '').trim() : '';
+  return row ? row.approver : '';
 }
 
 /**
@@ -738,39 +802,22 @@ function getApproverForStaffType_(schoolCategoryCode, staffType) {
  * Staff_Type from the first matching row, or '' if none.
  */
 function getApproverForStaffTypeAnyCategory_(staffType) {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
-  if (!sheet) return '';
-  const values = sheet.getDataRange().getValues();
-  const headers = values[0] || [];
-  const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // 2026-08-29: StaffTypeApprover's own header was renamed from "Staff Type" to "Staff_Type"
-  const idxApprover = findColumnIndexCI_(headers, 'Approver');
-  if (idxStaffType === -1 || idxApprover === -1) return '';
-
   const target = String(staffType || '').trim().toLowerCase();
   if (!target) return '';
-  const row = values.slice(1).find(r => String(r[idxStaffType] || '').trim().toLowerCase() === target);
-  return row ? String(row[idxApprover] || '').trim() : '';
+  const row = getStaffTypeApproverRows_().find(r => r.staffType.toLowerCase() === target);
+  return row ? row.approver : '';
 }
 
 /** Distinct Staff_Type values recorded for a School_Category_Code in StaffTypeApprover - used to validate an approver's edit-on-approve choice (see saveVerification, VerifyCode.gs) and by normalizeToStaffType_'s reverse lookup below. */
 function getStaffTypesForCategory_(schoolCategoryCode) {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
-  if (!sheet) return [];
-  const values = sheet.getDataRange().getValues();
-  const headers = values[0] || [];
-  const idxCat = headers.indexOf('School_Category_Code');
-  const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // Markscode.gs - StaffTypeApprover's own header (renamed 2026-08-29 from "Staff Type" to "Staff_Type")
-  if (idxCat === -1 || idxStaffType === -1) return [];
-
   const target = normalizeCode_(schoolCategoryCode); // Markscode.gs
   const seen = new Set();
   const result = [];
-  values.slice(1).forEach(r => {
-    if (normalizeCode_(r[idxCat]) !== target) return;
-    const st = String(r[idxStaffType] || '').trim();
-    if (!st || seen.has(st)) return;
-    seen.add(st);
-    result.push(st);
+  getStaffTypeApproverRows_().forEach(r => {
+    if (normalizeCode_(r.category) !== target) return;
+    if (!r.staffType || seen.has(r.staffType)) return;
+    seen.add(r.staffType);
+    result.push(r.staffType);
   });
   return result;
 }
@@ -908,21 +955,11 @@ function checkStaffTypeApproverLabelCollisions() {
  * "Who can access this survey" audience picker (Buildercode.gs).
  */
 function getStaffTypeDesignationOptions_() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
-  if (!sheet) return [];
-  const values = sheet.getDataRange().getValues();
-  const headers = values[0] || [];
-  const idxCat = findColumnIndexCI_(headers, 'School_Category_Code');
-  const idxStaffType = findColumnIndexCI_(headers, 'Staff_Type'); // 2026-08-29: StaffTypeApprover's own header was renamed from "Staff Type" to "Staff_Type"
-  if (idxCat === -1 || idxStaffType === -1) return [];
-
   const seen = new Set();
   const options = [];
-  values.slice(1).forEach(r => {
-    const cat = String(r[idxCat] || '').trim();
-    const staffType = String(r[idxStaffType] || '').trim();
-    if (!cat || !staffType) return;
-    const label = getStaffTypeLabel_(staffType, cat); // this file, above
+  getStaffTypeApproverRows_().forEach(r => {
+    if (!r.category || !r.staffType) return;
+    const label = getStaffTypeLabel_(r.staffType, r.category); // this file, above
     const key = label.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);

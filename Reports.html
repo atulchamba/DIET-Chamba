@@ -1,0 +1,794 @@
+<!--
+  Reports.html - Student Performance Reports. Reached via
+  <yourWebAppUrl>?app=reports. Auto-scopes exactly like Marks Collection's
+  own access model (see ReportsCode.gs) - a Teacher only ever sees their
+  own School+Class(es), a Principal their own School, a Block Officer their
+  own Block, District-level roles the whole district. The School/Class/
+  Section dropdowns only ever offer what the server already decided this
+  person may see; getClassReport re-checks it server-side regardless.
+
+  Uses the SAME "mydata"-via-WhatsApp verification as every other app in
+  this project (see Auth.gs) - login scaffolding below is intentionally
+  the same code as Verify.html's own (device token / continue token /
+  WhatsApp start link), just wired to this page's own report screen
+  instead of a pending-verification list.
+-->
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    :root { --green: #15803d; --green-dark: #14532d; --border: #e5e7eb; --frozen-bg: #f8f9fa; --header-bg: #f1f3f4; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; margin: 0; background: #f8f9fa; color: #1f2937; }
+    .topbar { background: var(--green); color: #fff; padding: 14px 20px; font-size: 18px; font-weight: 500; }
+    .org-header { max-width: 620px; margin: 0 auto; text-align: center; padding: 14px 20px 16px; border-bottom: 3px solid var(--green); background: #fff; }
+    .org-header .org-name { font-size: 20px; font-weight: 800; color: var(--green-dark); }
+    .org-header .org-location { font-size: 12px; font-weight: 700; color: #4b5563; text-transform: uppercase; letter-spacing: 2px; margin-top: 6px; }
+    .identity-strip { max-width: 620px; margin: 0 auto; text-align: center; font-size: 12.5px; color: #4b5563; padding: 8px 12px 0; }
+    .wrap { max-width: 720px; margin: 24px auto; padding: 0 16px 60px; }
+    .wrap.wide { max-width: 1100px; }
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0 0 4px; color: var(--green-dark); }
+    h2 { font-size: 16px; margin: 0 0 12px; color: var(--green-dark); }
+    .hint { font-size: 13px; color: #6b7280; margin: 0 0 12px; }
+    label { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 4px; }
+    input[type=text], select {
+      width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 14px;
+      border: 1px solid var(--border); border-radius: 6px; font-family: inherit;
+    }
+    .btn { display: inline-block; padding: 10px 16px; font-size: 14px; font-weight: 600; border: none; border-radius: 6px; cursor: pointer; text-decoration: none; }
+    .btn-primary { background: var(--green); color: #fff; }
+    .btn-secondary { background: #e5e7eb; color: #1f2937; }
+    .status { font-size: 13px; margin-top: 8px; }
+    .status.ok { color: var(--green-dark); }
+    .status.err { color: #b91c1c; }
+    .filter-row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .filter-row > div { flex: 1; min-width: 160px; }
+    .table-scroll { overflow-x: auto; }
+    table.report { border-collapse: collapse; width: 100%; font-size: 13px; }
+    table.report th, table.report td { border: 1px solid var(--border); padding: 6px 8px; text-align: center; white-space: nowrap; }
+    table.report th { background: var(--header-bg); font-weight: 700; }
+    table.report td.name-cell, table.report th.name-cell { text-align: left; position: sticky; left: 0; background: #fff; z-index: 1; }
+    table.report th.name-cell { background: var(--header-bg); }
+    table.report tfoot td { background: var(--frozen-bg); font-weight: 700; }
+    .pct-cell { font-weight: 600; }
+    .rank-1 { color: #b45309; font-weight: 800; }
+    .empty-note { font-size: 13.5px; color: #6b7280; padding: 20px 0; text-align: center; }
+    .chart-row { display: flex; gap: 16px; flex-wrap: wrap; }
+    .chart-box { flex: 1; min-width: 260px; }
+    .chart-box .chart-title { font-size: 14px; font-weight: 700; color: var(--green-dark); text-align: center; margin-bottom: 4px; }
+    .chart-canvas { width: 100%; height: 260px; }
+    /* One chart per row (full width, stacked vertically) - used for Marks
+       Distribution by Subject and Subject-wise Average Marks, which get too
+       cramped at 3-per-row once there are more than a couple of subjects. */
+    .chart-col { display: flex; flex-direction: column; gap: 20px; }
+    .chart-col .chart-box { min-width: 0; }
+    .chart-col .chart-canvas { height: 320px; }
+    /* Donut center total (see donut_ in renderDashboard_) - Google Charts
+       has no built-in "center label" for a pie/donut, so this overlays a
+       plain positioned div on top of the hole instead of drawing on the
+       chart itself. */
+    .donut-wrap { position: relative; }
+    .donut-center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
+    .donut-center .donut-total { font-size: 20px; font-weight: 800; color: var(--green-dark); line-height: 1.1; }
+    .donut-center .donut-caption { font-size: 11px; color: #6b7280; font-weight: 600; }
+    .low-perf-count { display: inline-block; background: #fee2e2; color: #b91c1c; font-weight: 700; border-radius: 999px; padding: 2px 10px; font-size: 12.5px; margin-left: 6px; }
+    .print-btn-row { text-align: right; margin-bottom: 12px; }
+    .pill-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 16px; }
+    .subject-pill { border: 2px solid #d1d5db; border-radius: 999px; padding: 8px 18px; font-size: 13.5px; font-weight: 700; background: #f3f4f6; color: #374151; cursor: pointer; }
+    .subject-pill.selected { border-color: var(--green-dark); background: #dcfce7; color: var(--green-dark); }
+    /* Same 5 fixed performance bands as GRADE_BANDS_ (ReportsCode.gs) -
+       colors chosen to match, low to high: red (needs help) through dark
+       green (excellent). */
+    .grade-band-legend { display: flex; gap: 16px 24px; flex-wrap: wrap; margin-top: 10px; padding: 12px 16px; background: #f8f9fa; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+    .grade-band-legend .swatch { display: inline-block; width: 16px; height: 16px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+    /* "Download as PDF" (window.print, see renderReport_/renderDashboard_) -
+       the browser's own Print dialog offers "Save as PDF" as a destination,
+       so this needs no server-side rendering at all, and prints the SAME
+       Google Charts already drawn on screen (a server-side HTML->PDF
+       conversion wouldn't include those - they only exist once client-side
+       JS draws them). This stylesheet just hides everything that isn't the
+       actual report/dashboard content once that dialog is open. */
+    @media print {
+      #loginWrap, #filterCard, #notEligibleCard, .topbar, .identity-strip, .btn, .print-btn-row, .pill-row { display: none !important; }
+      body { background: #fff; }
+      .card { border: none; box-shadow: none; padding: 8px 0; }
+      .wrap.wide { max-width: 100%; }
+      .table-scroll { overflow-x: visible; }
+      /* position:sticky exists for on-screen horizontal scrolling - a
+         printed/PDF page has no scrolling viewport for it to stick
+         relative to, and some print engines mis-place a sticky cell
+         instead of just ignoring it, which can visually shift a column
+         and blank out the gridlines around it. Static in print, sticky on
+         screen. */
+      table.report td.name-cell, table.report th.name-cell { position: static; }
+    }
+  </style>
+  <script src="https://www.gstatic.com/charts/loader.js"></script>
+  <script>google.charts.load('current', { packages: ['corechart'] });</script>
+</head>
+<body>
+
+<div class="org-header">
+  <div class="org-name">District Institute of Education and Training</div>
+  <div class="org-location">Chamba &middot; Himachal Pradesh</div>
+</div>
+<div id="identityStrip" class="identity-strip" style="display:none;"></div>
+<div class="topbar">Student Performance Reports</div>
+
+<div class="wrap" id="loginWrap">
+  <div id="deviceCheckingNote" class="card">
+    <p class="hint" style="margin:0; text-align:center;">Checking for a remembered device&hellip;</p>
+  </div>
+
+  <div class="card" id="notVerifiedNotice" style="display:none;">
+    <h2>Get Started</h2>
+    <p class="hint">To view reports, message <b>mydata</b> to our WhatsApp 78762 48058 number from your <b>own registered WhatsApp number</b>. We'll email you a link to continue.</p>
+    <a href="#" id="waStartLink" class="btn btn-primary" style="display:block; text-align:center; text-decoration:none; box-sizing:border-box; opacity:0.55; pointer-events:none;">Preparing&hellip;</a>
+    <div id="waStartMsg" class="status"></div>
+  </div>
+  <div id="waLinkVerifiedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:var(--green-dark); font-weight:600;">
+    <span>&check; Verified via WhatsApp - your Email and WhatsApp number are both confirmed.</span>
+  </div>
+  <div id="deviceRememberedNotice" style="display:none; align-items:flex-start; gap:8px; margin-top:6px; margin-bottom:8px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:12.5px; color:#78350f;">
+    <span>This device will stay signed in until you close this browser tab - <b>don't use this on a shared or school computer</b>. <button type="button" id="forgetDeviceNowBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:12.5px; padding:0; font-weight:600;">Forget this device now</button></span>
+  </div>
+  <div id="deviceRememberedRow" style="display:none; align-items:center; gap:8px; margin-top:6px; margin-bottom:8px; font-size:13px; color:#6b7280;">
+    <span>&check; Recognized this device - logged in automatically.</span>
+    <button type="button" id="forgetDeviceBtn" style="background:none; border:none; color:#1d4ed8; text-decoration:underline; cursor:pointer; font-size:13px; padding:0;">Not you? Forget this device</button>
+  </div>
+</div>
+
+<div class="wrap wide" id="appWrap" style="display:none;">
+  <div class="card" id="notEligibleCard" style="display:none;">
+    <h2>No Schools Found</h2>
+    <p class="hint" id="notEligibleMsg">You are not authorised to view reports for any school right now.</p>
+  </div>
+
+  <div class="card" id="filterCard" style="display:none;">
+    <h1>Select a Class</h1>
+    <p class="hint">Choose a Block, Cluster, School, Class and (optionally) Section to see performance across every active exam. Block/Cluster only narrow the School list below - only Schools you're actually authorised for ever appear.</p>
+    <div class="filter-row">
+      <div>
+        <label for="blockSelect">Block</label>
+        <select id="blockSelect"></select>
+      </div>
+      <div>
+        <label for="clusterSelect">Cluster</label>
+        <select id="clusterSelect"></select>
+      </div>
+      <div>
+        <label for="schoolSelect">School</label>
+        <select id="schoolSelect"></select>
+      </div>
+      <div>
+        <label for="classSelect">Class</label>
+        <select id="classSelect"></select>
+      </div>
+      <div>
+        <label for="sectionSelect">Section</label>
+        <select id="sectionSelect"><option value="">All Sections</option></select>
+      </div>
+      <div>
+        <label for="examSelect">Exam (for Dashboard)</label>
+        <select id="examSelect"></select>
+      </div>
+    </div>
+    <button class="btn btn-primary" id="generateBtn" type="button" style="margin-top:16px;">Generate Class Report</button>
+    <button class="btn btn-secondary" id="dashboardBtn" type="button" style="margin-top:16px;">View School Dashboard</button>
+    <div id="reportStatus" class="status"></div>
+  </div>
+
+  <div id="reportScreen"></div>
+  <div id="dashboardScreen"></div>
+</div>
+
+<script>
+  const CONTINUE_TOKEN = <?!= JSON.stringify(continueToken || '') ?>;
+  const DEVICE_TOKEN_STORAGE_KEY = 'dietChambaDeviceToken';
+  const STATE = { email: '', emailToken: '', waToken: '', schools: [], classSectionsBySchool: {} };
+
+  function setStatus(id, msg, cls) {
+    const el = document.getElementById(id);
+    el.textContent = msg;
+    el.className = 'status' + (cls ? ' ' + cls : '');
+  }
+  /** Compact identity line below the org header, once verified - see Index.html for the full explanation; identical behavior here. */
+  function showIdentityStrip_(identity) {
+    if (!identity || !identity.name) return;
+    const parts = [identity.name];
+    if (identity.designation) parts.push('(' + identity.designation + ')');
+    if (identity.schoolName) parts.push(identity.schoolName + (identity.schoolCode ? ' (' + identity.schoolCode + ')' : ''));
+    if (identity.block) parts.push(identity.block);
+    parts.push('Chamba');
+    const el = document.getElementById('identityStrip');
+    el.textContent = parts.join(', ');
+    el.style.display = 'block';
+  }
+  function escapeXml_(str) {
+    return String(str == null ? '' : str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+  // Students.Section is coded (1=A, 2=B, 3=C, 4=D, 5=E - confirmed with DIET
+  // Chamba 2026-09-01), same as Social Category/Gender. Label-only, same
+  // convention as Class's own value=raw/label="Class N" dropdown options -
+  // the actual dropdown VALUE stays the raw code (matches what
+  // getClassSectionsForSchool/getStudentsForClassSection_, Markscode.gs,
+  // already compare against), only the text shown to a human changes.
+  const SECTION_LABELS_ = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E' };
+  function sectionLabel_(raw) {
+    return SECTION_LABELS_[String(raw).trim()] || raw;
+  }
+
+  // ---------------- LOGIN (same pattern as Verify.html/MarksIndex.html) ----------------
+  function tryDeviceLogin_() {
+    let token;
+    try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) { token = null; }
+    if (!token) { showNormalLogin_(); return; }
+
+    google.script.run.withSuccessHandler(function (res) {
+      if (!res.valid) {
+        try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+        showNormalLogin_();
+        return;
+      }
+      STATE.email = res.email;
+      STATE.emailToken = res.emailToken;
+      STATE.waToken = res.waToken;
+      showIdentityStrip_(res.identity);
+      document.getElementById('deviceRememberedRow').style.display = 'flex';
+      enterApp();
+    }).withFailureHandler(function () { showNormalLogin_(); })
+      .verifyDeviceToken(token);
+  }
+
+  function showNormalLogin_() {
+    document.getElementById('deviceCheckingNote').style.display = 'none';
+    document.getElementById('notVerifiedNotice').style.display = 'block';
+    prepareWhatsAppLink_();
+  }
+
+  function prepareWhatsAppLink_() {
+    const waStartLink = document.getElementById('waStartLink');
+    google.script.run.withSuccessHandler(function (businessNumber) {
+      if (!businessNumber) {
+        setStatus('waStartMsg', 'Server not configured: missing WhatsApp business number.', 'err');
+        return;
+      }
+      waStartLink.href = 'https://wa.me/' + businessNumber + '?text=' + encodeURIComponent('mydata');
+      waStartLink.target = '_blank';
+      waStartLink.textContent = 'Open WhatsApp';
+      waStartLink.style.opacity = '1';
+      waStartLink.style.pointerEvents = 'auto';
+    }).withFailureHandler(function (err) { setStatus('waStartMsg', 'Error: ' + err.message, 'err'); }).getBusinessNumber();
+  }
+
+  function tryContinueTokenLogin_() {
+    if (!CONTINUE_TOKEN) return;
+    google.script.run.withSuccessHandler(function (res) {
+      if (STATE.emailToken) return;
+      if (!res.valid) return;
+
+      STATE.email = res.email;
+      STATE.emailToken = res.emailToken;
+      STATE.waToken = res.waToken;
+      showIdentityStrip_(res.identity);
+
+      document.getElementById('notVerifiedNotice').style.display = 'none';
+      document.getElementById('waLinkVerifiedRow').style.display = 'flex';
+
+      google.script.run
+        .withSuccessHandler(function (deviceRes) {
+          if (deviceRes.status === 'success' && deviceRes.token) {
+            try {
+              sessionStorage.setItem(DEVICE_TOKEN_STORAGE_KEY, deviceRes.token);
+              document.getElementById('deviceRememberedNotice').style.display = 'flex';
+            } catch (e) {}
+          }
+        })
+        .withFailureHandler(function () {})
+        .issueDeviceToken(STATE.email, STATE.emailToken, STATE.waToken);
+
+      enterApp();
+    }).withFailureHandler(function () {}).verifyContinueToken(CONTINUE_TOKEN);
+  }
+  if (CONTINUE_TOKEN) {
+    tryContinueTokenLogin_();
+  } else {
+    tryDeviceLogin_();
+  }
+
+  document.getElementById('forgetDeviceBtn').addEventListener('click', forgetThisDevice_);
+  document.getElementById('forgetDeviceNowBtn').addEventListener('click', forgetThisDevice_);
+  function forgetThisDevice_() {
+    let token;
+    try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+    try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {}
+    if (token) google.script.run.withFailureHandler(function () {}).forgetDeviceToken(token);
+    location.reload();
+  }
+
+  // ---------------- ENTER APP ----------------
+  function enterApp() {
+    document.getElementById('loginWrap').style.display = 'none';
+    document.getElementById('appWrap').style.display = 'block';
+    loadFilters_();
+    loadExams_();
+  }
+
+  // ---------------- FILTERS ----------------
+  function loadFilters_() {
+    google.script.run
+      .withSuccessHandler(function (res) {
+        STATE.schools = res.schools;
+        if (!res.schools.length) {
+          document.getElementById('notEligibleCard').style.display = 'block';
+          return;
+        }
+        document.getElementById('filterCard').style.display = 'block';
+        populateBlockOptions_();
+      })
+      .withFailureHandler(function (err) {
+        document.getElementById('notEligibleCard').style.display = 'block';
+        document.getElementById('notEligibleMsg').textContent = err.message;
+      })
+      .getReportFilters(STATE.email, STATE.emailToken, STATE.waToken);
+  }
+
+  // Block/Cluster only ever narrow STATE.schools (already the exact,
+  // server-checked set this person may report on - getReportFilters) down
+  // to which School options are offered next; they don't add any access
+  // beyond what that list already contains.
+  function populateBlockOptions_() {
+    const blocks = Array.from(new Set(STATE.schools.map(function (s) { return s.block; }).filter(Boolean))).sort();
+    const sel = document.getElementById('blockSelect');
+    sel.innerHTML = blocks.map(function (b) { return '<option value="' + escapeXml_(b) + '">' + escapeXml_(b) + '</option>'; }).join('');
+    onBlockChange_();
+  }
+
+  document.getElementById('blockSelect').addEventListener('change', onBlockChange_);
+  function onBlockChange_() {
+    const block = document.getElementById('blockSelect').value;
+    const clusters = Array.from(new Set(STATE.schools.filter(function (s) { return s.block === block; }).map(function (s) { return s.cluster; }).filter(Boolean))).sort();
+    const sel = document.getElementById('clusterSelect');
+    sel.innerHTML = clusters.map(function (c) { return '<option value="' + escapeXml_(c) + '">' + escapeXml_(c) + '</option>'; }).join('');
+    onClusterChange_();
+  }
+
+  document.getElementById('clusterSelect').addEventListener('change', onClusterChange_);
+  function onClusterChange_() {
+    const block = document.getElementById('blockSelect').value;
+    const cluster = document.getElementById('clusterSelect').value;
+    const schools = STATE.schools.filter(function (s) { return s.block === block && s.cluster === cluster; });
+    const sel = document.getElementById('schoolSelect');
+    sel.innerHTML = schools.map(function (s) {
+      return '<option value="' + escapeXml_(s.schoolCode) + '">' + escapeXml_(s.schoolName) + ' (' + escapeXml_(s.schoolCode) + ')</option>';
+    }).join('');
+    onSchoolChange_();
+  }
+
+  // getActiveExams() needs no auth params - same non-sensitive lookup
+  // convention getBusinessNumber already follows (config info, not
+  // student data), called here purely to populate the Dashboard's Exam
+  // dropdown.
+  function loadExams_() {
+    google.script.run
+      .withSuccessHandler(function (exams) {
+        STATE.exams = exams;
+        const sel = document.getElementById('examSelect');
+        sel.innerHTML = exams.map(function (e) {
+          return '<option value="' + escapeXml_(e.examId) + '">' + escapeXml_(e.name) + '</option>';
+        }).join('');
+      })
+      .withFailureHandler(function () {})
+      .getActiveExams();
+  }
+
+  document.getElementById('schoolSelect').addEventListener('change', onSchoolChange_);
+  function onSchoolChange_() {
+    const schoolCode = document.getElementById('schoolSelect').value;
+    const school = STATE.schools.find(function (s) { return s.schoolCode === schoolCode; });
+    const classSelect = document.getElementById('classSelect');
+    classSelect.innerHTML = '<option value="">Loading&hellip;</option>';
+    document.getElementById('sectionSelect').innerHTML = '<option value="">All Sections</option>';
+    if (!school) return;
+
+    google.script.run
+      .withSuccessHandler(function (res) {
+        // res.classSections: { "6": ["A","B"], "9": ["A"], ... } - only
+        // Classes that actually have active students at this School. A
+        // Teacher's own Assigned Classes (school.classes, non-null) further
+        // narrows this to the intersection, same restriction
+        // getClassSectionsForSchool itself already applies server-side for
+        // Marks Collection - reproduced here client-side too so the
+        // dropdown never shows a Class this Teacher can't run a report for.
+        STATE.classSectionsBySchool[schoolCode] = res.classSections;
+        let classNums = Object.keys(res.classSections);
+        if (school.classes) {
+          const allowed = school.classes.map(String);
+          classNums = classNums.filter(function (c) { return allowed.indexOf(c) !== -1; });
+        }
+        classNums.sort(function (a, b) { return Number(a) - Number(b); });
+        classSelect.innerHTML = classNums.length
+          ? classNums.map(function (c) { return '<option value="' + c + '">Class ' + c + '</option>'; }).join('')
+          : '<option value="">No classes with students yet</option>';
+        onClassChange_();
+      })
+      .withFailureHandler(function (err) { classSelect.innerHTML = '<option value="">' + escapeXml_(err.message) + '</option>'; })
+      .getClassSectionsForSchool(STATE.email, STATE.emailToken, STATE.waToken, schoolCode);
+  }
+
+  document.getElementById('classSelect').addEventListener('change', onClassChange_);
+  function onClassChange_() {
+    const schoolCode = document.getElementById('schoolSelect').value;
+    const classNum = document.getElementById('classSelect').value;
+    const sectionSelect = document.getElementById('sectionSelect');
+    const sections = (STATE.classSectionsBySchool[schoolCode] || {})[classNum] || [];
+    sectionSelect.innerHTML = '<option value="">All Sections</option>' +
+      sections.map(function (s) { return '<option value="' + escapeXml_(s) + '">Section ' + escapeXml_(sectionLabel_(s)) + '</option>'; }).join('');
+  }
+
+  // ---------------- REPORT ----------------
+  document.getElementById('generateBtn').addEventListener('click', function () {
+    const schoolCode = document.getElementById('schoolSelect').value;
+    const classNum = document.getElementById('classSelect').value;
+    const section = document.getElementById('sectionSelect').value;
+    if (!schoolCode || !classNum) { setStatus('reportStatus', 'Choose a School and Class first.', 'err'); return; }
+
+    document.getElementById('dashboardScreen').innerHTML = '';
+    setStatus('reportStatus', 'Generating&hellip;', '');
+    google.script.run
+      .withSuccessHandler(function (report) {
+        setStatus('reportStatus', '', '');
+        renderReport_(report);
+      })
+      .withFailureHandler(function (err) { setStatus('reportStatus', 'Error: ' + err.message, 'err'); })
+      .getClassReport(STATE.email, STATE.emailToken, STATE.waToken, schoolCode, classNum, section);
+  });
+
+  // ---------------- DASHBOARD ----------------
+  document.getElementById('dashboardBtn').addEventListener('click', function () {
+    const schoolCode = document.getElementById('schoolSelect').value;
+    const examId = document.getElementById('examSelect').value;
+    if (!schoolCode || !examId) { setStatus('reportStatus', 'Choose a School and Exam first.', 'err'); return; }
+
+    document.getElementById('reportScreen').innerHTML = '';
+    STATE.dashboardSchoolCode = schoolCode;
+    setStatus('reportStatus', 'Building dashboard&hellip;', '');
+    google.script.run
+      .withSuccessHandler(function (dash) {
+        setStatus('reportStatus', '', '');
+        google.charts.setOnLoadCallback(function () { renderDashboard_(dash); });
+      })
+      .withFailureHandler(function (err) { setStatus('reportStatus', 'Error: ' + err.message, 'err'); })
+      .getSchoolDashboard(STATE.email, STATE.emailToken, STATE.waToken, schoolCode, examId);
+  });
+
+  const CHART_COLORS_ = ['#15803d', '#2563eb', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#c026d3', '#65a30d'];
+  // Fixed by label (not by array position, like CHART_COLORS_ above) so
+  // "SC" is always the same color regardless of which categories are
+  // actually present at a given School. Matches genderLabel_/
+  // socialCategoryLabel_'s label strings (ReportsCode.gs) exactly.
+  const CATEGORY_COLORS_ = { SC: '#6faea1', ST: '#9ca3af', OBC: '#c0392b', General: '#1a4b8c' };
+  const GENDER_COLORS_ = { Male: '#2563eb', Female: '#ec4899', Transgender: '#16a34a' };
+  const DEMOGRAPHIC_FALLBACK_COLOR_ = '#d1d5db'; // 'Unspecified' (blank/unrecognized code) or any future value not in the maps above
+
+  function renderDashboard_(dash) {
+    const screen = document.getElementById('dashboardScreen');
+    let html = '<div class="print-btn-row"><button class="btn btn-secondary" type="button" onclick="window.print()">Download as PDF</button></div>';
+    html += '<div class="card">';
+    html += '<h1>' + escapeXml_(dash.schoolName) + ' - Dashboard (' + escapeXml_(dash.examName) + ')</h1>';
+    html += '<div class="chart-row">' +
+      '<div class="chart-box"><div class="chart-title">Social Category</div><div class="donut-wrap"><div id="chartCategory" class="chart-canvas"></div><div id="chartCategoryCenter" class="donut-center"></div></div></div>' +
+      '<div class="chart-box"><div class="chart-title">Gender</div><div class="donut-wrap"><div id="chartGender" class="chart-canvas"></div><div id="chartGenderCenter" class="donut-center"></div></div></div>' +
+      '<div class="chart-box"><div class="chart-title">Class-wise Strength</div><div id="chartStrength" class="chart-canvas"></div></div>' +
+      '</div></div>';
+
+    if (dash.subjects.length) {
+      html += '<div class="card"><h2>Grade Distribution Across Exams</h2>' +
+        '<p class="hint">Pick a subject to see how students fall into each performance band, one row per Exam this Subject has been marked for.</p>' +
+        '<div class="pill-row" id="gradeDistSubjectPills">' +
+        dash.subjects.map(function (s, i) {
+          return '<button type="button" class="subject-pill' + (i === 0 ? ' selected' : '') + '" data-subject="' + escapeXml_(s.name) + '">' + escapeXml_(s.name) + '</button>';
+        }).join('') +
+        '</div>' +
+        '<div id="gradeDistChart" class="chart-canvas" style="height:340px;"></div>' +
+        '<div id="gradeDistLegend" class="grade-band-legend"></div>' +
+        '</div>';
+
+      html += '<div class="card"><h2>Subject-wise Average Marks</h2><div class="chart-col">' +
+        '<div class="chart-box"><div class="chart-title">By Class</div><div id="chartAvgGrade" class="chart-canvas" style="height:300px;"></div></div>' +
+        '<div class="chart-box"><div class="chart-title">By Social Category</div><div id="chartAvgCategory" class="chart-canvas" style="height:300px;"></div></div>' +
+        '<div class="chart-box"><div class="chart-title">By Gender</div><div id="chartAvgGender" class="chart-canvas" style="height:300px;"></div></div>' +
+        '</div></div>';
+
+      html += '<div class="card"><h2>Marks Distribution by Subject</h2><p class="hint">Number of students in each marks range, for ' + escapeXml_(dash.examName) + '.</p><div class="chart-col">';
+      dash.subjects.forEach(function (s) {
+        html += '<div class="chart-box"><div class="chart-title">' + escapeXml_(s.name) + ' (/' + s.maxMarks + ')</div><div id="chartHist_' + escapeXml_(s.name.replace(/[^a-zA-Z0-9]/g, '_')) + '" class="chart-canvas"></div></div>';
+      });
+      html += '</div></div>';
+
+      html += '<div class="card"><h2>Students Needing Attention</h2><p class="hint">Below ' + Math.round(LOW_PERFORMANCE_FRACTION_CLIENT_ * 100) + '% of Maximum Marks, grouped by Class.</p>';
+      dash.subjects.forEach(function (s) {
+        const list = dash.lowPerformers[s.name] || [];
+        html += '<h2 style="margin-top:14px;">' + escapeXml_(s.name) + '<span class="low-perf-count">' + list.length + '</span></h2>';
+        if (!list.length) {
+          html += '<p class="hint">No students below the cutoff for this subject.</p>';
+        } else {
+          html += '<div class="table-scroll"><table class="report"><thead><tr><th>Class</th><th style="text-align:left;">Name</th><th>Marks</th></tr></thead><tbody>';
+          list.forEach(function (r) {
+            html += '<tr><td>' + escapeXml_(r.classNum) + '</td><td style="text-align:left;">' + escapeXml_(r.name) + '</td><td>' + r.marks + '/' + r.maxMarks + '</td></tr>';
+          });
+          html += '</tbody></table></div>';
+        }
+      });
+      html += '</div>';
+    }
+
+    screen.innerHTML = html;
+
+    // ---- Draw charts (DOM must exist first, hence after innerHTML above) ----
+    // colorMap: fixed color PER LABEL (Social Category/Gender - see
+    // CATEGORY_COLORS_/GENDER_COLORS_ above), not per array-position, so a
+    // label keeps the same color across every School regardless of which
+    // ones are actually present. centerElId/centerCaption draw the total
+    // inside the donut hole (Google Charts has no built-in center label -
+    // see .donut-center CSS), matching the reference dashboard style.
+    function donut_(elId, dataObj, colorMap, centerElId, centerCaption) {
+      const labels = Object.keys(dataObj);
+      if (!labels.length) { document.getElementById(elId).innerHTML = '<p class="hint" style="text-align:center;">No data.</p>'; return; }
+      const total = labels.reduce(function (sum, k) { return sum + dataObj[k]; }, 0);
+      const rows = labels.map(function (k) { return [k + ' (' + dataObj[k] + ')', dataObj[k]]; });
+      const colors = labels.map(function (k) { return (colorMap && colorMap[k]) || DEMOGRAPHIC_FALLBACK_COLOR_; });
+      const data = google.visualization.arrayToDataTable([['Label', 'Count']].concat(rows));
+      new google.visualization.PieChart(document.getElementById(elId)).draw(data, {
+        pieHole: 0.6, legend: { position: 'bottom' }, colors: colors,
+        pieSliceText: 'percentage', chartArea: { width: '92%', height: '78%' }
+      });
+      if (centerElId) {
+        document.getElementById(centerElId).innerHTML =
+          '<div class="donut-total">' + total + '</div><div class="donut-caption">' + escapeXml_(centerCaption || 'Total') + '</div>';
+      }
+    }
+    donut_('chartCategory', dash.demographics.byCategory, CATEGORY_COLORS_, 'chartCategoryCenter', 'Students');
+    donut_('chartGender', dash.demographics.byGender, GENDER_COLORS_, 'chartGenderCenter', 'Students');
+
+    if (dash.classStrength.length) {
+      const strengthData = google.visualization.arrayToDataTable(
+        [['Class', 'Students', { role: 'annotation' }]].concat(
+          dash.classStrength.map(function (c) { return ['Class ' + c.classNum, c.count, String(c.count)]; })
+        )
+      );
+      new google.visualization.ColumnChart(document.getElementById('chartStrength')).draw(strengthData, {
+        legend: 'none', colors: [CHART_COLORS_[1]], chartArea: { width: '80%', height: '75%' },
+        annotations: { textStyle: { fontSize: 12, bold: true, color: '#1f2937' } }
+      });
+    } else {
+      document.getElementById('chartStrength').innerHTML = '<p class="hint" style="text-align:center;">No data.</p>';
+    }
+
+    dash.subjects.forEach(function (s) {
+      const elId = 'chartHist_' + s.name.replace(/[^a-zA-Z0-9]/g, '_');
+      const buckets = dash.histograms[s.name] || [];
+      // A ColumnChart's `colors` option is per-SERIES, not per-bar - this
+      // is one series (Students) across 5 categories, so coloring each
+      // bucket individually needs a {role:'style'} column instead (Google
+      // Charts' per-row color mechanism). Buckets are already low-to-high
+      // marks, same order as GRADE_BAND_COLOR_LIST_ (Need Attention ->
+      // Excellent), so index-by-index reuse is correct even though these
+      // bucket widths (equal marks) differ from the Grade Distribution
+      // chart's bucket widths (fixed percentages) - same color meaning,
+      // "lowest scoring band is red, highest is dark green", either way.
+      const data = google.visualization.arrayToDataTable(
+        [['Range', 'Students', { role: 'style' }, { role: 'annotation' }]].concat(
+          buckets.map(function (b, i) { return [b.label, b.count, GRADE_BAND_COLOR_LIST_[i] || CHART_COLORS_[2], b.count > 0 ? String(b.count) : '']; })
+        )
+      );
+      new google.visualization.ColumnChart(document.getElementById(elId)).draw(data, {
+        legend: 'none', chartArea: { width: '80%', height: '70%' },
+        annotations: { textStyle: { fontSize: 12, bold: true, color: '#1f2937' } }
+      });
+    });
+
+    function stackedAvg_(elId, byGroup) {
+      const groups = Object.keys(byGroup);
+      if (!groups.length) { document.getElementById(elId).innerHTML = '<p class="hint" style="text-align:center;">No data.</p>'; return; }
+      // Header alternates [series, {role:'annotation'}] per subject, same
+      // technique as renderGradeDistChart_ - each stacked segment shows its
+      // own average directly on the chart instead of needing a hover.
+      const header = ['Group'];
+      dash.subjects.forEach(function (s) { header.push(s.name); header.push({ role: 'annotation' }); });
+      const rows = groups.map(function (g) {
+        const row = [g];
+        dash.subjects.forEach(function (s) {
+          const v = byGroup[g][s.name];
+          const val = (v === null || v === undefined) ? 0 : v;
+          row.push(val);
+          row.push(val > 0 ? String(val) : '');
+        });
+        return row;
+      });
+      const data = google.visualization.arrayToDataTable([header].concat(rows));
+      new google.visualization.ColumnChart(document.getElementById(elId)).draw(data, {
+        isStacked: true, colors: CHART_COLORS_, legend: { position: 'bottom' }, chartArea: { width: '80%', height: '65%' },
+        annotations: { textStyle: { fontSize: 11, bold: true, color: '#fff' } }
+      });
+    }
+    stackedAvg_('chartAvgGrade', renameKeys_(dash.averagesByGrade, function (k) { return 'Class ' + k; }));
+    stackedAvg_('chartAvgCategory', dash.averagesByCategory);
+    stackedAvg_('chartAvgGender', dash.averagesByGender);
+
+    // ---- Grade Distribution Across Exams (subject pills) ----
+    const pillsEl = document.getElementById('gradeDistSubjectPills');
+    if (pillsEl) {
+      pillsEl.querySelectorAll('.subject-pill').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          pillsEl.querySelectorAll('.subject-pill').forEach(function (b) { b.classList.remove('selected'); });
+          btn.classList.add('selected');
+          loadGradeDistribution_(btn.dataset.subject);
+        });
+      });
+      if (dash.subjects.length) loadGradeDistribution_(dash.subjects[0].name);
+    }
+  }
+
+  const GRADE_BAND_COLORS_ = {
+    needAttention: '#dc2626', progressing: '#fca5a5', satisfactory: '#eab308', veryGood: '#86d99c', excellent: '#1e8449'
+  };
+  // Same colors, low-to-high, as a plain array - lets the Marks Distribution
+  // histograms (5 equal-width bars, same bar count) reuse this exact
+  // palette positionally without needing band keys of their own. Relies on
+  // GRADE_BAND_COLORS_'s own key insertion order (needAttention -> ... ->
+  // excellent), guaranteed stable for string keys in JS.
+  const GRADE_BAND_COLOR_LIST_ = Object.values(GRADE_BAND_COLORS_);
+
+  function loadGradeDistribution_(subjectName) {
+    const chartEl = document.getElementById('gradeDistChart');
+    const legendEl = document.getElementById('gradeDistLegend');
+    if (!chartEl) return;
+    chartEl.innerHTML = '<p class="hint" style="text-align:center;">Loading&hellip;</p>';
+    google.script.run
+      .withSuccessHandler(function (dist) {
+        google.charts.setOnLoadCallback(function () { renderGradeDistChart_(dist, chartEl, legendEl); });
+      })
+      .withFailureHandler(function (err) { chartEl.innerHTML = '<p class="hint" style="text-align:center;">' + escapeXml_(err.message) + '</p>'; })
+      .getSubjectGradeDistribution(STATE.email, STATE.emailToken, STATE.waToken, STATE.dashboardSchoolCode, subjectName);
+  }
+
+  function renderGradeDistChart_(dist, chartEl, legendEl) {
+    if (!dist.exams.length) {
+      chartEl.innerHTML = '<p class="hint" style="text-align:center;">No exam has marks recorded for ' + escapeXml_(dist.subjectName) + ' yet.</p>';
+      legendEl.innerHTML = '';
+      return;
+    }
+    const bandKeys = dist.exams[0].bands.map(function (b) { return b.key; });
+    const bandLabels = {};
+    dist.exams[0].bands.forEach(function (b) { bandLabels[b.key] = b.label; });
+
+    // Header alternates [series, {role:'annotation'}] per band, so each
+    // stacked segment shows its own count directly on the chart (matching
+    // the reference dashboard) rather than needing a hover to see it.
+    const header = ['Exam'];
+    bandKeys.forEach(function (k) { header.push(bandLabels[k]); header.push({ role: 'annotation' }); });
+
+    const rows = dist.exams.map(function (e) {
+      const row = [e.examName + ' (' + e.total + ')'];
+      e.bands.forEach(function (b) { row.push(b.count); row.push(b.count > 0 ? String(b.count) : ''); });
+      return row;
+    });
+
+    const data = google.visualization.arrayToDataTable([header].concat(rows));
+    const colors = bandKeys.map(function (k) { return GRADE_BAND_COLORS_[k]; });
+    new google.visualization.BarChart(chartEl).draw(data, {
+      isStacked: true, colors: colors, legend: 'none',
+      chartArea: { width: '70%', height: '85%' },
+      annotations: { textStyle: { fontSize: 11, color: '#1f2937' } }
+    });
+
+    legendEl.innerHTML = bandKeys.map(function (k) {
+      return '<span><span class="swatch" style="background:' + GRADE_BAND_COLORS_[k] + ';"></span>' + escapeXml_(bandLabels[k]) + '</span>';
+    }).join('');
+  }
+
+  function renameKeys_(obj, fn) {
+    const out = {};
+    Object.keys(obj).forEach(function (k) { out[fn(k)] = obj[k]; });
+    return out;
+  }
+
+  const LOW_PERFORMANCE_FRACTION_CLIENT_ = 0.4; // mirrors ReportsCode.gs's LOW_PERFORMANCE_FRACTION_ - display-only, the server enforces the real cutoff
+
+  function pctCellClass_(rank) {
+    return 'pct-cell' + (rank === 1 ? ' rank-1' : '');
+  }
+
+  function renderReport_(report) {
+    const screen = document.getElementById('reportScreen');
+    if (!report.exams.length) {
+      screen.innerHTML = '<div class="card"><p class="empty-note">No active exam applies to Class ' + escapeXml_(report.classNum) +
+        ' at ' + escapeXml_(report.schoolName) + ' yet.</p></div>';
+      return;
+    }
+
+    // Union of every student who appears in ANY exam, for the comparison
+    // table - a student who's only been marked for Test 1 so far still
+    // gets a row (with blank cells for the others), rather than being
+    // dropped from the comparison entirely.
+    const byId = {};
+    const order = [];
+    report.exams.forEach(function (exam) {
+      exam.students.forEach(function (s) {
+        if (!byId[s.studentId]) { byId[s.studentId] = { rollNumber: s.rollNumber, name: s.name, section: s.section, perExam: {} }; order.push(s.studentId); }
+        byId[s.studentId].perExam[exam.examId] = s;
+      });
+    });
+    order.sort(function (a, b) {
+      const ra = byId[a].rollNumber, rb = byId[b].rollNumber;
+      if (!ra && !rb) return 0;
+      if (!ra) return 1;
+      if (!rb) return -1;
+      const na = Number(ra), nb = Number(rb);
+      if (!isNaN(na) && !isNaN(nb)) return na - nb;
+      return String(ra).localeCompare(String(rb), undefined, { numeric: true });
+    });
+
+    let html = '<div class="print-btn-row"><button class="btn btn-secondary" type="button" onclick="window.print()">Download as PDF</button></div>';
+    html += '<div class="card">';
+    html += '<h1>' + escapeXml_(report.schoolName) + ' - Class ' + escapeXml_(report.classNum) + (report.section ? ' - Section ' + escapeXml_(sectionLabel_(report.section)) : '') + '</h1>';
+    html += '<h2 style="margin-top:18px;">Comparison Across Exams</h2>';
+    html += '<p class="hint">Percentage and class rank for each exam this Class has been marked for so far.</p>';
+    html += '<div class="table-scroll"><table class="report"><thead><tr>';
+    html += '<th class="name-cell">Roll No / Name</th>';
+    report.exams.forEach(function (exam) { html += '<th colspan="2">' + escapeXml_(exam.examName) + '</th>'; });
+    html += '<th>Average %</th></tr><tr><th class="name-cell"></th>';
+    report.exams.forEach(function () { html += '<th>%</th><th>Rank</th>'; });
+    html += '<th></th></tr></thead><tbody>';
+    order.forEach(function (id) {
+      const stu = byId[id];
+      html += '<tr><td class="name-cell">' + escapeXml_(stu.rollNumber || '-') + ' &middot; ' + escapeXml_(stu.name) + '</td>';
+      const pcts = [];
+      report.exams.forEach(function (exam) {
+        const s = stu.perExam[exam.examId];
+        if (s && s.percentage !== null) {
+          pcts.push(s.percentage);
+          html += '<td class="' + pctCellClass_(s.rank) + '">' + s.percentage + '%</td><td>' + s.rank + '</td>';
+        } else {
+          html += '<td>-</td><td>-</td>';
+        }
+      });
+      const avg = pcts.length ? Math.round((pcts.reduce(function (a, b) { return a + b; }, 0) / pcts.length) * 100) / 100 : null;
+      html += '<td class="pct-cell">' + (avg === null ? '-' : avg + '%') + '</td></tr>';
+    });
+    html += '</tbody></table></div></div>';
+
+    report.exams.forEach(function (exam) {
+      html += '<div class="card">';
+      html += '<h2>' + escapeXml_(exam.examName) + ' - Detail (Class average: ' + (exam.classAvgPercentage === null ? 'n/a' : exam.classAvgPercentage + '%') + ')</h2>';
+      html += '<div class="table-scroll"><table class="report"><thead><tr><th class="name-cell">Roll No / Name</th>';
+      exam.subjects.forEach(function (s) { html += '<th>' + escapeXml_(s.name) + '<br><span class="hint" style="margin:0;">/' + s.maxMarks + '</span></th>'; });
+      html += '<th>Total</th><th>%</th><th>Rank</th></tr></thead><tbody>';
+      exam.students.forEach(function (s) {
+        html += '<tr><td class="name-cell">' + escapeXml_(s.rollNumber || '-') + ' &middot; ' + escapeXml_(s.name) + '</td>';
+        exam.subjects.forEach(function (subj) {
+          const v = s.marks[subj.code];
+          html += '<td>' + (v === '' ? '-' : v) + '</td>';
+        });
+        html += '<td>' + s.total + '/' + s.maxTotal + '</td>';
+        html += '<td class="' + pctCellClass_(s.rank) + '">' + (s.percentage === null ? '-' : s.percentage + '%') + '</td>';
+        html += '<td>' + (s.rank === null ? '-' : s.rank) + '</td></tr>';
+      });
+      html += '</tbody><tfoot><tr><td class="name-cell">Class Average</td>';
+      exam.subjects.forEach(function (subj) {
+        const avg = exam.classAverages[subj.code];
+        html += '<td>' + (avg === null ? '-' : avg) + '</td>';
+      });
+      html += '<td></td><td>' + (exam.classAvgPercentage === null ? '-' : exam.classAvgPercentage + '%') + '</td><td></td></tr></tfoot>';
+      html += '</table></div></div>';
+    });
+
+    screen.innerHTML = html;
+  }
+</script>
+
+</body>
+</html>

@@ -580,16 +580,32 @@ function saveVerification(email, emailToken, whatsappSessionToken, surveyId, row
     }
 
     const def = getSurveyDefinition(surveyId); // SurveysCode.gs - cached; saveSurveyFromBuilder already clears it on every edit
+    // Write the edited answers + Status/Verified By/Verified At in ONE
+    // setValues() call instead of one setValue() per changed cell
+    // (2026-09-01 perf fix) - this all runs while holding the app-wide
+    // LockService lock above, so every extra round-trip here widens
+    // contention for every OTHER lock-using operation in the project (marks
+    // saves, other verifications, survey response-spreadsheet creation), not
+    // just this request. Patches a COPY of check.row (rowToWrite), NOT
+    // check.row itself - check.row is passed on, unmodified, to
+    // approveRegistration_/applyProfileEditApproval_ below, which
+    // deliberately read most fields (Name, Subjects, Classes, ...) from the
+    // ORIGINAL self-claimed answers rather than any approver edit, with only
+    // Designation/Role's FINAL values passed in separately - mutating
+    // check.row in place here would silently feed edited answers into the
+    // roster row for fields that are only ever meant to reach the response
+    // sheet.
+    const now = new Date();
+    const rowToWrite = check.row.slice();
     def.questions.forEach((q, i) => {
       if (editedAnswers.hasOwnProperty(q.questionId)) {
-        check.sheet.getRange(rowNumber, check.fixedColumnCount + i + 1).setValue(editedAnswers[q.questionId]);
+        rowToWrite[check.fixedColumnCount + i] = editedAnswers[q.questionId];
       }
     });
-
-    const now = new Date();
-    check.sheet.getRange(rowNumber, check.idxStatus + 1).setValue('Verified');
-    if (check.idxVerifiedBy !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedBy + 1).setValue(email);
-    if (check.idxVerifiedAt !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedAt + 1).setValue(now);
+    rowToWrite[check.idxStatus] = 'Verified';
+    if (check.idxVerifiedBy !== -1) rowToWrite[check.idxVerifiedBy] = email;
+    if (check.idxVerifiedAt !== -1) rowToWrite[check.idxVerifiedAt] = now;
+    check.sheet.getRange(rowNumber, 1, 1, rowToWrite.length).setValues([rowToWrite]);
 
     // Ordinary verification only ever marks a response Verified - it has no
     // opinion on the roster. "Finish Registering" is the one survey where
