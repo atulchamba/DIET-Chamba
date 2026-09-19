@@ -641,6 +641,13 @@ function saveVerification(email, emailToken, whatsappSessionToken, surveyId, row
       }
     }
 
+    logActivity_(ACTIVITY_TYPES.RESPONSE_VERIFIED, { // Utilities.gs - the APPROVER's identity, not the responder's
+      email: check.verifier.email, name: check.verifier.name,
+      designation: (check.verifier.designations || [])[0] || '',
+      block: (check.verifier.blocks || [])[0] || '',
+      schoolCode: (check.verifier.schoolCodes || [])[0] || '',
+      details: 'Survey ' + surveyId + ', row ' + rowNumber
+    });
     return { status: 'success' };
   } finally {
     try { lock.releaseLock(); } catch (e) {}
@@ -679,6 +686,11 @@ function rejectResponse(email, emailToken, whatsappSessionToken, surveyId, rowNu
     if (check.idxVerifiedAt !== -1) check.sheet.getRange(rowNumber, check.idxVerifiedAt + 1).setValue(new Date());
     if (check.idxComment !== -1) check.sheet.getRange(rowNumber, check.idxComment + 1).setValue(comment || '');
 
+    logActivity_(ACTIVITY_TYPES.RESPONSE_REJECTED, { // Utilities.gs - the APPROVER's identity, not the responder's
+      email: check.verifier.email, name: check.verifier.name,
+      designation: (check.verifier.designations || [])[0] || '',
+      details: 'Survey ' + surveyId + ', row ' + rowNumber + (comment ? ' - ' + comment : '')
+    });
     return { status: 'success' };
   } finally {
     try { lock.releaseLock(); } catch (e) {}

@@ -1,6 +1,7 @@
 {
   "scriptId": "1B-zlxJViSHY16VEtOL9ovlDhSnl96yBNpTBgpCbYJCbWT22Mbk3p5_OP",
-  "rootDir": "",
+  "projectId": "245764267599",
+  "rootDir": ".",
   "scriptExtensions": [
     ".js",
     ".gs"

@@ -77,11 +77,29 @@
  */
 
 const MARKS_CONFIG = {
-  STUDENTS_SHEET: 'Students',     // Student ID | Roll Number | Name | School Code | Class | Section | Gender | Status | Subjects (electives, semicolon-separated Subject Codes)
+  STUDENTS_SHEET: 'Students',     // Student ID | Roll Number | Name | School Code | Class | Section | Gender | Status | Subjects (electives, semicolon-separated Subject Codes) | Stream (Arts/Science/Commerce, optional - see studentTakesSubject_)
   SUBJECTS_SHEET: 'Subjects',     // Subject Code | Subject Name | Short Name | Classes (semicolon-separated, e.g. "6; 7; 8") | Compulsory (Yes/No) | Stream | <Exam Name 1> | <Exam Name 2> | ... - one row per subject; each exam gets its own column (headed with that exam's exact name) holding that subject's Maximum Marks for that exam, blank = not offered in that exam
   EXAMS_SHEET: 'Exams',           // Exam ID | Exam Name | Academic Session | Max Marks Default | Active | Last Date | Designation (semicolon-separated, blank = open to all who are otherwise scoped in - see examEligible_) | Title (optional, public-facing name shown to responders instead of Exam Name - same convention as Surveys.Title) | Schools/Blocks/Clusters/Classes/School Categories (each semicolon-separated, blank = no restriction on that dimension - see examLocationEligible_; hard-blocks loading the grid at all, unlike Designation - School Categories holds raw School_Category_Code values, e.g. "1", "5", "7", NOT the readable School_Category_Label text from the "Categories" sheet) | Subjects (semicolon-separated Subject Codes or Names, blank = every subject - see filterSubjectsForExam_; narrows which subject columns appear, doesn't block loading)
   MARKS_SHEET_PREFIX: 'Marks_',
-  MARKS_META_COLS: ['Student ID', 'Student Name', 'School Code', 'School Name', 'Block', 'Cluster', 'Section', 'Gender', 'Status'],
+  // Roll Number and Social Category (2026-09-03) - both are snapshot COPIES
+  // onto each Marks_Class row, same convention Gender/Section already use
+  // here (not a live lookup) - purely so a Marks_Class sheet reads
+  // self-contained without cross-referencing Students. Roll Number is the
+  // ONE exception in this project that's also EDITABLE from the Marks
+  // entry grid (MarksIndex.html) - unlike Gender/Section/Social Category,
+  // an edit there writes THROUGH to the Students sheet's own Roll Number
+  // (keyed by Student ID, updateStudentRollNumber_ below) rather than only
+  // this row, so a student keeps ONE Roll Number across every Exam instead
+  // of silently drifting Exam-to-Exam the way Gender/Section theoretically
+  // could if ever edited post-entry (they aren't, in practice).
+  // Migrated (2026-09-04) - row-level flag, distinct from the per-Subject
+  // "Migrated" STATUS_VALUES cell below: this column is set to the literal
+  // text "Migrated" once ANY of a student's enrolled Subjects is marked
+  // Migrated for this Exam (saveMarksGrid enforces every OTHER enrolled
+  // Subject also becomes Migrated at that point, blank ones only - a
+  // Subject with a real number already entered blocks the save instead).
+  // ReportsCode.gs skips any row with this column set, in every calculation.
+  MARKS_META_COLS: ['Student ID', 'Student Name', 'Roll Number', 'School Code', 'School Name', 'Block', 'Cluster', 'Section', 'Gender', 'Social Category', 'Status', 'Migrated'],
   EXAM_COLS: ['Exam ID', 'Exam Name'],
   MARKS_TRAILER_COLS: ['Last Updated By', 'Last Updated On'],
   MAX_CLASS: 12,
@@ -95,7 +113,7 @@ const MARKS_CONFIG = {
   // Non-numeric values that are just as valid as a mark in 0..Maximum Marks.
   // Stored in the sheet with this exact casing regardless of how the
   // responder typed/pasted it (matched case-insensitively).
-  STATUS_VALUES: ['Pending', 'Absent', 'Migrated', 'Leave'],
+  STATUS_VALUES: ['Pending', 'Absent', 'Migrated', 'Leave', 'Not Opted'],
   ROLES: {
     DISTRICT_ADMIN: 'District Administrator',
     BLOCK_OFFICER: 'Block Officer',
@@ -208,7 +226,7 @@ const MARKS_CONFIG = {
 
 // ============================================================
 // Authentication for Marks Collection is entirely in Auth.gs now (the
-// shared "mydata" flow - see handleMyDataKeyword_ there) - it depends on
+// shared "ConnectDIETChamba" flow - see handleMyDataKeyword_ there) - it depends on
 // getRoleScope_ and getSchoolMeta_ below, in this file, to resolve a
 // matched WhatsApp number to its email/Block.
 // ============================================================
@@ -349,6 +367,25 @@ function getRoleScope_(email) {
   return scope;
 }
 
+/**
+ * Strips a trailing " (code)" suffix some location columns store combined -
+ * e.g. Schools' own "Block_Name_&_Code"/"CRC_Name_&_Code" columns look like
+ * "CHAMBA (020103)", and getSchoolsData_ (Utilities.gs) already strips this
+ * exact suffix off Block when building the location tree, but leaves
+ * Cluster in combined form ("nothing does exact-match comparison on Cluster
+ * anywhere in this project" - true until CLUSTER_WIDE_DESIGNATIONS_ below).
+ * Responders' own "Block_Name_&_Code"/"Cluster Name" columns are hand-typed
+ * per-row and may or may not include the same "(code)" suffix (confirmed
+ * 2026-09-01: a live BPO row had it - "CHAMBA (020103)" - which silently
+ * broke every Block-wide comparison, since getSchoolMeta_(...).block is the
+ * CODE-STRIPPED tree value "CHAMBA"). Applied on BOTH sides of every Block/
+ * Cluster comparison below so it doesn't matter which format either sheet
+ * happens to use, as long as the base name matches.
+ */
+function stripLocationCodeSuffix_(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/\s*\([^()]*\)\s*$/, '').trim();
+}
+
 /** Case-insensitive, trimmed role check - matches the convention matchesRole_ already uses elsewhere in Code.gs. Also accepts any alias listed in MARKS_CONFIG.ROLE_ALIASES for this role. */
 function scopeHasRole_(scope, roleName) {
   if (!scope || !scope.roles) return false;
@@ -402,6 +439,25 @@ function isValidClassNum_(classNum) {
 }
 
 /**
+ * Sort key for a Class identifier (2026-09-05, PP3/PP2/PP1 rename) - the
+ * three pre-primary Classes (formerly -3/-2/-1) sort BEFORE Class 1, in
+ * that order, same as the old negative numbers used to encode; every other
+ * Class sorts as its own numeric value. A plain Number(classNum) breaks
+ * once some values are non-numeric strings like "PP3" (NaN), so every
+ * Class-sorting call site in this project uses this instead of Number()
+ * directly. Client-side files (Reports.html/MarksIndex.html/Builder.html)
+ * each keep their own small copy of this same mapping, since they're
+ * separate browser JS contexts with no shared runtime.
+ */
+function classSortValue_(classNum) {
+  const s = String(classNum || '').trim().toUpperCase();
+  if (s === 'PP3') return -3;
+  if (s === 'PP2') return -2;
+  if (s === 'PP1') return -1;
+  return Number(classNum);
+}
+
+/**
  * Checks whether a person's Assigned Subjects entry matches this subject -
  * accepts either the Subject Code or the Subject Name (case-insensitive),
  * since staff may fill in Responders with whichever is more natural to type
@@ -437,18 +493,40 @@ function canEnter_(scope, schoolCode, classNum, subjectCode, subjectName) {
   return false; // Block Officer, Viewer: view-only
 }
 
-/** true if this scope permits VIEWING the given school at all. */
+/**
+ * true if this scope permits VIEWING the given school at all.
+ *
+ * Every role a person holds is checked INDEPENDENTLY below (not an
+ * exclusive if/else-if picking whichever role happens to be checked first)
+ * - someone who holds BOTH, say, School Head (Principal, own-school-only)
+ * AND Viewer (an Additional Role like BPO, Block-wide) gets the UNION of
+ * what each role grants, not silently capped at whichever came first in a
+ * fixed hierarchy (2026-09-01 fix - a real Principal-who-is-also-BPO row on
+ * Responders, Staff_Type=Principal/Role=BPO, was stuck seeing only their own
+ * school before this, since the old code returned as soon as School Head
+ * matched and never reached the Viewer/BPO branch at all).
+ */
 function canView_(scope, schoolCode) {
   if (!scope || scope.roles.length === 0) return false;
   const R = MARKS_CONFIG.ROLES;
   const school = normalizeCode_(schoolCode);
+
   if (scopeHasRole_(scope, R.DISTRICT_ADMIN)) return true;
-  if (scopeHasRole_(scope, R.SCHOOL_HEAD) || scopeHasRole_(scope, R.TEACHER)) return scopeHasSchool_(scope, schoolCode);
+
+  if ((scopeHasRole_(scope, R.SCHOOL_HEAD) || scopeHasRole_(scope, R.TEACHER)) && scopeHasSchool_(scope, schoolCode)) return true;
+
   if (scopeHasRole_(scope, R.BLOCK_OFFICER)) {
-    if (scope.schoolAssignments.length) return scopeHasSchool_(scope, schoolCode);
-    if (scope.blocks.length) return scope.blocks.some(b => getSchoolMeta_(school).block.trim().toLowerCase() === b.trim().toLowerCase());
-    return false; // no School Code and no Block on file - fails closed (a Block Officer should always have a Block)
+    if (scope.schoolAssignments.length) {
+      if (scopeHasSchool_(scope, schoolCode)) return true;
+    } else if (scope.blocks.length && scope.blocks.some(b => stripLocationCodeSuffix_(getSchoolMeta_(school).block).toLowerCase() === stripLocationCodeSuffix_(b).toLowerCase())) {
+      return true;
+    }
+    // Fails closed for BLOCK_OFFICER's own logic (no School Code and no
+    // Block on file - a Block Officer should always have one), but other
+    // roles this scope also holds (checked above/below) may still grant
+    // access independently - don't return false here.
   }
+
   if (scopeHasRole_(scope, R.VIEWER)) {
     // District-wide posts (DISTRICT_WIDE_DESIGNATIONS_, RegisterCode.gs -
     // Deputy Director of Education/DIET Lecturer/DIET Principal) always get
@@ -465,47 +543,112 @@ function canView_(scope, schoolCode) {
     // 2026-09-01) - unlike District-wide above, WHICH Block still comes from
     // their own Block field (scope.blocks), so a post with none on file
     // fails closed instead of silently falling through to the full-district
-    // default below (same fail-closed reasoning the old Block Officer branch
-    // used - an administrative post like this should always have a Block).
+    // default below (same fail-closed reasoning BLOCK_OFFICER above uses -
+    // an administrative post like this should always have a Block).
     const isBlockWidePost = scope.designations.concat(scope.assignedRoles).some(v =>
       BLOCK_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === String(v).trim().toLowerCase()) // RegisterCode.gs
     );
     if (isBlockWidePost) {
-      if (!scope.blocks || !scope.blocks.length) return false;
-      const inBlock = scope.blocks.some(b => getSchoolMeta_(school).block.trim().toLowerCase() === b.trim().toLowerCase());
-      if (!inBlock) return false;
-      // BEEO specifically (not BPO) is further narrowed to Primary/Middle -
-      // see BEEO_EXCLUDED_SCHOOL_CATEGORY_CODES_, RegisterCode.gs.
-      const isBeeo = scope.designations.concat(scope.assignedRoles).some(v => String(v).trim().toLowerCase() === 'beeo');
-      if (isBeeo) {
+      if (scope.blocks && scope.blocks.length && scope.blocks.some(b => stripLocationCodeSuffix_(getSchoolMeta_(school).block).toLowerCase() === stripLocationCodeSuffix_(b).toLowerCase())) {
+        // BEEO specifically (not BPO) is further narrowed to Primary/Middle -
+        // see BEEO_EXCLUDED_SCHOOL_CATEGORY_CODES_, RegisterCode.gs.
+        const isBeeo = scope.designations.concat(scope.assignedRoles).some(v => String(v).trim().toLowerCase() === 'beeo');
+        if (!isBeeo) return true;
         const categoryCode = getSchoolCategoryCode_(school); // RegisterCode.gs
-        if (categoryCode && BEEO_EXCLUDED_SCHOOL_CATEGORY_CODES_.includes(categoryCode)) return false; // RegisterCode.gs
+        if (!categoryCode || !BEEO_EXCLUDED_SCHOOL_CATEGORY_CODES_.includes(categoryCode)) return true; // RegisterCode.gs
       }
-      return true;
+      // Fails closed for this specific post's own logic - falls through
+      // below only to let OTHER roles/branches this scope holds (already
+      // checked above) have had their chance; does not fall through to the
+      // generic Viewer default further down (that's for an UNSPECIAL-cased
+      // Viewer, not a Block-wide post that just failed its own check).
+    } else {
+      // Cluster-wide posts (CLUSTER_WIDE_DESIGNATIONS_ - Principal Cluster
+      // School, RegisterCode.gs, 2026-09-01) - same fail-closed pattern as
+      // Block-wide above, one level down: WHICH Cluster comes from their
+      // own "Cluster Name" field (scope.clusters), not hardcoded.
+      const isClusterWidePost = scope.designations.concat(scope.assignedRoles).some(v =>
+        CLUSTER_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === String(v).trim().toLowerCase()) // RegisterCode.gs
+      );
+      if (isClusterWidePost) {
+        // scope.clusters may be missing entirely on a scope object cached
+        // before this field existed (marks_scope cache, up to
+        // MARKS_CONFIG.CACHE_SECONDS old) - guard rather than crash; it'll
+        // pick up the real value once that cache entry naturally expires
+        // (or clearMarksCaches() is run).
+        if (scope.clusters && scope.clusters.length && scope.clusters.some(c => stripLocationCodeSuffix_(getSchoolMeta_(school).cluster).toLowerCase() === stripLocationCodeSuffix_(c).toLowerCase())) {
+          return true;
+        }
+      } else {
+        // Generic Viewer fallback - no special-cased designation on this
+        // scope at all.
+        if (scope.schoolAssignments.length) {
+          if (scopeHasSchool_(scope, schoolCode)) return true;
+        } else if (scope.blocks.length) {
+          if (scope.blocks.some(b => stripLocationCodeSuffix_(getSchoolMeta_(school).block).toLowerCase() === stripLocationCodeSuffix_(b).toLowerCase())) return true;
+        } else {
+          return true; // no School Code and no Block on file either - district-wide by default for an ordinary Viewer too
+        }
+      }
     }
-
-    // Cluster-wide posts (CLUSTER_WIDE_DESIGNATIONS_ - Principal Cluster
-    // School, RegisterCode.gs, 2026-09-01) - same fail-closed pattern as
-    // Block-wide above, one level down: WHICH Cluster comes from their own
-    // "Cluster Name" field (scope.clusters), not hardcoded.
-    const isClusterWidePost = scope.designations.concat(scope.assignedRoles).some(v =>
-      CLUSTER_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === String(v).trim().toLowerCase()) // RegisterCode.gs
-    );
-    if (isClusterWidePost) {
-      // scope.clusters may be missing entirely on a scope object cached
-      // before this field existed (marks_scope cache, up to
-      // MARKS_CONFIG.CACHE_SECONDS old) - guard rather than crash; it'll
-      // pick up the real value once that cache entry naturally expires (or
-      // clearMarksCaches() is run).
-      if (!scope.clusters || !scope.clusters.length) return false;
-      return scope.clusters.some(c => getSchoolMeta_(school).cluster.trim().toLowerCase() === c.trim().toLowerCase());
-    }
-
-    if (scope.schoolAssignments.length) return scopeHasSchool_(scope, schoolCode);
-    if (scope.blocks.length) return scope.blocks.some(b => getSchoolMeta_(school).block.trim().toLowerCase() === b.trim().toLowerCase());
-    return true; // no School Code and no Block on file either - district-wide by default for an ordinary Viewer too
   }
+
   return false;
+}
+
+/**
+ * Broadest location level this scope's combined roles reach - 'district' >
+ * 'block' > 'cluster' > 'school' - for UI purposes only (which of the
+ * District/Block/Cluster/School dropdowns a report screen needs to show at
+ * all, Reports.html). Mirrors canView_'s own role/designation cascade
+ * above, but picks the WIDEST result across every role this scope holds
+ * (2026-09-13, "don't show a School-level user's Block/Cluster dropdowns
+ * when there's nothing there for them to choose") instead of canView_'s
+ * short-circuiting per-school true/false - same union-of-roles reasoning as
+ * canView_/reportableSchoolCodes_ (ReportsCode.gs): a Principal who's also
+ * a Block-wide BPO still needs their Block dropdown shown, not just their
+ * own School.
+ */
+function computeScopeLevel_(scope) {
+  const LEVEL_RANK_ = { school: 0, cluster: 1, block: 2, district: 3 };
+  let best = 'school';
+  function consider_(level) { if (LEVEL_RANK_[level] > LEVEL_RANK_[best]) best = level; }
+
+  if (!scope || !scope.roles || !scope.roles.length) return best;
+  const R = MARKS_CONFIG.ROLES;
+
+  if (scopeHasRole_(scope, R.DISTRICT_ADMIN)) return 'district';
+
+  if (scopeHasRole_(scope, R.BLOCK_OFFICER) && !scope.schoolAssignments.length && scope.blocks && scope.blocks.length) {
+    consider_('block');
+  }
+
+  if (scopeHasRole_(scope, R.VIEWER)) {
+    const isDistrictWidePost = scope.designations.concat(scope.assignedRoles).some(v =>
+      DISTRICT_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === String(v).trim().toLowerCase()) // RegisterCode.gs
+    );
+    if (isDistrictWidePost) return 'district';
+
+    const isBlockWidePost = scope.designations.concat(scope.assignedRoles).some(v =>
+      BLOCK_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === String(v).trim().toLowerCase()) // RegisterCode.gs
+    );
+    if (isBlockWidePost) {
+      if (scope.blocks && scope.blocks.length) consider_('block');
+    } else {
+      const isClusterWidePost = scope.designations.concat(scope.assignedRoles).some(v =>
+        CLUSTER_WIDE_DESIGNATIONS_.some(d => d.toLowerCase() === String(v).trim().toLowerCase()) // RegisterCode.gs
+      );
+      if (isClusterWidePost) {
+        if (scope.clusters && scope.clusters.length) consider_('cluster');
+      } else if (!scope.schoolAssignments.length) {
+        // Generic Viewer fallback, same as canView_'s matching branch.
+        if (scope.blocks && scope.blocks.length) consider_('block');
+        else return 'district'; // no School/Block on file - district-wide default
+      }
+    }
+  }
+
+  return best;
 }
 
 /** Validates the caller's dual OTP verification and returns their scope, or throws. */
@@ -513,7 +656,8 @@ function requireVerifiedScope_(email, emailToken, whatsappToken) {
   if (!isEmailVerified_(email, emailToken)) {
     throw new Error('Please verify your Email ID first.');
   }
-  if (!getVerifiedWhatsAppSession_(whatsappToken)) {
+  const waSession = getVerifiedWhatsAppSession_(whatsappToken);
+  if (!waSession) {
     // Diagnostic detail on WHY, since this same generic message can mean
     // several different underlying causes - "never verified this session",
     // "token just wasn't passed through", or "the 15-minute session
@@ -531,6 +675,17 @@ function requireVerifiedScope_(email, emailToken, whatsappToken) {
     }
     throw new Error('Please verify your WhatsApp number first. (' + detail + ')');
   }
+  // Slide the session's TTL forward on every successful call, not just the
+  // client's own periodic keepMarksSessionAlive ping - a heavy District/
+  // Block-wide report scan can itself run for a couple of minutes, during
+  // which several more report calls plus the keepalive ping may all be
+  // queued behind it; if the keepalive ping loses that race and never gets
+  // its turn before the 15-minute TTL lapses, the NEXT ordinary report call
+  // (e.g. picking a Block) hits "Please verify your WhatsApp number first"
+  // even though the person never stopped actively using the page. Any
+  // verified call reaching this far is itself proof the session is still
+  // legitimately in use, so it re-arms the full TTL.
+  CacheService.getScriptCache().put('session_' + whatsappToken, JSON.stringify(waSession), CONFIG.WHATSAPP_OTP.SESSION_EXPIRY_MINUTES * 60);
   const scope = getRoleScope_(email);
   if (!scope || scope.roles.length === 0) {
     throw new Error('This email is not authorised for Marks Collection.');
@@ -556,17 +711,31 @@ function normalizeCode_(v) {
   return s;
 }
 
+// In-execution memo, keyed by normalized School Code (2026-09-05) - see
+// getSchoolsData_'s own comment (Utilities.gs) for the underlying finding.
+// getLocationHierarchy_ being cached only removes the CacheService cost;
+// this function's OWN O(every school in the district) tree walk still ran
+// fresh on every single call otherwise - a real cost when called in a loop
+// (e.g. once per Class x Exam in getComparisonAcrossExams, ReportsCode.gs,
+// almost always for the SAME schoolCode repeated many times per report).
+const schoolMetaMemo_ = {};
+
 /** Looks up a school's name/block/cluster from the shared location hierarchy. */
 function getSchoolMeta_(schoolCode) {
-  const tree = getLocationHierarchy_(); // from Utilities.gs - already cached there
   const target = normalizeCode_(schoolCode);
+  if (schoolMetaMemo_.hasOwnProperty(target)) return schoolMetaMemo_[target];
+
+  const tree = getLocationHierarchy_(); // from Utilities.gs - already cached there
+  let result = { name: '', block: '', cluster: '' };
+  outer:
   for (const block in tree) {
     for (const cluster in tree[block]) {
       const found = tree[block][cluster].find(s => normalizeCode_(s.code) === target);
-      if (found) return { name: found.name, block: block, cluster: cluster };
+      if (found) { result = { name: found.name, block: block, cluster: cluster }; break outer; }
     }
   }
-  return { name: '', block: '', cluster: '' };
+  schoolMetaMemo_[target] = result;
+  return result;
 }
 
 /**
@@ -729,6 +898,22 @@ function buildRestrictionPair_(includedRaw, excludedRaw, mapFn) {
  * this Class/Exam.
  */
 function getActiveExams() {
+  // Cached (2026-09-02) - found live via [TIMING] logs that this was the
+  // single biggest remaining cost on an otherwise-cached Reports request
+  // (600ms-1.6s per call): unlike everything else in this project, this
+  // read the whole Exams sheet fresh on EVERY call, with no caching at all.
+  // Called at least once per getSchoolDashboard/getClassReport/
+  // getSubjectGradeDistribution request (ReportsCode.gs), regardless of
+  // whether THEIR OWN result cache hits. Cache key includes today's date
+  // (not just the epoch) so the "Active"/Last-Date filtering below - which
+  // depends on the current date - can't serve a stale answer across a
+  // midnight boundary even if the TTL happens to span it.
+  const cache = CacheService.getScriptCache();
+  const todayKey = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const cacheKey = 'active_exams_e' + marksCacheEpoch_() + '_' + todayKey;
+  const cached = getChunkedCache_(cache, cacheKey); // Utilities.gs
+  if (cached) return JSON.parse(cached);
+
   const values = mustGetSheet_(MARKS_CONFIG.EXAMS_SHEET).getDataRange().getValues();
   const headers = values[0];
   const idx = colIndexes_(headers, ['Exam ID', 'Exam Name', 'Academic Session', 'Active']);
@@ -752,7 +937,7 @@ function getActiveExams() {
   const idxSubjectsAllowed = headers.indexOf('Subjects Allowed');
   const idxSubjectsRestricted = headers.indexOf('Subjects Restricted');
   const today = stripTime_(new Date());
-  return values.slice(1)
+  const result = values.slice(1)
     .filter(r => {
       if (!r[idx['Exam ID']]) return false;
       if (!parseYesNo_(r[idx['Active']], false)) return false; // accepts TRUE/Yes (case-insensitive); blank/FALSE/No = not active
@@ -770,7 +955,28 @@ function getActiveExams() {
       const title = idxTitle !== -1 ? String(r[idxTitle] || '').trim() : '';
       return {
         examId: String(r[idx['Exam ID']]).trim(),
-        name: title || examName, // Title shown to responders; falls back to Exam Name if blank - Exam Name stays your own short internal/admin label, used nowhere else
+        name: title || examName, // Title shown to responders; falls back to Exam Name if blank - DISPLAY ONLY (chart headings, table headers, etc.)
+        // Raw "Exam Name" column value (2026-09-03) - NEVER the Title-
+        // preferring `name` above. Every internal lookup that has to match
+        // this exam against something else keyed on its own short name -
+        // getSubjectsForClassExam_ (matches a Subjects-sheet column
+        // header), the Marks_Class sheet's own "Exam Name" cell,
+        // GenerateDummyMarks.gs's target-name filter - MUST use examName,
+        // not name. Found live: once a real custom Title got set ("This is
+        // the title, the Name of this Exam is Test 1"), every one of those
+        // internal matches against exam.name silently started failing
+        // (Subjects sheet still has a column literally named "Test 1"),
+        // returning zero Subjects for every real Exam - this broke
+        // getMarksGrid/saveMarksGrid (real Teacher marks entry) and all
+        // four Reports.gs endpoints simultaneously, not just the dummy
+        // generator that surfaced it.
+        examName: examName,
+        // Raw Title column value, kept separate from the merged `name`
+        // above (2026-09-05) - for handleMarksMenuTap_'s WhatsApp exam-
+        // picker list rows (Auth.gs) to show Exam Name as the row title and
+        // Title as its description, same convention as Surveys' own
+        // surveyName/title split (listActiveSurveys, SurveysCode.gs).
+        title: title,
         session: String(r[idx['Academic Session']] || '').trim(),
         // Informational reference total only (see maxMarksDefault's use in
         // getMarksGrid) - not used for any actual per-cell mark validation,
@@ -800,6 +1006,11 @@ function getActiveExams() {
           idxSubjectsRestricted !== -1 ? parseRoleList_(r[idxSubjectsRestricted]) : [])
       };
     });
+
+  try { putChunkedCache_(cache, cacheKey, JSON.stringify(result), MARKS_CONFIG.CACHE_SECONDS); } catch (e) { // Utilities.gs
+    Logger.log('active exams cache put failed: ' + e);
+  }
+  return result;
 }
 
 /**
@@ -1054,16 +1265,69 @@ function diagnoseEmptySubjects_(classNum, examName) {
   return classRows.length + ' subject row(s) found for Class ' + classNum + ', but all ' + blankCount + ' of them have a BLANK cell under the "' + examName + '" column (Maximum Marks not filled in for this exam) - fill those in to make them appear.';
 }
 
-function getSubjectsForClassExam_(classNum, examName) {
+/**
+ * Whole-Subjects-sheet read, cached ONCE per epoch (not once per Class/Exam
+ * combination) - 2026-09-05, found live via [TIMING] logs that
+ * getSubjectsForClassExam_'s own per-(classNum,examName) cache key meant a
+ * School with e.g. 7 Classes x 5 Exams could trigger up to 35 INDEPENDENT
+ * re-reads of this sheet on a single cold-cache report load (each of the 4
+ * Reports endpoints loops classNums x exams calling it) - explains most of
+ * the reported 16-27s report load times. Exact same bug class, and exact
+ * same fix, as getActiveExams()'s own earlier "read the whole sheet fresh
+ * on EVERY call" fix above - see its comment. Callers slice/filter the
+ * returned raw rows in memory; this function does no interpretation of its
+ * own.
+ */
+// In-execution memo (2026-09-05) - see marksCacheEpoch_'s own comment for
+// why this pattern is safe (fresh global scope per execution). Layered ON
+// TOP of the CacheService layer below it, not instead of: CacheService
+// still avoids the sheet read across DIFFERENT executions within the same
+// epoch; this additionally avoids paying a CacheService round-trip (real,
+// non-trivial latency - see marksCacheEpoch_'s comment) more than once
+// PER execution, which matters here because getSubjectsForClassExam_ below
+// calls this once per (Class,Exam) pair - up to ~35 times in one report.
+let allSubjectsRawMemo_ = null;
+
+function getAllSubjectsRaw_() {
+  if (allSubjectsRawMemo_) return allSubjectsRawMemo_;
+
   const cache = CacheService.getScriptCache();
-  const cacheKey = 'marks_subjects_e' + marksCacheEpoch_() + '_' + classNum + '_' + String(examName || '').trim().toLowerCase();
-  const cached = cache.get(cacheKey);
-  if (cached) return JSON.parse(cached);
+  const cacheKey = 'all_subjects_raw_e' + marksCacheEpoch_();
+  const cached = getChunkedCache_(cache, cacheKey); // Utilities.gs
+  if (cached) { allSubjectsRawMemo_ = JSON.parse(cached); return allSubjectsRawMemo_; }
 
   const values = mustGetSheet_(MARKS_CONFIG.SUBJECTS_SHEET).getDataRange().getValues();
-  const headers = values[0];
+  const result = { headers: values[0], rows: values.slice(1) };
+  try { putChunkedCache_(cache, cacheKey, JSON.stringify(result), MARKS_CONFIG.CACHE_SECONDS); } catch (e) {} // Utilities.gs
+  allSubjectsRawMemo_ = result;
+  return result;
+}
+
+/**
+ * Per-(Class,Exam) filter of getAllSubjectsRaw_ above - deliberately NOT
+ * its own CacheService entry any more (2026-09-05): now that the expensive
+ * part (the sheet read) is covered by getAllSubjectsRaw_'s own cache, the
+ * remaining work here is a small in-memory array filter (microseconds) -
+ * cheaper to just redo it fresh on every call than to pay a CacheService
+ * round-trip (real, non-trivial latency) to avoid microseconds of JS work.
+ * A report calling this ~35 times in a loop now pays ~35 cheap in-memory
+ * filters plus ONE shared cached sheet read, instead of ~35 separate
+ * CacheService round-trips - confirmed live via direct timing test
+ * (14.2s -> 5.0s from marksCacheEpoch_ memoization alone; removing this
+ * function's own CacheService round-trip is the next increment).
+ */
+function getSubjectsForClassExam_(classNum, examName) {
+  const raw = getAllSubjectsRaw_();
+  const headers = raw.headers;
   const idx = colIndexes_(headers, ['Subject Code', 'Subject Name', 'Classes']);
   const idxCompulsory = headers.indexOf('Compulsory');
+  // Optional column - Arts/Science/Commerce. Lets the SAME Subject Name
+  // (e.g. "Public Administration") appear as multiple rows, one per
+  // Stream, each with its own per-exam Maximum Marks - see
+  // studentTakesSubject_'s stream-matching rule, which is what actually
+  // narrows a Compulsory-but-Stream-scoped subject down to just the
+  // students in that Stream instead of the whole Class.
+  const idxStream = headers.indexOf('Stream');
   // Exam column lookup is case-insensitive/trimmed, same convention used
   // everywhere else in this project (Role, Assigned Subjects, etc.) - so
   // "Test 1" in Exams.Exam Name still finds a Subjects column literally
@@ -1072,7 +1336,7 @@ function getSubjectsForClassExam_(classNum, examName) {
 
   let subjects = [];
   if (idxExamCol !== -1) {
-    subjects = values.slice(1)
+    subjects = raw.rows
       .filter(r =>
         String(r[idx['Classes']] || '').split(';').map(s => s.trim()).includes(String(classNum)) &&
         r[idxExamCol] !== '' && r[idxExamCol] !== null && r[idxExamCol] !== undefined
@@ -1091,7 +1355,8 @@ function getSubjectsForClassExam_(classNum, examName) {
         // subjects, blank for the ones that are electives (e.g. Maths,
         // Biology) - leaving those blank is the intended way to mark them
         // as electives, not an oversight to be defaulted the other way.
-        compulsory: idxCompulsory === -1 ? true : parseYesNo_(r[idxCompulsory], false)
+        compulsory: idxCompulsory === -1 ? true : parseYesNo_(r[idxCompulsory], false),
+        stream: idxStream === -1 ? '' : String(r[idxStream] || '').trim()
       }))
       // A Subject Name of "All" is a total-of-all-subjects row, not a real
       // subject to collect marks for - excluded here (the single shared
@@ -1105,7 +1370,6 @@ function getSubjectsForClassExam_(classNum, examName) {
   // newly-added Exam row with no Subjects column yet just shows an empty
   // grid instead of an error.
 
-  try { cache.put(cacheKey, JSON.stringify(subjects), MARKS_CONFIG.CACHE_SECONDS); } catch (e) {}
   return subjects;
 }
 
@@ -1117,20 +1381,56 @@ function findColumnIndexCI_(headers, name) {
 
 /**
  * true if this student takes this subject: every Compulsory subject applies
- * to everyone, electives only apply if the student's own Subjects
- * (electives) list contains this subject - matched against EITHER the
- * Subject Code or the Subject Name (case-insensitive, trimmed), since
- * staff may fill in the Students sheet with whichever is more natural to
- * type (e.g. "Maths" rather than a code like "108") - same dual-match
- * convention already used for Teacher Assigned Subjects, see
- * subjectMatchesAssigned_.
+ * to everyone IN THE SAME STREAM (a blank Stream on the subject means it's
+ * not Stream-scoped at all, so it applies class-wide as before); electives
+ * only apply if the student's own Subjects (electives) list contains this
+ * subject - matched against EITHER the Subject Code or the Subject Name
+ * (case-insensitive, trimmed), since staff may fill in the Students sheet
+ * with whichever is more natural to type (e.g. "Maths" rather than a code
+ * like "108") - same dual-match convention already used for Teacher
+ * Assigned Subjects, see subjectMatchesAssigned_.
+ *
+ * Stream matching (2026-09-11) - added after a live bug: the Subjects sheet
+ * can carry the SAME Subject Name multiple times, once per Stream (e.g.
+ * "Public Administration" for Arts/Science/Commerce, each with its own
+ * per-exam Maximum Marks), all marked Compulsory=Yes since they're
+ * compulsory WITHIN that Stream. Without this check, `subject.compulsory`
+ * alone made every one of those rows apply to every student in the Class
+ * regardless of Stream, so which row's Maximum Marks actually governed a
+ * given student's marks was arbitrary - see subjectStreamMatches_.
  */
 function studentTakesSubject_(student, subject) {
-  if (subject.compulsory) return true;
+  if (subject.compulsory) return subjectStreamMatches_(student, subject);
   if (!student.electives || student.electives.length === 0) return false;
   const norm = s => String(s || '').trim().toLowerCase();
   const targets = [norm(subject.code), norm(subject.name)];
   return student.electives.some(e => targets.includes(norm(e)));
+}
+
+/**
+ * A blank Stream on the subject means it isn't Stream-scoped - applies to
+ * the whole Class as before. So does the literal text "All" (2026-09-12
+ * fix, found live: the Subjects sheet's Classes 6-10 rows are filled in
+ * with "All" in the Stream column, presumably as a human-readable way to
+ * say "every Stream" - but this function only ever recognized a genuinely
+ * BLANK cell as "not Stream-scoped", so "All" was instead treated as a
+ * real Stream name requiring an EXACT match. Since only Class 11-12
+ * students ever get a Stream assigned at all, every Class 6-10 student's
+ * blank Stream never matched "All" - silently rejecting every Subject for
+ * every student outside Classes 11-12, district-wide, making School
+ * Overview/Subject-wise Average Marks/Compare Marks show "No marks
+ * recorded yet" for any School whose Classes are all outside 11-12).
+ * A non-blank, non-"All" Stream still only matches a student whose OWN
+ * Stream (Students sheet) matches it (case-insensitive, trimmed); a
+ * student with no Stream set never matches a genuinely Stream-scoped
+ * subject, since treating a blank student Stream as "matches everything"
+ * would silently resurrect the original bug for every not-yet-filled-in
+ * Class 11-12 student.
+ */
+function subjectStreamMatches_(student, subject) {
+  const stream = String(subject.stream || '').trim();
+  if (!stream || stream.toLowerCase() === 'all') return true;
+  return String(student.stream || '').trim().toLowerCase() === stream.toLowerCase();
 }
 
 /**
@@ -1157,14 +1457,46 @@ function studentTakesSubject_(student, subject) {
  * immediately rather than waiting out the cache window, run
  * clearMarksCaches() from the Apps Script editor's function dropdown.
  */
+// In-execution memo (2026-09-09, same fix and same reason as
+// marksSheetRowsMemo_, ReportsCode.gs) - the bulk write below already
+// populates CacheService for EVERY School in the Block on a miss, but
+// without this, a SECOND School asked for in the SAME execution still
+// pays a full CacheService round-trip to fetch what the first call just
+// wrote - multiplied by every School a bulk multi-School caller (e.g. a
+// rollup backfill) loops over. Keyed by normalized School Code, and
+// populated for every School in the Block at once on a miss (see below),
+// not just the one actually requested.
+let activeStudentsMemo_ = {};
+
 function getActiveStudentsForSchool_(schoolCode) {
+  const t0 = Date.now(); // logTiming_ - ReportsCode.gs, temporary profiling (2026-09-02)
   const cache = CacheService.getScriptCache();
   const target = normalizeCode_(schoolCode);
+  if (activeStudentsMemo_.hasOwnProperty(target)) {
+    logTiming_('getActiveStudentsForSchool_ - in-memory memo HIT (' + activeStudentsMemo_[target].length + ' students)', t0);
+    return activeStudentsMemo_[target];
+  }
   const epoch = marksCacheEpoch_();
   const cacheKey = 'marks_students_e' + epoch + '_' + target;
   const cached = cache.get(cacheKey);
-  if (cached) return JSON.parse(cached);
+  if (cached) {
+    const result = JSON.parse(cached);
+    activeStudentsMemo_[target] = result;
+    logTiming_('getActiveStudentsForSchool_ - cache HIT (' + result.length + ' students)', t0);
+    return result;
+  }
+  // A school whose own student list was too large for the bulk cache.putAll
+  // below gets chunked individually instead (see the write side) - check
+  // that too before falling through to a full re-read.
+  const chunkedCached = getChunkedCache_(cache, cacheKey + '_chunked'); // Utilities.gs
+  if (chunkedCached) {
+    const result = JSON.parse(chunkedCached);
+    activeStudentsMemo_[target] = result;
+    logTiming_('getActiveStudentsForSchool_ - chunked cache HIT (' + result.length + ' students)', t0);
+    return result;
+  }
 
+  const tRead0 = Date.now();
   const values = mustGetSheetIn_(getDataSpreadsheetForSchool_(schoolCode), MARKS_CONFIG.STUDENTS_SHEET).getDataRange().getValues();
   const headers = values[0];
   const idx = colIndexes_(headers, ['Student ID', 'Name', 'School Code', 'Class', 'Section', 'Gender', 'Status']);
@@ -1176,6 +1508,12 @@ function getActiveStudentsForSchool_(schoolCode) {
   // that student, same "fails open, no error" convention as every other
   // optional column here (Roll Number, Subjects, ...).
   const idxCategory = headers.indexOf('Social Category');
+  // Optional column - Arts/Science/Commerce, only meaningful for Classes
+  // that have Stream-specific Subjects rows (e.g. Class 11/12). Blank/
+  // missing means "no stream" - see studentTakesSubject_'s stream-matching
+  // rule, which treats a subject with a blank Stream as applying to every
+  // student regardless of this field.
+  const idxStream = headers.indexOf('Stream');
 
   // Group every active student by their (normalized) School Code in one
   // pass, so every school in this Block's sheet gets built and cached
@@ -1194,21 +1532,55 @@ function getActiveStudentsForSchool_(schoolCode) {
       gender: String(r[idx['Gender']] || '').trim(),
       rollNumber: idxRoll !== -1 ? String(r[idxRoll] || '').trim() : '',
       electives: idxSubjects !== -1 ? parseRoleList_(r[idxSubjects]) : [],
-      socialCategory: idxCategory !== -1 ? String(r[idxCategory] || '').trim() : ''
+      socialCategory: idxCategory !== -1 ? String(r[idxCategory] || '').trim() : '',
+      stream: idxStream !== -1 ? String(r[idxStream] || '').trim() : ''
     });
   });
 
+  logTiming_('getActiveStudentsForSchool_ - cache MISS, whole-Block sheet read+group (' + values.length + ' rows -> ' + Object.keys(bySchool).length + ' schools)', tRead0);
+
+  // CacheService caps each individual VALUE at ~100KB, same limit
+  // CACHE_CHUNK_SIZE_ (Utilities.gs) works around elsewhere - a single
+  // oversized school's JSON here (a School with a large enough student
+  // roster) used to blow up the WHOLE bulk cache.putAll call, and since
+  // that's wrapped in try/catch, it silently failed EVERY time, for EVERY
+  // school in the Block, not just the oversized one - meaning this cache
+  // never actually worked at all (found live 2026-09-02 via [TIMING] logs:
+  // "Argument too large: value" on every single call). Routes any
+  // oversized school through the chunked cache individually instead, so one
+  // large School's roster doesn't take down caching for the other ~150+
+  // Schools sharing this same Block spreadsheet.
+  const tPut0 = Date.now();
   try {
     const cachePayload = {};
+    const oversized = [];
     Object.keys(bySchool).forEach(code => {
-      cachePayload['marks_students_e' + epoch + '_' + code] = JSON.stringify(bySchool[code]);
+      const json = JSON.stringify(bySchool[code]);
+      if (json.length > CACHE_CHUNK_SIZE_) { // Utilities.gs
+        oversized.push(code);
+      } else {
+        cachePayload['marks_students_e' + epoch + '_' + code] = json;
+      }
     });
-    cache.putAll(cachePayload, MARKS_CONFIG.CACHE_SECONDS);
+    if (Object.keys(cachePayload).length) cache.putAll(cachePayload, MARKS_CONFIG.CACHE_SECONDS);
+    oversized.forEach(code => {
+      putChunkedCache_(cache, 'marks_students_e' + epoch + '_' + code + '_chunked', JSON.stringify(bySchool[code]), MARKS_CONFIG.CACHE_SECONDS); // Utilities.gs
+    });
+    if (oversized.length) Logger.log('getActiveStudentsForSchool_: ' + oversized.length + ' School(s) too large for the bulk cache, chunked individually: ' + oversized.join(', '));
   } catch (e) {
     Logger.log('marks students bulk cache put failed: ' + e);
   }
+  logTiming_('getActiveStudentsForSchool_ - bulk cache put', tPut0);
+  // Prime the in-memory memo for EVERY School in this Block at once, not
+  // just the one requested - this is the actual point of the memo for a
+  // bulk multi-School caller (a rollup backfill, e.g.): the SECOND, THIRD,
+  // ... School it asks for this execution now resolve for free, since this
+  // one Block-wide sheet read already computed all of them.
+  Object.keys(bySchool).forEach(code => { activeStudentsMemo_[code] = bySchool[code]; });
+  if (!activeStudentsMemo_.hasOwnProperty(target)) activeStudentsMemo_[target] = []; // this specific School has zero active students - memoize that too, so a repeat ask doesn't re-trigger a whole Block re-read
+  logTiming_('getActiveStudentsForSchool_ - TOTAL', t0);
 
-  return bySchool[target] || [];
+  return activeStudentsMemo_[target];
 }
 
 /**
@@ -1269,7 +1641,7 @@ function getStudentsForClassSection_(schoolCode, classNum, section) {
   const targetSection = String(section || '').trim().toLowerCase();
   const roster = getActiveStudentsForSchool_(schoolCode)
     .filter(stu => stu.classNum === targetClass && stu.section.toLowerCase() === targetSection)
-    .map(stu => ({ studentId: stu.studentId, name: stu.name, gender: stu.gender, rollNumber: stu.rollNumber, electives: stu.electives }));
+    .map(stu => ({ studentId: stu.studentId, name: stu.name, gender: stu.gender, rollNumber: stu.rollNumber, electives: stu.electives, socialCategory: stu.socialCategory, stream: stu.stream }));
 
   // Ascending by Roll Number - numeric-aware (so "2" sorts before "10"), with
   // a plain string fallback for anything non-numeric, and blanks pushed to
@@ -1399,7 +1771,12 @@ function marksSheetName_(classNum) {
   return (MARKS_CONFIG.MARKS_SHEET_PREFIX + 'Class' + classNum).substring(0, 100);
 }
 
-/** Gets or creates the Marks_Class<N> sheet (one per class, holding every exam), adding any missing subject columns. Routed to the school's own Block spreadsheet (see getDataSpreadsheetForSchool_) if one is on file, otherwise the central spreadsheet. */
+/** The paired "reference" column name that always sits right after a Subject's own marks column, holding that Subject's Maximum Marks for the row's specific Exam (2026-09-03) - a per-ROW value, not a fixed per-column constant, since the same Subject can have a different Maximum Marks in different Exams. */
+function subjectMaxMarksColName_(subjectName) {
+  return subjectName + ' - Max Marks';
+}
+
+/** Gets or creates the Marks_Class<N> sheet (one per class, holding every exam), adding any missing subject columns (each Subject gets its own marks column PLUS a paired "<Subject> - Max Marks" column right after it - see subjectMaxMarksColName_). Routed to the school's own Block spreadsheet (see getDataSpreadsheetForSchool_) if one is on file, otherwise the central spreadsheet. */
 function getOrCreateMarksSheet_(schoolCode, classNum, subjects) {
   const ss = getDataSpreadsheetForSchool_(schoolCode);
   const name = marksSheetName_(classNum);
@@ -1407,19 +1784,24 @@ function getOrCreateMarksSheet_(schoolCode, classNum, subjects) {
 
   if (!sheet) {
     sheet = ss.insertSheet(name);
-    const header = MARKS_CONFIG.MARKS_META_COLS.concat(MARKS_CONFIG.EXAM_COLS).concat(subjects.map(s => s.name)).concat(MARKS_CONFIG.MARKS_TRAILER_COLS);
+    const subjectCols = [];
+    subjects.forEach(s => { subjectCols.push(s.name, subjectMaxMarksColName_(s.name)); });
+    const header = MARKS_CONFIG.MARKS_META_COLS.concat(MARKS_CONFIG.EXAM_COLS).concat(subjectCols).concat(MARKS_CONFIG.MARKS_TRAILER_COLS);
     sheet.appendRow(header);
     sheet.setFrozenRows(1);
     sheet.setFrozenColumns(2);
   } else {
-    // Add any subject columns that don't exist yet (e.g. a new subject added later).
+    // Add any subject (+ its paired Max Marks) columns that don't exist yet
+    // (e.g. a new subject added later). insertAt is recomputed each
+    // iteration (not hoisted once) since headers.length grows as each pair
+    // is spliced in.
     const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-    const trailerStart = headers.length - MARKS_CONFIG.MARKS_TRAILER_COLS.length;
     subjects.forEach(s => {
       if (headers.indexOf(s.name) === -1) {
-        sheet.insertColumnBefore(trailerStart + 1);
-        sheet.getRange(1, trailerStart + 1).setValue(s.name);
-        headers.splice(trailerStart, 0, s.name);
+        const insertAt = headers.length - MARKS_CONFIG.MARKS_TRAILER_COLS.length;
+        sheet.insertColumnsBefore(insertAt + 1, 2);
+        sheet.getRange(1, insertAt + 1, 1, 2).setValues([[s.name, subjectMaxMarksColName_(s.name)]]);
+        headers.splice(insertAt, 0, s.name, subjectMaxMarksColName_(s.name));
       }
     });
   }
@@ -1469,12 +1851,14 @@ function ensureRosterRows_(sheet, roster, schoolMeta, schoolCode, section, examI
       const row = new Array(sheet.getLastColumn()).fill('');
       row[col['Student ID']] = stu.studentId;
       row[col['Student Name']] = stu.name;
+      row[col['Roll Number']] = stu.rollNumber || '';
       row[col['School Code']] = schoolCode;
       row[col['School Name']] = schoolMeta.name;
       row[col['Block']] = schoolMeta.block;
       row[col['Cluster']] = schoolMeta.cluster;
       row[col['Section']] = section;
       row[col['Gender']] = stu.gender;
+      row[col['Social Category']] = stu.socialCategory || '';
       row[col['Status']] = 'Active';
       row[col['Exam ID']] = examId;
       row[col['Exam Name']] = examName;
@@ -1522,7 +1906,7 @@ function getMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, se
   const locationCheck = examLocationEligible_(exam, schoolCode, classNum);
   if (!locationCheck.ok) throw new Error(locationCheck.message);
 
-  const subjectsBeforeExamFilter = getSubjectsForClassExam_(classNum, exam.name);
+  const subjectsBeforeExamFilter = getSubjectsForClassExam_(classNum, exam.examName);
   const subjectsAll = filterSubjectsForExam_(subjectsBeforeExamFilter, exam);
   // Distinguishes "nothing exists for this Class/Exam at all" (diagnoseEmptySubjects_'s
   // usual job) from "subjects exist, but Exams.Subjects filtered every one
@@ -1534,12 +1918,12 @@ function getMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, se
       ? (exam.subjects.included.length
           ? 'This exam only collects: ' + exam.subjects.included.join(', ') + ' - none of which apply to Class ' + classNum + '.'
           : 'This exam excludes: ' + exam.subjects.excluded.join(', ') + ' - which covers every subject offered for Class ' + classNum + '.')
-      : diagnoseEmptySubjects_(classNum, exam.name);
+      : diagnoseEmptySubjects_(classNum, exam.examName);
   const roster = getStudentsForClassSection_(schoolCode, classNum, section);
   const schoolMeta = getSchoolMeta_(schoolCode);
 
   const sheet = getOrCreateMarksSheet_(schoolCode, classNum, subjectsAll);
-  const idToRow = ensureRosterRows_(sheet, roster, schoolMeta, schoolCode, section, examId, exam.name);
+  const idToRow = ensureRosterRows_(sheet, roster, schoolMeta, schoolCode, section, examId, exam.examName);
   const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   const subjectColIdx = {};
   subjectsAll.forEach(s => { subjectColIdx[s.code] = headers.indexOf(s.name); });
@@ -1596,7 +1980,7 @@ function getMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, se
  * Saves a grid of edits.
  * edits = [{ studentId, subjectCode, marks }]  (marks: number, or '' / null to clear)
  */
-function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, section, examId, edits) {
+function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, section, examId, edits, rollNumberEdits) {
   const scope = requireVerifiedScope_(email, emailToken, whatsappToken);
   // Same check as getMarksGrid's entry point - see its comment.
   if (!isValidClassNum_(classNum)) return { status: 'error', message: 'Invalid class: "' + classNum + '" (must be 1-' + MARKS_CONFIG.MAX_CLASS + ').' };
@@ -1613,14 +1997,14 @@ function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, s
   // filterSubjectsForExam_) - subjectObj lookups below fail with "Unknown
   // subject" for any edit targeting a subject this exam excludes, exactly
   // as if that subject simply didn't exist for this Class/Exam at all.
-  const subjectsAll = filterSubjectsForExam_(getSubjectsForClassExam_(classNum, exam.name), exam);
+  const subjectsAll = filterSubjectsForExam_(getSubjectsForClassExam_(classNum, exam.examName), exam);
   const roster = getStudentsForClassSection_(schoolCode, classNum, section);
   const rosterById = {};
   roster.forEach(s => { rosterById[s.studentId] = s; });
   const schoolMeta = getSchoolMeta_(schoolCode);
 
   const sheet = getOrCreateMarksSheet_(schoolCode, classNum, subjectsAll);
-  const idToRow = ensureRosterRows_(sheet, roster, schoolMeta, schoolCode, section, examId, exam.name);
+  const idToRow = ensureRosterRows_(sheet, roster, schoolMeta, schoolCode, section, examId, exam.examName);
   const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   const lastUpdatedByCol = headers.indexOf('Last Updated By') + 1;
   const lastUpdatedOnCol = headers.indexOf('Last Updated On') + 1;
@@ -1662,6 +2046,31 @@ function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, s
     const subjectName = subjectsAll.find(s => s.code === edit.subjectCode).name;
     const colNum = headers.indexOf(subjectName) + 1;
     editsToApply.push({ rowNum: rowNum, colNum: colNum, value: value });
+    // Paired "<Subject> - Max Marks" column (2026-09-03, subjectMaxMarksColName_
+    // above) - this row's own reference copy of subjectObj.maxMarks, written
+    // alongside the mark itself every time (even when value is blank/a
+    // status word) so the two columns never fall out of sync with each other.
+    const maxMarksColIdx = headers.indexOf(subjectMaxMarksColName_(subjectName));
+    if (maxMarksColIdx !== -1) editsToApply.push({ rowNum: rowNum, colNum: maxMarksColIdx + 1, value: subjectObj.maxMarks });
+    applied++;
+  });
+
+  // Roll Number edits (2026-09-03) - unlike a Subject's marks, a Roll
+  // Number is the SAME value regardless of which Exam's grid it was edited
+  // from, so this both (a) updates THIS row's own Roll Number column, for
+  // immediate visual consistency, and (b) queues a write-through to the
+  // Students sheet itself below (updateStudentRollNumbersInStudentsSheet_) -
+  // the one authoritative Roll Number per student, so it doesn't silently
+  // drift Exam-to-Exam the way a per-row-only value could.
+  const rollNumberColIdx = headers.indexOf('Roll Number');
+  const rollNumberById = {};
+  (rollNumberEdits || []).forEach(edit => {
+    const student = rosterById[edit.studentId];
+    if (!student) { errors.push('Unknown student: ' + edit.studentId); return; }
+    const newRoll = String(edit.rollNumber === null || edit.rollNumber === undefined ? '' : edit.rollNumber).trim();
+    const rowNum = idToRow[edit.studentId + '|' + examId];
+    if (rowNum && rollNumberColIdx !== -1) editsToApply.push({ rowNum: rowNum, colNum: rollNumberColIdx + 1, value: newRoll });
+    rollNumberById[edit.studentId] = newRoll;
     applied++;
   });
 
@@ -1704,16 +2113,145 @@ function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, s
         if (lastUpdatedByCol > 0) block[idx][lastUpdatedByCol - 1] = email;
         if (lastUpdatedOnCol > 0) block[idx][lastUpdatedOnCol - 1] = now;
       });
+
+      // Migrated-row enforcement (2026-09-04, "if a student is migrated it
+      // must be marked migrated in all the subjects marks") - runs on
+      // `block` AFTER this save's own edits are applied above, so it sees
+      // each touched row's ACTUAL final per-Subject values. A row where ANY
+      // enrolled Subject is "Migrated" gets every OTHER enrolled Subject
+      // that's still blank or another status word (Pending/Absent/Leave)
+      // auto-filled to "Migrated" too, plus the row-level "Migrated" column
+      // set. A Subject that already holds a REAL number is a conflict -
+      // per explicit decision, that aborts the WHOLE save (nothing gets
+      // written at all, not even this batch's unrelated edits) rather than
+      // silently overwriting real marks or partially applying.
+      const migratedColIdx = headers.indexOf('Migrated');
+      if (migratedColIdx !== -1) {
+        const rowNumToStudentId = {};
+        Object.keys(idToRow).forEach(key => { rowNumToStudentId[idToRow[key]] = key.split('|')[0]; });
+        const conflicts = [];
+        touchedRows.forEach(rowNum => {
+          const idx = rowNum - minRow;
+          const row = block[idx];
+          const isMigratedRow = subjectsAll.some(s => { const ci = headers.indexOf(s.name); return ci !== -1 && row[ci] === 'Migrated'; });
+          if (!isMigratedRow) return;
+          const studentId = rowNumToStudentId[rowNum];
+          const student = rosterById[studentId];
+          if (!student) return;
+          subjectsAll.forEach(s => {
+            if (!studentTakesSubject_(student, s)) return;
+            const ci = headers.indexOf(s.name);
+            if (ci === -1) return;
+            const current = row[ci];
+            if (current === 'Migrated') return;
+            if (current === '' || MARKS_CONFIG.STATUS_VALUES.indexOf(current) !== -1) {
+              row[ci] = 'Migrated';
+              const maxCi = headers.indexOf(subjectMaxMarksColName_(s.name));
+              if (maxCi !== -1) row[maxCi] = s.maxMarks;
+            } else if (typeof current === 'number') {
+              conflicts.push(student.name + ' (' + studentId + ') / ' + s.name + ': already has a mark of ' + current);
+            }
+          });
+          row[migratedColIdx] = 'Migrated';
+        });
+        if (conflicts.length) {
+          return { status: 'error', message: 'Cannot mark as Migrated - already has real marks entered for: ' + conflicts.join('; ') };
+        }
+      }
+
       range.setValues(block);
     } finally {
       try { lock.releaseLock(); } catch (e) {}
     }
   }
 
+  if (Object.keys(rollNumberById).length) {
+    updateStudentRollNumbersInStudentsSheet_(schoolCode, rollNumberById);
+  }
+
   if (errors.length && applied === 0) {
     return { status: 'error', message: errors.join('; ') };
   }
+  // Apps Script's onEdit trigger (behind bumpMarksCacheEpoch_'s usual
+  // callers - Students/Subjects/Responders edits) does NOT fire for edits
+  // the script itself makes via setValues() above - only for a human
+  // editing a sheet directly in the UI. Without this, a Teacher's own
+  // just-saved marks wouldn't show up in Reports (getMarksSheetRows_,
+  // Markscode.gs/ReportsCode.gs - and any dashboard-level cache built on
+  // top of it) for up to MARKS_CONFIG.CACHE_SECONDS - found live
+  // 2026-09-02 while designing that dashboard-level cache, but it was
+  // already a live gap for the sheet-level cache added earlier tonight.
+  if (applied > 0) {
+    // Per-Block, NOT the global epoch (2026-09-09, "reports are slow" -
+    // see bumpBlockMarksEpoch_'s own comment above for why) - this save's
+    // Marks_ClassN data only lives in schoolMeta.block's own spreadsheet,
+    // so only THAT Block's report/sheet-row caches need invalidating.
+    bumpBlockMarksEpoch_(schoolMeta.block);
+    // Write-time rollup (2026-09-09, "reports are slow" part 2) - recompute
+    // and store this School+Class's own pre-aggregated report cells now,
+    // once, instead of leaving every future report VIEW to re-derive them
+    // from scratch (refreshMarksRollupForClass_, ReportsCode.gs - never
+    // throws, so a rollup failure can never fail this save; the affected
+    // report just falls back to a live scan, same as before this existed).
+    refreshMarksRollupForClass_(schoolCode, classNum); // ReportsCode.gs
+    // The bumpBlockMarksEpoch_ call above ALSO keeps the Block/Cluster-wide
+    // consolidated tables (GradeBandBy*/SubjectAvgBy*/etc., ReportsCode.gs)
+    // self-refreshing (2026-09-17) - isConsolidatedSheetDone_/
+    // isConsolidatedTablesBuildDoneForBlock_ (ReportsCode.gs) compare their
+    // stored "last built at" value against this SAME epoch, so a Block goes
+    // stale here for free the instant it changes; nothing extra to call.
+    logActivity_(ACTIVITY_TYPES.MARKS_SAVED, { // Utilities.gs
+      email: email, name: scope.name, designation: (scope.designations || [])[0] || '',
+      schoolCode: schoolCode, block: (scope.blocks || [])[0] || '',
+      details: 'Exam: ' + exam.examName + ', Class ' + classNum + section + ', ' + applied + ' cell(s) saved'
+    });
+  }
   return { status: applied > 0 ? 'success' : 'error', applied: applied, errors: errors };
+}
+
+/**
+ * Write-through for Roll Number edits made from the Marks entry grid
+ * (2026-09-03, saveMarksGrid above) - updates the Students sheet itself
+ * (the one authoritative Roll Number per student, keyed by Student ID)
+ * rather than leaving each Exam's own Marks_Class row with its own
+ * possibly-drifting copy. Best-effort: a failure here doesn't fail the
+ * marks save itself, which has already succeeded by the time this runs -
+ * logged rather than thrown, same "don't let a secondary write-through
+ * sink the primary save" convention as bumpMarksCacheEpoch_'s own callers.
+ */
+function updateStudentRollNumbersInStudentsSheet_(schoolCode, rollNumberById) {
+  const ids = Object.keys(rollNumberById);
+  if (!ids.length) return;
+  try {
+    const sheet = mustGetSheetIn_(getDataSpreadsheetForSchool_(schoolCode), MARKS_CONFIG.STUDENTS_SHEET);
+    const lock = LockService.getScriptLock();
+    try {
+      lock.waitLock(10000);
+    } catch (e) {
+      Logger.log('updateStudentRollNumbersInStudentsSheet_: could not get lock, skipping - ' + e);
+      return;
+    }
+    try {
+      const values = sheet.getDataRange().getValues();
+      const headers = values[0];
+      const idxId = headers.indexOf('Student ID');
+      const idxRoll = headers.indexOf('Roll Number');
+      if (idxId === -1 || idxRoll === -1) return;
+      let anyChange = false;
+      for (let r = 1; r < values.length; r++) {
+        const sid = normalizeCode_(values[r][idxId]);
+        if (Object.prototype.hasOwnProperty.call(rollNumberById, sid)) {
+          sheet.getRange(r + 1, idxRoll + 1).setValue(rollNumberById[sid]);
+          anyChange = true;
+        }
+      }
+      if (anyChange) bumpMarksCacheEpoch_(); // getActiveStudentsForSchool_'s own roster cache must be invalidated too
+    } finally {
+      try { lock.releaseLock(); } catch (e) {}
+    }
+  } catch (e) {
+    Logger.log('updateStudentRollNumbersInStudentsSheet_ failed: ' + e);
+  }
 }
 
 // ============================================================
@@ -1741,9 +2279,42 @@ function clearMarksCaches() {
   Logger.log('Marks caches invalidated (epoch now ' + marksCacheEpoch_() + '). Every school/email will be freshly re-read on next use.');
 }
 
-/** Prefix every marks cache key with the current epoch, so clearMarksCaches() invalidates everything at once without needing to enumerate keys. */
+// In-execution memo for marksCacheEpoch_ (2026-09-05) - see that function's
+// own comment for why. `let` at top level, NOT inside the function: Apps
+// Script's V8 runtime starts every execution (each web request/google.script.run
+// call/clasp run) with a fresh global scope, so this can never leak a stale
+// epoch across two different executions - it only ever short-circuits
+// repeat calls WITHIN the same one, which is exactly the desired behavior
+// (nothing but bumpMarksCacheEpoch_ below, called by an explicit user
+// action, ever changes the epoch, and that can't happen mid-execution).
+let marksCacheEpochMemo_ = null;
+
+/**
+ * Prefix every marks cache key with the current epoch, so clearMarksCaches()
+ * invalidates everything at once without needing to enumerate keys.
+ *
+ * Memoized per-execution (2026-09-05) - found live via a direct timing test
+ * that this function, called via PropertiesService on EVERY single
+ * invocation with no caching of its own, was the actual dominant cost
+ * behind slow Reports loads: it's the shared cache-key-prefix helper called
+ * by nearly every cached function in this project (getActiveExams,
+ * getRoleScope_, getActiveStudentsForSchool_, getMarksSheetRows_,
+ * getSubjectsForClassExam_/getAllSubjectsRaw_, getCachedReportResult_,
+ * ...) - a single report computation calls it dozens of times, and each
+ * PropertiesService round-trip carries real fixed latency (~100-400ms)
+ * regardless of how tiny the value is. A 35-call timing test of
+ * getSubjectsForClassExam_ alone (which calls this twice per call, once
+ * directly and once via getAllSubjectsRaw_) took 14.2s before this fix -
+ * the epoch's own value cannot change mid-execution (only
+ * bumpMarksCacheEpoch_ below changes it, from a DIFFERENT execution, in
+ * response to an explicit user action), so re-fetching it more than once
+ * per execution was always redundant.
+ */
 function marksCacheEpoch_() {
-  return PropertiesService.getScriptProperties().getProperty('MARKS_CACHE_EPOCH') || '0';
+  if (marksCacheEpochMemo_ === null) {
+    marksCacheEpochMemo_ = PropertiesService.getScriptProperties().getProperty('MARKS_CACHE_EPOCH') || '0';
+  }
+  return marksCacheEpochMemo_;
 }
 
 /**
@@ -1757,7 +2328,56 @@ function marksCacheEpoch_() {
 function bumpMarksCacheEpoch_() {
   const props = PropertiesService.getScriptProperties();
   const current = Number(props.getProperty('MARKS_CACHE_EPOCH') || '0');
-  props.setProperty('MARKS_CACHE_EPOCH', String(current + 1));
+  const next = String(current + 1);
+  props.setProperty('MARKS_CACHE_EPOCH', next);
+  marksCacheEpochMemo_ = next; // keep this execution's memo in sync, so a later marksCacheEpoch_() call in the SAME execution (e.g. clearMarksCaches' own logging line right below) sees the fresh value, not a stale one
+}
+
+/**
+ * Per-Block companion to marksCacheEpoch_ above (2026-09-09, "reports are
+ * slow" root-caused live: marksCacheEpoch_'s own global counter meant a
+ * Teacher saving marks at ANY of the district's ~1,800 schools invalidated
+ * EVERY cached report at EVERY school simultaneously - during a normal
+ * exam-entry window with many Blocks saving concurrently, "cache MISS, full
+ * raw scan" was likely the COMMON case, not the rare one the whole caching
+ * layer was designed around). saveMarksGrid below now bumps ONLY this
+ * Block's own counter instead of the global one - report/sheet-row caches
+ * (getCachedReportResult_/getMarksSheetRows_, ReportsCode.gs) key on BOTH
+ * this AND the unchanged global epoch, so they still correctly invalidate
+ * on either a config change (Students/Subjects/Responders/Exams edit,
+ * global) or a marks save for their OWN Block (this one) - never on a
+ * marks save happening in some OTHER Block. Every OTHER global-epoch
+ * consumer (getActiveExams/getRoleScope_/getActiveStudentsForSchool_/
+ * getSubjectsForClassExam_ - none of which are marks data) is completely
+ * unaffected by this change, including the nice side-effect that they're
+ * no longer needlessly busted by every marks save either, since they were
+ * never supposed to depend on marks-save events in the first place.
+ *
+ * Memoized per-execution the same way as marksCacheEpochMemo_ (a real,
+ * measured ~100-400ms PropertiesService round-trip per call otherwise) -
+ * but keyed by Block name in a plain object rather than a single scalar,
+ * since (unlike the global epoch) more than one Block's counter could
+ * plausibly be read within one execution (e.g. School Comparison spanning
+ * a whole Block's Schools).
+ */
+let blockMarksEpochMemo_ = {};
+
+function blockMarksEpoch_(block) {
+  const key = String(block || '').trim().toUpperCase();
+  if (!blockMarksEpochMemo_.hasOwnProperty(key)) {
+    blockMarksEpochMemo_[key] = PropertiesService.getScriptProperties().getProperty('BLOCK_MARKS_EPOCH_' + key) || '0';
+  }
+  return blockMarksEpochMemo_[key];
+}
+
+function bumpBlockMarksEpoch_(block) {
+  const key = String(block || '').trim().toUpperCase();
+  const props = PropertiesService.getScriptProperties();
+  const propKey = 'BLOCK_MARKS_EPOCH_' + key;
+  const current = Number(props.getProperty(propKey) || '0');
+  const next = String(current + 1);
+  props.setProperty(propKey, next);
+  blockMarksEpochMemo_[key] = next; // same same-execution-consistency reasoning as bumpMarksCacheEpoch_'s own memo update above
 }
 
 // ============================================================

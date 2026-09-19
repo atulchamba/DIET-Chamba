@@ -213,6 +213,20 @@ function doGet(e) {
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
 
+  // 2026-09-14 - standalone test copy of the 'reports' branch above,
+  // pointed at SchoolOverviewTest.html instead of Reports.html - see that
+  // file's own header comment for why this exists (validating the new
+  // GradeBandBySchool table with zero risk to the live Reports.html).
+  if (app === 'schooloverviewtest') {
+    const testTemplate = HtmlService.createTemplateFromFile('SchoolOverviewTest');
+    testTemplate.baseUrl = ScriptApp.getService().getUrl();
+    testTemplate.continueToken = (e && e.parameter && e.parameter.continue) ? String(e.parameter.continue).trim() : '';
+    return testTemplate.evaluate()
+      .setTitle('School Overview (Test)')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
+
   if (app === 'marks') {
     const marksTemplate = HtmlService.createTemplateFromFile('MarksIndex');
     marksTemplate.baseUrl = ScriptApp.getService().getUrl();
@@ -254,8 +268,13 @@ function doGet(e) {
 // ============================================================
 
 /**
- * Returns [{ surveyId, name, lastDate }] for every Active survey not yet
- * past its Last Date - EXCEPT "Finish Registering" (REGISTER_SURVEY_CONFIG,
+ * Returns [{ surveyId, name, surveyName, title, lastDate }] for every Active
+ * survey not yet past its Last Date - `name` is the merged Title-preferring
+ * display value (unchanged, existing callers like TestLogin.html keep using
+ * it); `surveyName`/`title` (2026-09-05) are the two RAW underlying values
+ * kept separate too, for handleSurveyMenuTap_'s WhatsApp list rows (Auth.gs)
+ * to show Survey Name as the row title and Title as its description. EXCEPT
+ * "Finish Registering" (REGISTER_SURVEY_CONFIG,
  * RegisterCode.gs), which is deliberately excluded from this list even
  * though it's Active and open to everyone (it has to be, for a brand-new
  * self-registered person with no role yet to reach it at all). It's meant
@@ -263,7 +282,7 @@ function doGet(e) {
  * (?survey=Register&continue=<token>), never by browsing the picker -
  * showing up here would let an already-registered person stumble into it,
  * or a new person open it without the verified continue-token that link
- * carries, hitting the normal "message mydata" prompt instead and getting
+ * carries, hitting the normal "message ConnectDIETChamba" prompt instead and getting
  * a confusing "verify your Email ID" error on submit.
  */
 function listActiveSurveys() {
@@ -283,13 +302,15 @@ function listActiveSurveys() {
       return {
         surveyId: String(r[idx['SurveyID']]).trim(),
         name: title || surveyName, // Title shown to responders; falls back to Survey Name if blank
+        surveyName: surveyName, // raw Survey Name, kept separate (2026-09-05, handleSurveyMenuTap_'s WhatsApp list row title) alongside the merged `name` above
+        title: title,
         active: parseYesNo_(r[idx['Active']], false), // accepts TRUE/Yes (case-insensitive); blank/FALSE/No = not active
         lastDate: r[idx['Last Date']] ? new Date(r[idx['Last Date']]) : null,
         audienceRoles: idxAudience !== -1 ? parseRoleList_(r[idxAudience]) : []
       };
     })
     .filter(s => s.active && (!s.lastDate || stripTime_(s.lastDate) >= today))
-    .map(s => ({ surveyId: s.surveyId, name: s.name, lastDate: s.lastDate ? formatDate_(s.lastDate) : '', audienceRoles: s.audienceRoles }));
+    .map(s => ({ surveyId: s.surveyId, name: s.name, surveyName: s.surveyName, title: s.title, lastDate: s.lastDate ? formatDate_(s.lastDate) : '', audienceRoles: s.audienceRoles }));
 }
 
 /**
@@ -1071,6 +1092,15 @@ function submitSurveyResponse(payload) {
     : [];
   if (def.requireVerification && approvers.length === 0) {
     notifyAdminOfUnroutableResponse_(payload.surveyId, email, finalDesignations.concat(finalRoles).join('; '), loc.schoolCode || ''); // VerifyCode.gs
+  }
+
+  if (payload.surveyId === REGISTER_SURVEY_CONFIG.SURVEY_ID) { // RegisterCode.gs - isRegisterSurvey (above) is scoped to the try block around the appendRow, not in scope here
+    logActivity_(isProfileEditSubmission ? ACTIVITY_TYPES.PROFILE_EDIT_SUBMITTED : ACTIVITY_TYPES.REGISTRATION_REQUESTED, { // Utilities.gs
+      email: email, phone: whatsapp, schoolCode: loc.schoolCode, block: loc.block,
+      name: answers[REGISTER_SURVEY_CONFIG.Q_NAME] || '', details: 'Survey: ' + payload.surveyId
+    });
+  } else {
+    logActivity_(ACTIVITY_TYPES.SURVEY_SUBMITTED, { email: email, phone: whatsapp, schoolCode: loc.schoolCode, block: loc.block, details: 'Survey: ' + payload.surveyId }); // Utilities.gs
   }
 
   return { status: 'success', approvers: approvers };

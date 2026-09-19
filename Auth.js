@@ -3,13 +3,13 @@
  * AUTHENTICATION (Auth.gs) Atul
  * ============================================================
  * Every function/config in this file exists to answer ONE question: "is
- * this person who they claim to be?" - the "mydata" WhatsApp keyword (via
+ * this person who they claim to be?" - the "ConnectDIETChamba" WhatsApp keyword (via
  * the MSG91 webhook), the resulting instant-verify email link, "remember
  * this device" (session-scoped, forgotten when the tab closes), rate
  * limiting on all of the above, and the Block mail relay routing used to
  * deliver that email. Shared by every app in this project (Survey Engine,
  * Marks Collection, and any future app) - they all authenticate the same
- * way, and no web app link is ever shared with anyone; "mydata" is the
+ * way, and no web app link is ever shared with anyone; "ConnectDIETChamba" is the
  * only entry point.
  *
  * DELIBERATELY KEPT SEPARATE FROM THIS FILE (stays in Utilities.gs
@@ -194,7 +194,7 @@ function getWhatsAppNumberMap_() {
           // than one row, which is expected and fine). This project has
           // documented history of duplicate/pasted rows in Responders
           // producing exactly this. Silently picking whichever row came
-          // first would authenticate "mydata" as the WRONG person - a real
+          // first would authenticate "ConnectDIETChamba" as the WRONG person - a real
           // identity mix-up, not just a cosmetic data-quality issue - so
           // fail closed instead: mark it ambiguous below rather than guess.
           ambiguousPhones.push(phone);
@@ -203,7 +203,7 @@ function getWhatsAppNumberMap_() {
     }
   }
   ambiguousPhones.forEach(phone => {
-    Logger.log('getWhatsAppNumberMap_: WhatsApp number ending ' + phone + ' is recorded against more than one different email in Responders - refusing to auto-match it via "mydata" until the duplicate row(s) are fixed.');
+    Logger.log('getWhatsAppNumberMap_: WhatsApp number ending ' + phone + ' is recorded against more than one different email in Responders - refusing to auto-match it via "ConnectDIETChamba" until the duplicate row(s) are fixed.');
     map[phone] = { ambiguous: true };
   });
   try { cache.put(cacheKey, JSON.stringify(map), CONFIG.CACHE_SECONDS); } catch (e) {}
@@ -225,11 +225,55 @@ function getWhatsAppNumberMap_() {
  */
 const CONTINUE_LINK_VALID_HOURS = 2;
 
+/**
+ * Emails whose own "continue" links (instant-verify menu tap, Edit
+ * Profile, Finish Registering, Change Email) never expire, no matter how
+ * long ago they were sent (2026-09-08, requested live) - CacheService
+ * (what CONTINUE_LINK_VALID_HOURS above relies on) has a hard 6-hour-per-
+ * entry ceiling regardless of what duration you ask for, so genuinely
+ * non-expiring needs a SEPARATE, persistent store instead:
+ * storeContinueTokenPermanently_/verifyContinueToken below also write/read
+ * PropertiesService (no TTL at all) for exactly this email, alongside the
+ * normal CacheService entry every link still gets. This is a standing
+ * bypass credential for whoever holds a link to this address - add more
+ * emails sparingly, and remove one here immediately if it's no longer
+ * needed. Same "deliberately NOT sheet-driven, short/rarely-changed list"
+ * convention as MYDATA_RATE_LIMIT_EXEMPT_PHONES_ above.
+ */
+const NEVER_EXPIRE_CONTINUE_LINK_EMAILS_ = ['atulchamba@gmail.com'];
+
+function isNeverExpireContinueLinkEmail_(email) {
+  return NEVER_EXPIRE_CONTINUE_LINK_EMAILS_.indexOf(String(email || '').trim().toLowerCase()) !== -1;
+}
+
+/**
+ * Permanent (no-TTL) companion store for a continue-token whose recipient
+ * is in NEVER_EXPIRE_CONTINUE_LINK_EMAILS_ above - a no-op for every other
+ * email. verifyContinueToken falls back to this once the normal
+ * CacheService entry (capped at 6 hours no matter what
+ * CONTINUE_LINK_VALID_HOURS says) has expired.
+ */
+function storeContinueTokenPermanently_(continueToken, dataObj) {
+  if (!isNeverExpireContinueLinkEmail_(dataObj.email)) return;
+  try {
+    PropertiesService.getScriptProperties().setProperty('wa_continue_permanent_' + continueToken, JSON.stringify(dataObj));
+  } catch (e) {
+    Logger.log('storeContinueTokenPermanently_ failed for ' + dataObj.email + ': ' + e);
+  }
+}
+
 function verifyContinueToken(continueToken) {
   if (!continueToken) return { valid: false };
   const cache = CacheService.getScriptCache();
   const key = 'wa_continue_' + continueToken;
-  const raw = cache.get(key);
+  let raw = cache.get(key);
+  if (!raw) {
+    // Falls back to the permanent store (2026-09-08) - only ever populated
+    // for NEVER_EXPIRE_CONTINUE_LINK_EMAILS_ above (storeContinueTokenPermanently_),
+    // so this costs one wasted PropertiesService read for every OTHER
+    // expired/invalid token, never a wasted write.
+    raw = PropertiesService.getScriptProperties().getProperty('wa_continue_permanent_' + continueToken);
+  }
   if (!raw) return { valid: false };
 
   const data = JSON.parse(raw);
@@ -245,12 +289,13 @@ function verifyContinueToken(continueToken) {
   // prefill is present on a "register <code> <name> <email>" link
   // (handleRegisterKeyword_) or an "Edit My Profile" link
   // (handleEditProfileTap_) - undefined for every other continue-link this
-  // same function handles ("mydata" menu taps, plain "register email"),
+  // same function handles ("ConnectDIETChamba" menu taps, plain "register email"),
   // which resolves to null here exactly as if it had never been included.
   // isEdit is only ever true for the "Edit My Profile" case - see
   // Index.html's tryContinueTokenLogin_, which uses it to skip the "already
   // responded" duplicate check (expected/required for a second visit to
   // "Finish Registering") and to flag the eventual submission as an edit.
+  logActivity_(ACTIVITY_TYPES.LOGIN_VERIFIED, { email: email, phone: normalizePhone_(data.phone) }); // Utilities.gs
   return { valid: true, email: email, emailToken: emailToken, waToken: waToken, roles: getRolesForEmail_(email), identity: getResponderIdentitySummary_(email), prefill: data.prefill || null, isEdit: !!data.isEdit };
 }
 
@@ -474,14 +519,21 @@ const OTP_RATE_LIMIT = {
 
 /**
  * Phone numbers (normalizePhone_'d form - last 10 digits, no country code)
- * that never trip the "mydata" 3-strikes/10-minute rate limit - for known
+ * that never trip the "ConnectDIETChamba" 3-strikes/10-minute rate limit - for known
  * admin/developer numbers doing repeated live testing, where hitting the
  * same anti-spam limit real responders are meant to hit is just friction,
  * not a safeguard. Add more numbers by appending to this array; no other
  * code changes needed. Deliberately NOT sheet-driven (unlike BlockMailRelays)
  * since this is expected to stay a short, rarely-changed list.
  */
-const MYDATA_RATE_LIMIT_EXEMPT_PHONES_ = ['9418495765'];
+const MYDATA_RATE_LIMIT_EXEMPT_PHONES_ = ['9418495765', '9418472458'];
+
+// Short org-identity header (2026-09-05) for interactive WhatsApp list
+// messages (sendListMessage_'s headerText) - the same "District Institute
+// of Education and Training / Chamba, Himachal Pradesh" brand every web
+// app's own org-header shows (Index.html etc.), shortened to fit a WhatsApp
+// list header's own character limit rather than the full name.
+const DIET_HEADER_TEXT_ = 'DIET Chamba';
 
 /**
  * Shared rate limiter for both Email OTP sends (keyed by email address) and
@@ -583,7 +635,7 @@ function getVerifiedWhatsAppSession_(token) {
 /**
  * The Survey app's ENTIRE entry point - no web app link is ever shared
  * with responders. Everything begins with them spontaneously messaging
- * "mydata" from their own WhatsApp number, with no prior browser session
+ * "ConnectDIETChamba" from their own WhatsApp number, with no prior browser session
  * to correlate to at all (unlike the "start <token>" flow, which assumes
  * a page was already open and waiting).
  *
@@ -594,21 +646,21 @@ function getVerifiedWhatsAppSession_(token) {
  * On a match: sends a one-time link to that person's REGISTERED email
  * (routed through their own Block's mail relay, same as any other OTP
  * email - see sendRoutedEmail_) pointing at the base picker URL (no
- * specific survey - "mydata" doesn't say which one, so they land on the
+ * specific survey - "ConnectDIETChamba" doesn't say which one, so they land on the
  * picker already verified and choose from there). Clicking that link is
  * what actually completes verification for BOTH channels - see
  * verifyContinueToken in this file, and tryContinueTokenLogin_ in
  * Index.html, which also immediately issues a "remembered device" token
  * (kept alive for as long as that browser tab stays open) so picking a
  * SPECIFIC survey afterward (a full page navigation) doesn't require
- * messaging "mydata" all over again.
+ * messaging "ConnectDIETChamba" all over again.
  *
  * On no match: there is no fallback here (unlike the old button-driven
  * flow, there's no waiting browser session to fall back into an OTP
  * screen for) - just a "Register" menu (see sendListMessage_ below).
  *
  * 2026-08-30: no longer mints/sends the continue-link itself. Instead sends
- * an interactive WhatsApp LIST message (the "MyData" QR code's whole point -
+ * an interactive WhatsApp LIST message (the "ConnectDIETChamba" QR code's whole point -
  * see showMyDataQrCode) offering Fill a Survey/Enter Marks/Edit My
  * Profile/Change My Email (or just Register, for an unmatched number) -
  * doPost routes the tap on whichever row they pick to
@@ -633,36 +685,52 @@ function handleMyDataKeyword_(phone) {
     sendSessionMessage_(phone,
       'This WhatsApp number is linked to more than one account in our records, so we can\'t safely tell which one is yours. ' +
       'Please contact Atul Mahajan, DIET Chamba @ 78762 48058 to get this fixed.');
-    return jsonOut_({ ok: true, note: 'mydata: ambiguous number' });
+    return jsonOut_({ ok: true, note: 'connectdietchamba: ambiguous number' });
   }
 
   if (!matched) {
     sendListMessage_(phone,
       'This WhatsApp number isn\'t registered with ' + CONFIG.APP_TITLE + ' yet. Tap below to get started.',
-      'Menu',
-      [{ id: 'register', title: 'Register' }]
+      DIET_HEADER_TEXT_,
+      [{ id: 'register', title: 'Register', description: 'Create your account to get started' }],
+      DIET_HEADER_TEXT_
     );
-    return jsonOut_({ ok: true, note: 'mydata: unrecognized number, sent register menu' });
+    return jsonOut_({ ok: true, note: 'connectdietchamba: unrecognized number, sent register menu' });
   }
 
-  const rows = [
-    { id: 'survey', title: 'Submit Data' },
-    { id: 'marks', title: 'Submit Exam Marks' },
-    { id: 'reports', title: 'Performance Reports', description: 'Student marks by class, compared across exams' },
-    { id: 'editprofile', title: 'Edit My Profile' },
-    { id: 'changeemail', title: 'Change My Email' },
-    // Same 'register' id/handler the "unrecognized number" menu above
-    // offers (promptForRegisterInput_) - reused as-is rather than a
-    // separate flow. For THIS phone's own number it will just hit
-    // handleRegisterKeyword_'s existing "already registered" guard and
-    // reply accordingly - the useful case is a responder who wants to
-    // register someone ELSE (e.g. a colleague without their own WhatsApp
-    // access yet), typing that person's details when prompted.
-    { id: 'register', title: 'Register Me' },
-    // No-op exit row - WhatsApp lists have no native "cancel", so this
-    // just closes out politely (doPost's 'quit' case below) rather than
-    // leaving the responder wondering if not tapping anything was enough.
-    { id: 'quit', title: 'Quit' }
+  // Grouped into labeled sections (2026-09-05, "organize this menu and
+  // make it more attractive") rather than one flat list - Submit/View/My
+  // Account/Admin/Close, each with a one-line description per row so a
+  // responder knows what a row does before tapping it.
+  const sections = [
+    {
+      title: 'Submit',
+      rows: [
+        { id: 'survey', title: 'Submit Data', description: 'Fill a data collection form' },
+        { id: 'marks', title: 'Submit Exam Marks', description: 'Enter student marks for an exam' }
+      ]
+    },
+    {
+      title: 'View',
+      rows: [
+        { id: 'reports', title: 'Performance Reports', description: 'Student marks by class, compared across exams' }
+      ]
+    },
+    {
+      title: 'My Account',
+      rows: [
+        { id: 'editprofile', title: 'Edit My Profile', description: 'Update your Designation, School, or other details' },
+        { id: 'changeemail', title: 'Change My Email', description: 'Update the email linked to your account' },
+        // Same 'register' id/handler the "unrecognized number" menu above
+        // offers (promptForRegisterInput_) - reused as-is rather than a
+        // separate flow. For THIS phone's own number it will just hit
+        // handleRegisterKeyword_'s existing "already registered" guard and
+        // reply accordingly - the useful case is a responder who wants to
+        // register someone ELSE (e.g. a colleague without their own WhatsApp
+        // access yet), typing that person's details when prompted.
+        { id: 'register', title: 'Register Me', description: 'Register yourself or a colleague' }
+      ]
+    }
   ];
   // Survey Creator/Super User only - same role gate as the web Picker's own
   // Builder section (Index.html's tryContinueTokenLoginOnPicker_).
@@ -677,12 +745,23 @@ function handleMyDataKeyword_(phone) {
   // at all. Verify Responses is NOT reachable from either of these - still
   // only via the base picker page, same as before.
   if (matchesRole_(['Survey Creator', 'Super User'], getRolesForEmail_(matched.email))) {
-    rows.push({ id: 'formbuilder', title: 'Exam/Form Creator' });
-    rows.push({ id: 'home', title: 'Data Collection Engine', description: 'Admin tools: caches, rate limits, reports' });
+    sections.push({
+      title: 'Admin',
+      rows: [
+        { id: 'formbuilder', title: 'Exam/Form Creator', description: 'Create or edit Exams and Data Collection forms' },
+        { id: 'home', title: 'Data Collection Engine', description: 'Admin tools: caches, rate limits, reports' }
+      ]
+    });
   }
+  // No-op exit row - WhatsApp lists have no native "cancel", so this just
+  // closes out politely (doPost's 'quit' case below) rather than leaving
+  // the responder wondering if not tapping anything was enough. Its own
+  // trailing section so it reads as a clear "done" option rather than
+  // being buried inside My Account.
+  sections.push({ title: 'Close', rows: [{ id: 'quit', title: 'Quit', description: 'Close this menu' }] });
 
-  sendListMessage_(phone, 'Welcome back! What would you like to do?', 'Menu', rows);
-  return jsonOut_({ ok: true, note: 'mydata: sent menu' });
+  sendListMessage_(phone, 'Welcome back! What would you like to do?', 'Main Menu', sections, DIET_HEADER_TEXT_);
+  return jsonOut_({ ok: true, note: 'connectdietchamba: sent menu' });
 }
 
 /**
@@ -695,7 +774,7 @@ function handleMyDataKeyword_(phone) {
  * ("Enter Marks") - see doGet's `app` routing, SurveysCode.gs.
  *
  * Re-derives `matched` from getWhatsAppNumberMap_ rather than trusting
- * anything carried over from the earlier "mydata" message, since the tap
+ * anything carried over from the earlier "ConnectDIETChamba" message, since the tap
  * arrives as its own separate webhook call with no memory of that one -
  * cheap either way, that map is cached.
  */
@@ -742,24 +821,22 @@ function handleMenuAppLink_(phone, queryParams) {
   // hop from a menu handleMyDataKeyword_ already sent, which is itself
   // rate-limited under the SAME 'mydata_keyword' key. Checking again here
   // (and in every other downstream tap handler below) meant a single
-  // legitimate 3-hop journey - mydata -> "Fill a Survey" -> one specific
+  // legitimate 3-hop journey - ConnectDIETChamba -> "Fill a Survey" -> one specific
   // survey - burned all 3 attempts and got the responder blocked on the
   // final tap, the one that actually sends the useful link, every time.
   const normalizedPhone = normalizePhone_(phone);
   const map = getWhatsAppNumberMap_();
   const matched = map[normalizedPhone];
   if (!matched || matched.ambiguous) {
-    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "mydata" again.');
+    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "ConnectDIETChamba" again.');
     return jsonOut_({ ok: true, note: 'menu tap: no longer matched' });
   }
 
   const block = matched.schoolCode ? getSchoolMeta_(matched.schoolCode).block : ''; // getSchoolMeta_ is in MarksCode.gs
   const continueToken = Utilities.getUuid();
-  CacheService.getScriptCache().put(
-    'wa_continue_' + continueToken,
-    JSON.stringify({ email: matched.email, phone: phone }),
-    CONTINUE_LINK_VALID_HOURS * 60 * 60
-  );
+  const continueData = { email: matched.email, phone: phone };
+  CacheService.getScriptCache().put('wa_continue_' + continueToken, JSON.stringify(continueData), CONTINUE_LINK_VALID_HOURS * 60 * 60);
+  storeContinueTokenPermanently_(continueToken, continueData);
 
   const query = Object.keys(queryParams || {}).map(k => encodeURIComponent(k) + '=' + encodeURIComponent(queryParams[k]) + '&').join('');
   const link = ScriptApp.getService().getUrl() + '?' + query + 'continue=' + encodeURIComponent(continueToken);
@@ -815,12 +892,12 @@ function truncateForWhatsApp_(text, maxLen) {
  */
 function handleSurveyMenuTap_(phone) {
   // No rate-limit check here - see handleMenuAppLink_'s comment; this is a
-  // downstream hop from the mydata menu, already rate-limited there.
+  // downstream hop from the ConnectDIETChamba menu, already rate-limited there.
   const normalizedPhone = normalizePhone_(phone);
   const map = getWhatsAppNumberMap_();
   const matched = map[normalizedPhone];
   if (!matched || matched.ambiguous) {
-    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "mydata" again.');
+    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "ConnectDIETChamba" again.');
     return jsonOut_({ ok: true, note: 'survey menu tap: no longer matched' });
   }
 
@@ -829,7 +906,7 @@ function handleSurveyMenuTap_(phone) {
     .filter(s => !s.audienceRoles || s.audienceRoles.length === 0 || matchesRole_(s.audienceRoles, responderRoles)); // Utilities.gs
 
   if (eligible.length === 0) {
-    sendSessionMessage_(phone, 'No data collections are currently open for you. Message "mydata" again any time to check.');
+    sendSessionMessage_(phone, 'No data collections are currently open for you. Message "ConnectDIETChamba" again any time to check.');
     return jsonOut_({ ok: true, note: 'survey menu tap: none eligible' });
   }
   if (eligible.length > WHATSAPP_LIST_MAX_ROWS_) {
@@ -845,11 +922,16 @@ function handleSurveyMenuTap_(phone) {
   // here, keyed by phone, for handleSurveyLinkTap_ to resolve the tapped
   // index back to a real SurveyID - same TTL/key pattern as wa_awaiting_.
   CacheService.getScriptCache().put('wa_survey_menu_' + normalizedPhone, JSON.stringify(eligible.map(s => s.surveyId)), 10 * 60);
-  sendListMessage_(phone, 'Which data collection would you like to fill?', 'Choose', eligible.map((s, i) => ({
+  // Row title = Survey Name, row description = Title (2026-09-05) - the two
+  // raw fields kept separate on `s` (listActiveSurveys, SurveysCode.gs)
+  // specifically for this, rather than the merged Title-preferring `s.name`
+  // both used to show identically on both lines. Falls back to Survey Name
+  // again if Title is blank, so the description line is never empty.
+  sendListMessage_(phone, 'Which data collection would you like to fill?', 'Data Collection Menu', eligible.map((s, i) => ({
     id: 'sv:' + i,
-    title: truncateForWhatsApp_(s.name, 24),
-    description: truncateForWhatsApp_(s.name, 72)
-  })));
+    title: truncateForWhatsApp_(s.surveyName || s.name, 24),
+    description: truncateForWhatsApp_(s.title || s.surveyName, 72)
+  })), DIET_HEADER_TEXT_);
   return jsonOut_({ ok: true, note: 'survey menu tap: sent survey list' });
 }
 
@@ -858,14 +940,14 @@ function handleSurveyMenuTap_(phone) {
  * `indexStr` is the short index from that list's row id, resolved back to a
  * real SurveyID via the cache entry that list stored (see its own comment).
  * A miss (cache expired, or a stale tap on a menu sent more than 10 minutes
- * ago) bounces back to "message mydata again" rather than guessing.
+ * ago) bounces back to "message ConnectDIETChamba again" rather than guessing.
  */
 function handleSurveyLinkTap_(phone, indexStr) {
   const normalizedPhone = normalizePhone_(phone);
   const raw = CacheService.getScriptCache().get('wa_survey_menu_' + normalizedPhone);
   const surveyId = raw ? JSON.parse(raw)[Number(indexStr)] : null;
   if (!surveyId) {
-    sendSessionMessage_(phone, 'That menu has expired. Please message "mydata" again.');
+    sendSessionMessage_(phone, 'That menu has expired. Please message "ConnectDIETChamba" again.');
     return jsonOut_({ ok: true, note: 'survey link tap: menu cache expired/missing' });
   }
   return handleMenuAppLink_(phone, { survey: surveyId });
@@ -892,12 +974,12 @@ function handleSurveyLinkTap_(phone, indexStr) {
  */
 function handleExamMenuTap_(phone) {
   // No rate-limit check here - see handleMenuAppLink_'s comment; this is a
-  // downstream hop from the mydata menu, already rate-limited there.
+  // downstream hop from the ConnectDIETChamba menu, already rate-limited there.
   const normalizedPhone = normalizePhone_(phone);
   const map = getWhatsAppNumberMap_();
   const matched = map[normalizedPhone];
   if (!matched || matched.ambiguous) {
-    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "mydata" again.');
+    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "ConnectDIETChamba" again.');
     return jsonOut_({ ok: true, note: 'exam menu tap: no longer matched' });
   }
 
@@ -905,7 +987,7 @@ function handleExamMenuTap_(phone) {
   const eligible = getActiveExams().filter(exam => examEligible_(scope, exam)); // Markscode.gs
 
   if (eligible.length === 0) {
-    sendSessionMessage_(phone, 'No exams are currently open for you to enter marks for. Message "mydata" again any time to check.');
+    sendSessionMessage_(phone, 'No exams are currently open for you to enter marks for. Message "ConnectDIETChamba" again any time to check.');
     return jsonOut_({ ok: true, note: 'exam menu tap: none eligible' });
   }
   if (eligible.length > WHATSAPP_LIST_MAX_ROWS_) {
@@ -917,11 +999,16 @@ function handleExamMenuTap_(phone) {
   // WhatsApp/MSG91 truncates the row `id` field down to a handful of
   // characters, well short of a real Exam ID like "4nd Term Test 4 2026-27").
   CacheService.getScriptCache().put('wa_exam_menu_' + normalizedPhone, JSON.stringify(eligible.map(exam => exam.examId)), 10 * 60);
-  sendListMessage_(phone, 'Which exam would you like to enter marks for?', 'Choose', eligible.map((exam, i) => ({
+  // Row title = Exam Name, row description = Title (2026-09-05) - the two
+  // raw fields kept separate on `exam` (getActiveExams, Markscode.gs)
+  // specifically for this, rather than the merged Title-preferring
+  // `exam.name` both used to show identically on both lines. Falls back to
+  // Exam Name again if Title is blank, so the description line is never empty.
+  sendListMessage_(phone, 'Which exam would you like to enter marks for?', 'Exam Menu', eligible.map((exam, i) => ({
     id: 'ex:' + i,
-    title: truncateForWhatsApp_(exam.name, 24),
-    description: truncateForWhatsApp_(exam.name, 72)
-  })));
+    title: truncateForWhatsApp_(exam.examName, 24),
+    description: truncateForWhatsApp_(exam.title || exam.examName, 72)
+  })), DIET_HEADER_TEXT_);
   return jsonOut_({ ok: true, note: 'exam menu tap: sent exam list' });
 }
 
@@ -936,7 +1023,7 @@ function handleExamLinkTap_(phone, indexStr) {
   const raw = CacheService.getScriptCache().get('wa_exam_menu_' + normalizedPhone);
   const examId = raw ? JSON.parse(raw)[Number(indexStr)] : null;
   if (!examId) {
-    sendSessionMessage_(phone, 'That menu has expired. Please message "mydata" again.');
+    sendSessionMessage_(phone, 'That menu has expired. Please message "ConnectDIETChamba" again.');
     return jsonOut_({ ok: true, note: 'exam link tap: menu cache expired/missing' });
   }
   return handleMenuAppLink_(phone, { app: 'marks', exam: examId });
@@ -968,12 +1055,12 @@ function handleExamLinkTap_(phone, indexStr) {
  */
 function handleEditProfileTap_(phone) {
   // No rate-limit check here - see handleMenuAppLink_'s comment; this is a
-  // downstream hop from the mydata menu, already rate-limited there.
+  // downstream hop from the ConnectDIETChamba menu, already rate-limited there.
   const normalizedPhone = normalizePhone_(phone);
   const map = getWhatsAppNumberMap_();
   const matched = map[normalizedPhone];
   if (!matched || matched.ambiguous) {
-    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "mydata" again.');
+    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "ConnectDIETChamba" again.');
     return jsonOut_({ ok: true, note: 'editprofile tap: no longer matched' });
   }
 
@@ -985,17 +1072,15 @@ function handleEditProfileTap_(phone) {
     return jsonOut_({ ok: true, note: 'editprofile tap: multiple rows' });
   }
   if (!built.ok) {
-    sendSessionMessage_(phone, 'Sorry, we could not find your profile just now. Please message "mydata" again.');
+    sendSessionMessage_(phone, 'Sorry, we could not find your profile just now. Please message "ConnectDIETChamba" again.');
     return jsonOut_({ ok: true, note: 'editprofile tap: no row found' });
   }
 
   const block = built.prefill.schoolCode ? getSchoolMeta_(built.prefill.schoolCode).block : ''; // getSchoolMeta_ is in MarksCode.gs
   const continueToken = Utilities.getUuid();
-  CacheService.getScriptCache().put(
-    'wa_continue_' + continueToken,
-    JSON.stringify({ email: matched.email, phone: phone, prefill: built.prefill, isEdit: true }),
-    CONTINUE_LINK_VALID_HOURS * 60 * 60
-  );
+  const continueData = { email: matched.email, phone: phone, prefill: built.prefill, isEdit: true };
+  CacheService.getScriptCache().put('wa_continue_' + continueToken, JSON.stringify(continueData), CONTINUE_LINK_VALID_HOURS * 60 * 60);
+  storeContinueTokenPermanently_(continueToken, continueData);
 
   const link = ScriptApp.getService().getUrl() + '?survey=' + encodeURIComponent(REGISTER_SURVEY_CONFIG.SURVEY_ID) + '&continue=' + encodeURIComponent(continueToken);
   const emailSent = sendRoutedEmail_(block, matched.email,
@@ -1040,22 +1125,52 @@ function handleAdminMenuTap_(phone) {
   const map = getWhatsAppNumberMap_();
   const matched = map[normalizedPhone];
   if (!matched || matched.ambiguous || !matchesRole_(['Survey Creator', 'Super User'], getRolesForEmail_(matched.email))) {
-    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "mydata" again.');
+    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "ConnectDIETChamba" again.');
     return jsonOut_({ ok: true, note: 'admin menu tap: not authorized' });
   }
 
-  sendListMessage_(phone, 'Data Collection Engine Admin Menu', 'Choose', [
-    { id: 'admin_clearall', title: 'Clear ALL Caches' },
-    { id: 'admin_clearsurveys', title: 'Clear Collections Cache' },
-    { id: 'admin_clearmarks', title: 'Clear Marks Cache' },
-    { id: 'admin_clearblockdata', title: 'Clear BlockData Cache' },
-    { id: 'admin_clearrelay', title: 'Clear Relay Cache' },
-    { id: 'admin_rlmydata', title: 'Reset mydata Limit' },
-    { id: 'admin_rlregister', title: 'Reset register Limit' },
-    { id: 'admin_pending', title: 'Pending Registrations' },
-    { id: 'admin_debuglast', title: 'Debug Last WhatsApp Msg' },
-    { id: 'admin_more', title: 'More Tools' }
-  ]);
+  // Grouped into labeled sections (2026-09-05, "organize the second level
+  // menus") - Caches/Rate Limits/Reports & Debug/More, each row with a
+  // one-line description. Exactly 10 rows total (WhatsApp's own cap) -
+  // grouping into sections doesn't add rows, so this stays at the limit,
+  // not over it. "Reset ConnectDIETChamba Limit" and "ConnectDIETChamba QR
+  // Link" (below, in handleAdminMoreTap_) are shortened here from their
+  // literal post-rename titles, which had drifted to 29/25 characters -
+  // over WhatsApp's 24-character row title cap (see sendListMessage_'s own
+  // doc comment) - functionality is unaffected either way since the `id`,
+  // not the title, is what doPost actually routes on.
+  sendListMessage_(phone, 'Routine admin tools - clear a cache, reset a rate limit, or check pending registrations, without opening the spreadsheet.', 'Admin Menu', [
+    {
+      title: 'Caches',
+      rows: [
+        { id: 'admin_clearall', title: 'Clear ALL Caches', description: 'Refresh every cache at once' },
+        { id: 'admin_clearsurveys', title: 'Clear Collections Cache', description: 'Refresh Data Collections/Questions/Options' },
+        { id: 'admin_clearmarks', title: 'Clear Marks Cache', description: 'Refresh Marks Collection data' },
+        { id: 'admin_clearblockdata', title: 'Clear BlockData Cache', description: 'Refresh the per-Block spreadsheet map' },
+        { id: 'admin_clearrelay', title: 'Clear Relay Cache', description: 'Refresh the per-Block mail relay map' }
+      ]
+    },
+    {
+      title: 'Rate Limits',
+      rows: [
+        { id: 'admin_rlmydata', title: 'Reset Menu Limit', description: 'Unblock a phone number’s menu access' },
+        { id: 'admin_rlregister', title: 'Reset register Limit', description: 'Unblock a phone number’s registration' }
+      ]
+    },
+    {
+      title: 'Reports & Debug',
+      rows: [
+        { id: 'admin_pending', title: 'Pending Registrations', description: 'See who’s awaiting approval' },
+        { id: 'admin_debuglast', title: 'Debug Last WhatsApp Msg', description: 'View the most recent inbound message' }
+      ]
+    },
+    {
+      title: 'More',
+      rows: [
+        { id: 'admin_more', title: 'More Tools', description: 'More reports and debug tools' }
+      ]
+    }
+  ], DIET_HEADER_TEXT_);
   return jsonOut_({ ok: true, note: 'admin menu tap: sent admin menu' });
 }
 
@@ -1065,17 +1180,32 @@ function handleAdminMoreTap_(phone) {
   const map = getWhatsAppNumberMap_();
   const matched = map[normalizedPhone];
   if (!matched || matched.ambiguous || !matchesRole_(['Survey Creator', 'Super User'], getRolesForEmail_(matched.email))) {
-    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "mydata" again.');
+    sendSessionMessage_(phone, 'Sorry, we could not confirm your account just now. Please message "ConnectDIETChamba" again.');
     return jsonOut_({ ok: true, note: 'admin more tap: not authorized' });
   }
 
-  sendListMessage_(phone, 'More Admin Tools', 'Choose', [
-    { id: 'admin_livecount', title: 'Live Responder Count' },
-    { id: 'admin_stafftypes', title: 'Distinct Staff Types' },
-    { id: 'admin_personaccess', title: "Debug Person's Access" },
-    { id: 'admin_testregister', title: 'Test register (dry run)' },
-    { id: 'admin_qrlink', title: 'MyData QR Link' }
-  ]);
+  sendListMessage_(phone, 'A few more reports and debug tools, used less often than the main Admin Menu.', DIET_HEADER_TEXT_, [
+    {
+      title: 'Reports',
+      rows: [
+        { id: 'admin_livecount', title: 'Live Responder Count', description: 'Count of currently active Responders' },
+        { id: 'admin_stafftypes', title: 'Distinct Staff Types', description: 'List every Staff Type on file' }
+      ]
+    },
+    {
+      title: 'Debug & Test',
+      rows: [
+        { id: 'admin_personaccess', title: "Debug Person's Access", description: 'Check what a specific person can access' },
+        { id: 'admin_testregister', title: 'Test register (dry run)', description: 'Preview a registration without saving it' }
+      ]
+    },
+    {
+      title: 'Sharing',
+      rows: [
+        { id: 'admin_qrlink', title: 'Menu QR Link', description: 'Share the WhatsApp start QR code' }
+      ]
+    }
+  ], DIET_HEADER_TEXT_);
   return jsonOut_({ ok: true, note: 'admin more tap: sent more-tools menu' });
 }
 
@@ -1097,6 +1227,7 @@ function handleAdminClearCache_(phone, which) {
   };
   const action = actions[which];
   action.run();
+  logActivity_(ACTIVITY_TYPES.ADMIN_CACHE_CLEARED, { phone: phone, details: 'Cleared: ' + action.label }); // Utilities.gs
   sendSessionMessage_(phone, action.label + ' cleared - changes will show up immediately.');
   return jsonOut_({ ok: true, note: 'admin clear cache: ' + which });
 }
@@ -1121,11 +1252,13 @@ function handleAdminTextInput_(phone, awaitingId, text) {
   switch (awaitingId) {
     case 'admin_rlmydata': {
       clearOtpAttempts_('mydata_keyword', normalizePhone_(text));
-      sendSessionMessage_(phone, '"mydata" rate limit cleared for ' + normalizePhone_(text) + '.');
-      return jsonOut_({ ok: true, note: 'admin: cleared mydata rate limit' });
+      logActivity_(ACTIVITY_TYPES.ADMIN_RATE_LIMIT_CLEARED, { phone: phone, details: 'Cleared "ConnectDIETChamba" rate limit for ' + normalizePhone_(text) }); // Utilities.gs
+      sendSessionMessage_(phone, '"ConnectDIETChamba" rate limit cleared for ' + normalizePhone_(text) + '.');
+      return jsonOut_({ ok: true, note: 'admin: cleared connectdietchamba rate limit' });
     }
     case 'admin_rlregister': {
       clearOtpAttempts_('register_keyword', normalizePhone_(text));
+      logActivity_(ACTIVITY_TYPES.ADMIN_RATE_LIMIT_CLEARED, { phone: phone, details: 'Cleared "register" rate limit for ' + normalizePhone_(text) }); // Utilities.gs
       sendSessionMessage_(phone, '"register" rate limit cleared for ' + normalizePhone_(text) + '.');
       return jsonOut_({ ok: true, note: 'admin: cleared register rate limit' });
     }
@@ -1167,7 +1300,7 @@ function handleAdminStaffTypes_(phone) {
 }
 
 /**
- * "MyData QR Link" row - the Sheets menu's own tool (showMyDataQrCode)
+ * "ConnectDIETChamba QR Link" row - the Sheets menu's own tool (showMyDataQrCode)
  * renders an actual QR image in a modal dialog, meant for printing/sharing
  * with OTHERS to scan; over WhatsApp to yourself, the underlying wa.me link
  * itself is more useful than a picture of it, so this sends that link as
@@ -1180,8 +1313,8 @@ function handleAdminQrLink_(phone) {
     return jsonOut_({ ok: true, note: 'admin: qr link - no business number configured' });
   }
   const digits = String(integratedNumber).replace(/\D/g, '');
-  const waLink = 'https://wa.me/' + digits + '?text=' + encodeURIComponent('MyData');
-  sendSessionMessage_(phone, 'Share this link (or the "MyData" QR code from the Sheets menu) to let someone start:\n\n' + waLink);
+  const waLink = 'https://wa.me/' + digits + '?text=' + encodeURIComponent('ConnectDIETChamba');
+  sendSessionMessage_(phone, 'Share this link (or the "ConnectDIETChamba" QR code from the Sheets menu) to let someone start:\n\n' + waLink);
   return jsonOut_({ ok: true, note: 'admin: sent qr link' });
 }
 
@@ -1215,7 +1348,7 @@ function promptForChangeEmailInput_(phone) {
  * "register <email>" OR "register <National_Code> <Name> <email>" -
  * onboarding path for someone whose data ISN'T available with us yet (see
  * handleMyDataKeyword_'s "no match" case above, which has no fallback of
- * its own). "mydata" only works by looking up an EXISTING Responders row's
+ * its own). "ConnectDIETChamba" only works by looking up an EXISTING Responders row's
  * email from a recognized phone number - there's nothing to look up for a
  * brand-new person, so this takes their details straight from the message
  * text instead.
@@ -1234,7 +1367,7 @@ function promptForChangeEmailInput_(phone) {
  * Does NOT create a Responders row either way - unlike an earlier version
  * of this flow, nothing about this person is written to the roster at this
  * point at all (see RegisterCode.gs's header comment for why). It just
- * sends the SAME kind of instant-verify link "mydata" sends, pointed at
+ * sends the SAME kind of instant-verify link "ConnectDIETChamba" sends, pointed at
  * the "Finish Registering" survey (REGISTER_SURVEY_CONFIG, RegisterCode.gs)
  * instead of the survey picker - an ORDINARY Survey Engine survey, not a
  * bespoke page - so they can fill in (or confirm/correct) their actual
@@ -1245,9 +1378,9 @@ function promptForChangeEmailInput_(phone) {
  * RegisterCode.gs) - see hasPendingRegistration_ (RegisterCode.gs) for how a
  * repeat "register" attempt is still caught without a roster row to check.
  *
- * Deliberately kept separate from "mydata" rather than folding into it: an
+ * Deliberately kept separate from "ConnectDIETChamba" rather than folding into it: an
  * already-registered person messaging "register" by mistake gets told to
- * use "mydata" instead (and vice versa) - the two keywords stay simple,
+ * use "ConnectDIETChamba" instead (and vice versa) - the two keywords stay simple,
  * single-purpose entry points rather than one keyword trying to guess intent.
  */
 function handleRegisterKeyword_(phone, argText) {
@@ -1266,16 +1399,16 @@ function handleRegisterKeyword_(phone, argText) {
   const email = parsed.email;
 
   // Already an approved Responders row for this phone - don't let them
-  // start a second registration; "mydata" already works for them.
+  // start a second registration; "ConnectDIETChamba" already works for them.
   if (getWhatsAppNumberMap_()[normalizedPhone]) {
-    sendSessionMessage_(phone, 'This WhatsApp number is already registered for ' + CONFIG.APP_TITLE + '. Please message "mydata" instead.');
+    sendSessionMessage_(phone, 'This WhatsApp number is already registered for ' + CONFIG.APP_TITLE + '. Please message "ConnectDIETChamba" instead.');
     return jsonOut_({ ok: true, note: 'register: phone already registered' });
   }
   // This exact email already belongs to an approved person (presumably
   // under a different phone number) - registering again would just create
   // a confusing duplicate row.
   if (getRolesForEmail_(email).length > 0) {
-    sendSessionMessage_(phone, 'This email is already registered under a different WhatsApp number. Please message "mydata" from your registered number, or contact Atul Mahajan, DIET Chamba @ 78762 48058 to update it.');
+    sendSessionMessage_(phone, 'This email is already registered under a different WhatsApp number. Please message "ConnectDIETChamba" from your registered number, or contact Atul Mahajan, DIET Chamba @ 78762 48058 to update it.');
     return jsonOut_({ ok: true, note: 'register: email already registered elsewhere' });
   }
   // A "Finish Registering" response for this phone or email is already
@@ -1316,11 +1449,9 @@ function handleRegisterKeyword_(phone, argText) {
   // cache entry so it survives the click-through with no new storage
   // mechanism - see verifyContinueToken, which reads it back out.
   const continueToken = Utilities.getUuid();
-  CacheService.getScriptCache().put(
-    'wa_continue_' + continueToken,
-    JSON.stringify({ email: email, phone: phone, prefill: prefill }),
-    CONTINUE_LINK_VALID_HOURS * 60 * 60
-  );
+  const continueData = { email: email, phone: phone, prefill: prefill };
+  CacheService.getScriptCache().put('wa_continue_' + continueToken, JSON.stringify(continueData), CONTINUE_LINK_VALID_HOURS * 60 * 60);
+  storeContinueTokenPermanently_(continueToken, continueData);
 
   // Points straight at the "Finish Registering" survey's normal single-
   // survey URL (same ?survey=<id>&continue=<token> pattern every other
@@ -1340,6 +1471,7 @@ function handleRegisterKeyword_(phone, argText) {
     'If you did not request this, you can ignore this email.'
   );
   if (!emailSent) refundOtpAttempt_('register_keyword', normalizedPhone); // infra failure, not user error - see refundOtpAttempt_'s comment
+  if (emailSent) logActivity_(ACTIVITY_TYPES.REGISTRATION_REQUESTED, { email: email, phone: phone }); // Utilities.gs
 
   sendSessionMessage_(phone, emailSent
     ? 'Thanks! Check ' + email + ' for a link to verify and finish your registration. Your concerned senior will review it before your account is fully activated.'
@@ -1354,10 +1486,10 @@ function handleRegisterKeyword_(phone, argText) {
  * editing the sheet by hand. Uses the same two-factor trust the rest of
  * this project already relies on: the request must come from a WhatsApp
  * number that's ALREADY on file (proving "you are this person" - same
- * check "mydata" uses), and the change only actually takes effect once
+ * check "ConnectDIETChamba" uses), and the change only actually takes effect once
  * they click a confirmation link sent to the NEW address (proving they
  * control it) - see confirmEmailChange_ below, which does the actual
- * Responders update. Deliberately its own keyword rather than a "mydata"
+ * Responders update. Deliberately its own keyword rather than a "ConnectDIETChamba"
  * sub-option, same reasoning as handleRegisterKeyword_'s own comment on
  * staying separate.
  */
@@ -1400,11 +1532,19 @@ function handleChangeEmailKeyword_(phone, argText) {
   }
 
   const token = Utilities.getUuid();
-  CacheService.getScriptCache().put(
-    'email_change_' + token,
-    JSON.stringify({ oldEmail: matched.email, newEmail: newEmail, phone: phone }),
-    CONTINUE_LINK_VALID_HOURS * 60 * 60
-  );
+  const changeData = { oldEmail: matched.email, newEmail: newEmail, phone: phone };
+  CacheService.getScriptCache().put('email_change_' + token, JSON.stringify(changeData), CONTINUE_LINK_VALID_HOURS * 60 * 60);
+  // Own tiny variant of storeContinueTokenPermanently_ above - different
+  // key prefix (email_change_, not wa_continue_) and the exemption check
+  // is against newEmail (who this link is actually sent to), not a field
+  // named "email".
+  if (isNeverExpireContinueLinkEmail_(newEmail)) {
+    try {
+      PropertiesService.getScriptProperties().setProperty('email_change_permanent_' + token, JSON.stringify(changeData));
+    } catch (e) {
+      Logger.log('email_change_ permanent store failed for ' + newEmail + ': ' + e);
+    }
+  }
 
   const block = matched.schoolCode ? getSchoolMeta_(matched.schoolCode).block : ''; // MarksCode.gs
   const link = ScriptApp.getService().getUrl() + '?app=changeemail&continue=' + encodeURIComponent(token);
@@ -1415,6 +1555,7 @@ function handleChangeEmailKeyword_(phone, argText) {
     'If you did not request this, you can ignore this email - your account is not affected.'
   );
   if (!emailSent) refundOtpAttempt_('changeemail_keyword', normalizedPhone); // infra failure, not user error - see refundOtpAttempt_'s comment
+  if (emailSent) logActivity_(ACTIVITY_TYPES.EMAIL_CHANGE_REQUESTED, { email: matched.email, phone: phone, block: block, details: 'Requested change to ' + newEmail }); // Utilities.gs
 
   sendSessionMessage_(phone, emailSent
     ? 'Thanks! We\'ve sent a confirmation link to ' + newEmail + '. Tap it to finish updating your email.'
@@ -1442,7 +1583,9 @@ function confirmEmailChange_(token) {
   if (!token) return { ok: false, message: 'This link is missing its confirmation code.' };
   const cache = CacheService.getScriptCache();
   const key = 'email_change_' + token;
-  const raw = cache.get(key);
+  const propsKey = 'email_change_permanent_' + token;
+  let raw = cache.get(key);
+  if (!raw) raw = PropertiesService.getScriptProperties().getProperty(propsKey); // NEVER_EXPIRE_CONTINUE_LINK_EMAILS_ fallback, see storeContinueTokenPermanently_'s own comment above
   if (!raw) {
     return { ok: false, message: 'This link has expired or was already used. If you still need to change your email, message "changeemail youremail@example.com" from your registered WhatsApp number again.' };
   }
@@ -1472,6 +1615,7 @@ function confirmEmailChange_(token) {
     // either (genuinely nothing to confirm any more).
     const alreadyDone = values.slice(CONFIG.HEADER_ROW).some(r => String(r[idxEmail] || '').trim().toLowerCase() === newEmail);
     cache.remove(key);
+    PropertiesService.getScriptProperties().deleteProperty(propsKey);
     return alreadyDone
       ? { ok: true, message: 'Your email has already been updated to ' + newEmail + '.' }
       : { ok: false, message: 'We could not find your original registration any more. Please contact Atul Mahajan, DIET Chamba @ 78762 48058.' };
@@ -1485,10 +1629,12 @@ function confirmEmailChange_(token) {
 
   matchingRowNums.forEach(rowNum => sheet.getRange(rowNum, idxEmail + 1).setValue(newEmail));
   cache.remove(key);
+  PropertiesService.getScriptProperties().deleteProperty(propsKey);
   clearAllCaches(); // Utilities.gs
   clearMarksCaches(); // Markscode.gs - same reasoning as mintTestLogin's own post-write cache clear
+  logActivity_(ACTIVITY_TYPES.EMAIL_CHANGE_CONFIRMED, { email: newEmail, details: 'Changed from ' + oldEmail + ' to ' + newEmail }); // Utilities.gs
 
-  return { ok: true, message: 'Your email has been updated to ' + newEmail + '. You can message "mydata" from WhatsApp any time using your new email on file.' };
+  return { ok: true, message: 'Your email has been updated to ' + newEmail + '. You can message "ConnectDIETChamba" from WhatsApp any time using your new email on file.' };
 }
 
 /**
@@ -1627,7 +1773,7 @@ function doPost(e) {
 
     const payload = JSON.parse(raw);
 
-    // A tap on one of sendListMessage_'s menu rows (the "MyData" QR code/
+    // A tap on one of sendListMessage_'s menu rows (the "ConnectDIETChamba" QR code/
     // keyword flow, 2026-08-30) arrives shaped differently from an ordinary
     // text message - tried FIRST, separately, since extractInboundMessage_
     // below wouldn't recognize it at all.
@@ -1650,7 +1796,7 @@ function doPost(e) {
         // "Quit" row (handleMyDataKeyword_'s menu) - no-op exit, just a
         // polite close-out since WhatsApp lists have no native "cancel".
         case 'quit':
-          sendSessionMessage_(interactive.phone, 'Okay! Message "mydata" anytime you need this menu again.');
+          sendSessionMessage_(interactive.phone, 'Okay! Message "ConnectDIETChamba" anytime you need this menu again.');
           return jsonOut_({ ok: true, note: 'quit tap: closed out' });
         // "Form Builder"/"Survey Engine Menu" rows (Survey Creator/Super
         // User only, see handleMyDataKeyword_).
@@ -1703,13 +1849,14 @@ function doPost(e) {
       if (awaiting.indexOf('admin_') === 0) return handleAdminTextInput_(parsed.phone, awaiting, parsed.text.trim());
     }
 
-    // "mydata" is the ONLY entry point for both apps now - no web app link
-    // is ever shared with responders at all; everything begins with them
-    // spontaneously messaging this keyword. Matched loosely - case-
-    // insensitive AND with all whitespace stripped first, so "MyData",
-    // "my data", "My  Data" all count.
+    // "ConnectDIETChamba" is the ONLY entry point for both apps - no web app
+    // link is ever shared with responders at all; everything begins with
+    // them spontaneously messaging this exact keyword. Matched loosely -
+    // case-insensitive AND with all whitespace stripped first, so
+    // "ConnectDIETChamba", "connect diet chamba", "CONNECT  DIET  CHAMBA"
+    // all count.
     const normalizedText = parsed.text.replace(/\s+/g, '').toLowerCase();
-    if (normalizedText === 'mydata') {
+    if (normalizedText === 'connectdietchamba') {
       return handleMyDataKeyword_(parsed.phone);
     }
 
@@ -1736,7 +1883,7 @@ function doPost(e) {
 
 /**
  * Run this directly (select it in the function dropdown, click Run) to
- * see the whole "mydata" phone-number reverse-lookup map at once - no
+ * see the whole "ConnectDIETChamba" phone-number reverse-lookup map at once - no
  * need to trigger a real WhatsApp message or dig through the Executions
  * list. Output appears in the same Execution log panel that opens
  * automatically after running, same as viewLastWebhookPayload.
@@ -1749,7 +1896,7 @@ function viewLastWebhookPayload() {
 
 /**
  * Menu helper (Data Collection Engine > Debug Last WhatsApp Message) - replays the
- * MOST RECENT real inbound webhook payload (whatever it was - "mydata",
+ * MOST RECENT real inbound webhook payload (whatever it was - "ConnectDIETChamba",
  * "register ...", anything) through the exact same extraction/parsing
  * doPost itself uses (extractInboundMessage_, then the same "register "
  * regex, then parseRegisterArgs_), and shows every intermediate step. Pure
@@ -1869,7 +2016,7 @@ function getAllClassOptionsForDialog() {
  * combination for testing (Super User, Survey Creator, Cluster Head,
  * Principal, Head Master, Head Teacher, CHT, HT, Teacher, ...) without
  * touching WhatsApp or email at all. Reuses the EXACT SAME one-time
- * continueToken mechanism a real "register"/"mydata" email link already
+ * continueToken mechanism a real "register"/"ConnectDIETChamba" email link already
  * relies on (see handleRegisterKeyword_/verifyContinueToken above) - same
  * ~2-hour expiry, same trust model, same verification state a live OTP
  * flow would produce - just generated directly here instead of being sent
@@ -1904,7 +2051,7 @@ function mintTestLogin(designation, role, classes, schoolCode, app, surveyId) {
   role = String(role || '').trim();
   classes = Array.isArray(classes) ? classes.map(c => String(c).trim()).filter(Boolean) : []; // written to Assigned Classes below - lets a minted test identity exercise the new per-school Classes identity-default too (a005d7f)
   schoolCode = String(schoolCode || '').trim();
-  app = String(app || '').trim(); // '', 'marks', 'verify', or 'builder' - which app the minted link should land in, see doGet's app= routing (SurveysCode.gs)
+  app = String(app || '').trim(); // '', 'marks', 'verify', 'builder', or 'reports' - which app the minted link should land in, see doGet's app= routing (SurveysCode.gs)
   surveyId = String(surveyId || '').trim(); // only meaningful when app is '' (the plain picker path) - deep-links straight into this survey instead of landing on the picker, same &survey= param a real "register"/direct survey link uses
   if (!designation && !role) throw new Error('Pick at least a Designation or a Role.');
 
@@ -2037,20 +2184,34 @@ function sendSessionMessage_(phone, text) {
  * on the same convention) - UNTESTED against a real MSG91 send as of
  * 2026-08-30. Per this project's own working style ("deploy, test live,
  * report exact error messages, then diagnose and fix incrementally"): send
- * one for real via "Debug Last WhatsApp Message" or a live "mydata"
+ * one for real via "Debug Last WhatsApp Message" or a live "ConnectDIETChamba"
  * message, and adjust content_type/the interactive payload shape here
  * against whatever MSG91 actually rejects, the same way sendSessionMessage_
  * and extractInboundMessage_ were both originally tuned.
  *
- * `rows` is an array of { id, title } - `id` is whatever comes back in the
- * inbound webhook payload's interactive.list_reply.id when tapped (see
- * extractInboundInteractive_ below), and is what doPost actually routes on.
- * WhatsApp caps a list at 10 rows and a row title at 24 characters - keep
- * both in mind if this menu grows.
+ * `rowsOrSections` is either a flat array of { id, title, description? }
+ * (the original shape - wrapped into a single 'Options' section, same as
+ * always) OR an array of { title, rows: [...] } section objects directly
+ * (2026-09-05, "organize this menu" - lets a caller group related rows
+ * under their own labeled headings instead of one flat list) - detected by
+ * whether the first entry already has its own `.rows`. `id` on each row is
+ * whatever comes back in the inbound webhook payload's
+ * interactive.list_reply.id when tapped (see extractInboundInteractive_
+ * below), and is what doPost actually routes on.
+ * `headerText` (2026-09-05) is the short title shown above the list body -
+ * defaults to `buttonText` (the original behavior every other caller still
+ * gets) if omitted, so this is purely additive.
+ * WhatsApp caps a list at 10 rows TOTAL across every section, a row/section
+ * title at 24 characters, and a row description around 72 characters - keep
+ * all of that in mind if this menu grows.
  */
-function sendListMessage_(phone, bodyText, buttonText, rows) {
+function sendListMessage_(phone, bodyText, buttonText, rowsOrSections, headerText) {
   const { authkey, integratedNumber } = getWhatsAppProps_();
   if (!authkey || !integratedNumber) return false;
+  const rowPayload_ = r => r.description ? { id: r.id, title: r.title, description: r.description } : { id: r.id, title: r.title };
+  const sections = (rowsOrSections.length && rowsOrSections[0].rows)
+    ? rowsOrSections.map(sec => ({ title: sec.title, rows: sec.rows.map(rowPayload_) }))
+    : [{ title: 'Options', rows: rowsOrSections.map(rowPayload_) }];
   // Confirmed against MSG91's own "Interactive Wa With List" API reference
   // (docs.msg91.com/whatsapp/interactive-whatsapp-list, 2026-08-30, after
   // the first guess - nested under a `payload` key like sendSessionMessage_
@@ -2067,11 +2228,11 @@ function sendListMessage_(phone, bodyText, buttonText, rows) {
     content_type: 'interactive',
     interactive: {
       type: 'list',
-      header: { type: 'text', text: buttonText },
+      header: { type: 'text', text: headerText || buttonText },
       body: { text: bodyText },
       action: {
         button: buttonText,
-        sections: [{ title: 'Options', rows: rows.map(r => r.description ? { id: r.id, title: r.title, description: r.description } : { id: r.id, title: r.title }) }]
+        sections: sections
       }
     }
   };
@@ -2091,8 +2252,8 @@ function sendListMessage_(phone, bodyText, buttonText, rows) {
 }
 
 /**
- * Menu helper (Data Collection Engine > Show "MyData" QR Code) - shows a QR code
- * encoding a wa.me deep link that pre-fills "MyData" as the message text,
+ * Menu helper (Data Collection Engine > Show "ConnectDIETChamba" QR Code) - shows a QR code
+ * encoding a wa.me deep link that pre-fills "ConnectDIETChamba" as the message text,
  * so scanning it and tapping Send is the entire "how do I start" journey
  * (see handleMyDataKeyword_ for what happens next). The QR image itself is
  * rendered by a free third-party API (api.qrserver.com) purely from the
@@ -2108,14 +2269,14 @@ function showMyDataQrCode() {
     return;
   }
   const digits = String(integratedNumber).replace(/\D/g, '');
-  const waLink = 'https://wa.me/' + digits + '?text=' + encodeURIComponent('MyData');
+  const waLink = 'https://wa.me/' + digits + '?text=' + encodeURIComponent('ConnectDIETChamba');
   const qrImgUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=' + encodeURIComponent(waLink);
   const html = HtmlService.createHtmlOutput(
     '<div style="text-align:center;font-family:Arial,sans-serif;padding:8px;">' +
     '<img src="' + escapeHtmlServer_(qrImgUrl) + '" width="300" height="300" alt="QR code"><br><br>' +
-    '<p>Scan to open WhatsApp with "MyData" pre-filled, or share this link:</p>' +
+    '<p>Scan to open WhatsApp with "ConnectDIETChamba" pre-filled, or share this link:</p>' +
     '<input style="width:90%;padding:6px;" readonly value="' + escapeHtmlServer_(waLink) + '" onclick="this.select()">' +
     '</div>'
   ).setWidth(380).setHeight(430);
-  ui.showModalDialog(html, 'MyData QR Code');
+  ui.showModalDialog(html, 'ConnectDIETChamba QR Code');
 }

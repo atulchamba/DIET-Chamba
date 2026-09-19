@@ -1,0 +1,587 @@
+<!--
+  SchoolOverviewTest.html (2026-09-14, rewritten as a minimal comparison
+  tool per live feedback - the earlier full-clone-of-Reports.html version
+  was more than was asked for) - a STANDALONE page, reached via its own
+  <yourWebAppUrl>?app=schooloverviewtest route (SurveysCode.js), that
+  NEITHER reads from nor modifies Reports.html or ReportsCode.js in any
+  way (zero risk to the live production report). Its only job: pick a
+  scope (School/Cluster/Block) and target, run BOTH the existing live/
+  rollup Grade Band computation (getSubjectAveragesAcrossExams,
+  ReportsCode.js - called unchanged, pooled across every School in the
+  target for Cluster/Block scope) and the matching NEW GradeBandBySchool/
+  ByCluster/ByBlock sheet-formula table (getGradeBandBy*Overlay,
+  SchoolOverviewTestCode.js - a new, separate file) side by side, timing
+  each and diffing their numbers, so RESULTS and SPEED can both be checked
+  directly without any UI/chart scaffolding to wade through.
+
+  Uses the SAME "ConnectDIETChamba"-via-WhatsApp verification as every
+  other app in this project (see Auth.gs).
+-->
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    :root { --green: #15803d; --green-dark: #14532d; --border: #e5e7eb; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; margin: 0; background: #f8f9fa; color: #1f2937; }
+    .org-header { max-width: 900px; margin: 0 auto; text-align: center; padding: 14px 20px 16px; border-bottom: 3px solid var(--green); background: #fff; }
+    .org-header .org-name { font-size: 20px; font-weight: 800; color: var(--green-dark); }
+    .org-header .org-location { font-size: 12px; font-weight: 700; color: #4b5563; text-transform: uppercase; letter-spacing: 2px; margin-top: 6px; }
+    .identity-strip { max-width: 900px; margin: 0 auto; text-align: center; font-size: 12.5px; color: #4b5563; padding: 8px 12px 0; }
+    .wrap { max-width: 1000px; margin: 24px auto; padding: 0 16px 60px; }
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0 0 4px; color: var(--green-dark); }
+    h2 { font-size: 15px; margin: 0 0 10px; color: var(--green-dark); }
+    .hint { font-size: 13px; color: #6b7280; margin: 0 0 12px; }
+    label { display: block; font-weight: 600; font-size: 13px; margin: 0 0 4px; }
+    select { width: 100%; max-width: 480px; box-sizing: border-box; padding: 10px 12px; font-size: 14px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; }
+    .btn { display: inline-block; padding: 10px 16px; font-size: 14px; font-weight: 600; border: none; border-radius: 6px; cursor: pointer; text-decoration: none; margin-top: 12px; }
+    .btn-primary { background: var(--green); color: #fff; }
+    .btn-primary:disabled { opacity: 0.55; cursor: default; }
+    .status { font-size: 13px; margin-top: 8px; }
+    .status.ok { color: var(--green-dark); }
+    .status.err { color: #b91c1c; }
+    .timing-row { display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 4px; }
+    .timing-box { flex: 1; min-width: 180px; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+    .timing-box .timing-label { font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; }
+    .timing-box .timing-value { font-size: 24px; font-weight: 800; color: var(--green-dark); margin-top: 2px; }
+    .table-scroll { overflow-x: auto; }
+    table.cmp { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+    table.cmp th, table.cmp td { border: 1px solid var(--border); padding: 5px 7px; text-align: center; white-space: nowrap; }
+    table.cmp th { background: #f1f3f4; position: sticky; top: 0; }
+    table.cmp td.name-cell { text-align: left; font-weight: 600; }
+    table.cmp td.old-col { background: #fafafa; }
+    table.cmp td.new-col { background: #f0fdf4; }
+    .row-match { }
+    .row-mismatch td { background: #fef2f2 !important; }
+    .row-nonew td.new-col, .row-nonew td.match-col { color: #9ca3af; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; }
+    .badge-ok { background: #dcfce7; color: #166534; }
+    .badge-mismatch { background: #fee2e2; color: #b91c1c; }
+    .badge-nonew { background: #f3f4f6; color: #6b7280; }
+  </style>
+</head>
+<body>
+
+<div class="org-header">
+  <div class="org-name">District Institute of Education and Training</div>
+  <div class="org-location">Chamba &middot; Himachal Pradesh</div>
+</div>
+<div id="identityStrip" class="identity-strip" style="display:none;"></div>
+
+<div class="wrap" id="loginWrap">
+  <div class="card" id="checkingNote">
+    <p class="hint" style="margin:0; text-align:center;">Checking for a remembered device&hellip;</p>
+  </div>
+  <div class="card" id="notVerifiedNotice" style="display:none;">
+    <h1>Get Started</h1>
+    <p class="hint">Message <b>ConnectDIETChamba</b> to our WhatsApp 78762 48058 number from your own registered WhatsApp number. We'll email you a link to continue.</p>
+    <a href="#" id="waStartLink" class="btn btn-primary" style="display:block; text-align:center; text-decoration:none; box-sizing:border-box; opacity:0.55; pointer-events:none;">Preparing&hellip;</a>
+    <div id="waStartMsg" class="status"></div>
+  </div>
+</div>
+
+<div class="wrap" id="appWrap" style="display:none;">
+  <div class="card">
+    <h1>Consolidated Table - Results &amp; Speed Check</h1>
+    <p class="hint">Pick a metric, scope and target, then run the comparison. Runs the EXISTING live/rollup computation (getSubjectAveragesAcrossExams, unchanged - pooled across every School in the target when Cluster/Block is chosen) and the matching NEW consolidated table (computed values, ReportsCode.js) side by side, timing each and flagging any Class/Subject/Exam where their numbers don't match.</p>
+    <label for="metricSelect">Metric</label>
+    <select id="metricSelect">
+      <option value="gradeband">Grade Band Distribution</option>
+      <option value="subjectavg">Subject Average (%)</option>
+      <option value="gradebandcategory">Grade Band by Social Category</option>
+      <option value="gradebandgender">Grade Band by Gender</option>
+      <option value="classstrength">Class-wise Strength (Appeared)</option>
+    </select>
+    <label for="modeSelect" style="margin-top:10px;">Compare by</label>
+    <select id="modeSelect">
+      <option value="cluster">Cluster</option>
+      <option value="block">Block</option>
+    </select>
+    <label for="targetSelect" style="margin-top:10px;">Target</label>
+    <select id="targetSelect"></select>
+    <br>
+    <button class="btn btn-primary" id="runBtn" type="button" disabled>Run Comparison</button>
+    <div id="runStatus" class="status"></div>
+  </div>
+
+  <div id="resultsWrap"></div>
+</div>
+
+<script>
+  const CONTINUE_TOKEN = <?!= JSON.stringify(continueToken || '') ?>;
+  const DEVICE_TOKEN_STORAGE_KEY = 'dietChambaDeviceToken';
+  const STATE = { email: '', emailToken: '', waToken: '', schools: [] };
+
+  function setStatus(id, msg, cls) {
+    const el = document.getElementById(id);
+    el.textContent = msg;
+    el.className = 'status' + (cls ? ' ' + cls : '');
+  }
+  function escapeXml_(str) {
+    return String(str == null ? '' : str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+
+  // ---------------- LOGIN (same pattern as Verify.html/Welcome.html) ----------------
+  function showIdentityStrip_(identity) {
+    if (!identity || !identity.name) return;
+    const parts = [identity.name];
+    if (identity.designation) parts.push('(' + identity.designation + ')');
+    if (identity.schoolName) parts.push(identity.schoolName);
+    const el = document.getElementById('identityStrip');
+    el.textContent = 'Welcome ' + parts.join(', ');
+    el.style.display = 'block';
+  }
+
+  function tryDeviceLogin_() {
+    let token;
+    try { token = sessionStorage.getItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) { token = null; }
+    if (!token) { showNormalLogin_(); return; }
+    google.script.run.withSuccessHandler(function (res) {
+      if (!res.valid) { try { sessionStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY); } catch (e) {} showNormalLogin_(); return; }
+      STATE.email = res.email; STATE.emailToken = res.emailToken; STATE.waToken = res.waToken;
+      showIdentityStrip_(res.identity);
+      enterApp_();
+    }).withFailureHandler(function () { showNormalLogin_(); }).verifyDeviceToken(token);
+  }
+
+  function showNormalLogin_() {
+    document.getElementById('checkingNote').style.display = 'none';
+    document.getElementById('notVerifiedNotice').style.display = 'block';
+    prepareWhatsAppLink_();
+  }
+
+  function prepareWhatsAppLink_() {
+    const waStartLink = document.getElementById('waStartLink');
+    google.script.run.withSuccessHandler(function (businessNumber) {
+      if (!businessNumber) { setStatus('waStartMsg', 'Server not configured: missing WhatsApp business number.', 'err'); return; }
+      waStartLink.href = 'https://wa.me/' + businessNumber + '?text=' + encodeURIComponent('ConnectDIETChamba');
+      waStartLink.target = '_blank';
+      waStartLink.textContent = 'Open WhatsApp';
+      waStartLink.style.opacity = '1';
+      waStartLink.style.pointerEvents = 'auto';
+    }).withFailureHandler(function (err) { setStatus('waStartMsg', 'Error: ' + err.message, 'err'); }).getBusinessNumber();
+  }
+
+  function tryContinueTokenLogin_() {
+    if (!CONTINUE_TOKEN) { tryDeviceLogin_(); return; }
+    google.script.run.withSuccessHandler(function (res) {
+      if (!res.valid) { tryDeviceLogin_(); return; }
+      STATE.email = res.email; STATE.emailToken = res.emailToken; STATE.waToken = res.waToken;
+      showIdentityStrip_(res.identity);
+      google.script.run.withSuccessHandler(function () {}).withFailureHandler(function () {}).issueDeviceToken(STATE.email, STATE.emailToken, STATE.waToken);
+      enterApp_();
+    }).withFailureHandler(function () { tryDeviceLogin_(); }).verifyContinueToken(CONTINUE_TOKEN);
+  }
+
+  if (CONTINUE_TOKEN) { tryContinueTokenLogin_(); } else { tryDeviceLogin_(); }
+
+  // ---------------- APP ----------------
+  function enterApp_() {
+    document.getElementById('loginWrap').style.display = 'none';
+    document.getElementById('appWrap').style.display = 'block';
+    loadSchools_();
+  }
+
+  function loadSchools_() {
+    google.script.run
+      .withSuccessHandler(function (res) {
+        STATE.schools = res.schools || [];
+        populateTargetOptions_();
+        document.getElementById('runBtn').disabled = !STATE.schools.length;
+        if (!STATE.schools.length) setStatus('runStatus', 'No Schools available for this account.', 'err');
+      })
+      .withFailureHandler(function (err) { setStatus('runStatus', 'Error loading Schools: ' + err.message, 'err'); })
+      .getReportFilters(STATE.email, STATE.emailToken, STATE.waToken);
+  }
+
+  document.getElementById('modeSelect').addEventListener('change', populateTargetOptions_);
+
+  // Target dropdown's options/values depend on the chosen scope - School
+  // Code directly for "school" mode; "Block|Cluster" (Cluster names alone
+  // aren't guaranteed unique across Blocks) for "cluster" mode; plain Block
+  // name for "block" mode. All derived from STATE.schools (getReportFilters,
+  // above), which is already scoped to exactly what this account may view.
+  function populateTargetOptions_() {
+    const mode = document.getElementById('modeSelect').value;
+    const sel = document.getElementById('targetSelect');
+    if (mode === 'school') {
+      sel.innerHTML = STATE.schools.map(function (s) {
+        return '<option value="' + escapeXml_(s.schoolCode) + '">' + escapeXml_(s.schoolName) + ' (' + escapeXml_(s.schoolCode) + ') - ' + escapeXml_(s.block || '') + '</option>';
+      }).join('');
+    } else if (mode === 'cluster') {
+      const seen = {}, opts = [];
+      STATE.schools.forEach(function (s) {
+        if (!s.cluster) return;
+        const key = (s.block || '') + '|' + s.cluster;
+        if (seen[key]) return;
+        seen[key] = true;
+        opts.push({ value: key, label: s.cluster + ' (' + s.block + ')' });
+      });
+      sel.innerHTML = opts.map(function (o) { return '<option value="' + escapeXml_(o.value) + '">' + escapeXml_(o.label) + '</option>'; }).join('');
+    } else { // block
+      const seen = {}, opts = [];
+      STATE.schools.forEach(function (s) {
+        if (!s.block || seen[s.block]) return;
+        seen[s.block] = true;
+        opts.push(s.block);
+      });
+      sel.innerHTML = opts.map(function (b) { return '<option value="' + escapeXml_(b) + '">' + escapeXml_(b) + '</option>'; }).join('');
+    }
+  }
+
+  document.getElementById('runBtn').addEventListener('click', runComparison_);
+
+  function runComparison_() {
+    const metricKey = document.getElementById('metricSelect').value;
+    const mode = document.getElementById('modeSelect').value;
+    const targetVal = document.getElementById('targetSelect').value;
+    if (!targetVal) return;
+
+    let schoolCodes, repSchoolCode, groupValue;
+    if (mode === 'school') {
+      schoolCodes = [targetVal];
+      repSchoolCode = targetVal;
+      groupValue = null;
+    } else if (mode === 'cluster') {
+      const parts = targetVal.split('|'); // "Block|Cluster", see populateTargetOptions_ above
+      const block = parts[0], cluster = parts[1];
+      schoolCodes = STATE.schools.filter(function (s) { return s.block === block && s.cluster === cluster; }).map(function (s) { return s.schoolCode; });
+      repSchoolCode = schoolCodes[0];
+      groupValue = cluster;
+    } else { // block
+      schoolCodes = STATE.schools.filter(function (s) { return s.block === targetVal; }).map(function (s) { return s.schoolCode; });
+      repSchoolCode = schoolCodes[0];
+      groupValue = null;
+    }
+    if (!schoolCodes.length) { setStatus('runStatus', 'No Schools found for this selection.', 'err'); return; }
+    const callNewSource = function (onOk, onErr) {
+      google.script.run.withSuccessHandler(onOk).withFailureHandler(onErr)
+        .getConsolidatedTableOverlay(STATE.email, STATE.emailToken, STATE.waToken, metricKey, mode, repSchoolCode, groupValue);
+    };
+
+    document.getElementById('runBtn').disabled = true;
+    document.getElementById('resultsWrap').innerHTML = '';
+    setStatus('runStatus', 'Running both sources (' + schoolCodes.length + ' School(s) pooled)...', '');
+
+    let oldResult = null, newResult = null, oldMs = null, newMs = null;
+    function maybeRender() {
+      if (oldMs === null || newMs === null) return;
+      document.getElementById('runBtn').disabled = false;
+      setStatus('runStatus', '', '');
+      renderResults_(oldResult, newResult, oldMs, newMs, schoolCodes.length);
+    }
+
+    const oldStart = Date.now();
+    google.script.run
+      .withSuccessHandler(function (res) { oldResult = res; oldMs = Date.now() - oldStart; maybeRender(); })
+      .withFailureHandler(function (err) { oldResult = null; oldMs = Date.now() - oldStart; setStatus('runStatus', 'OLD source error: ' + err.message, 'err'); maybeRender(); })
+      .getSubjectAveragesAcrossExams(STATE.email, STATE.emailToken, STATE.waToken, schoolCodes);
+
+    const newStart = Date.now();
+    callNewSource(
+      function (res) { newResult = res; newMs = Date.now() - newStart; maybeRender(); },
+      function (err) { newResult = null; newMs = Date.now() - newStart; setStatus('runStatus', 'NEW source error: ' + err.message, 'err'); maybeRender(); }
+    );
+  }
+
+  const EXCLUDED_CLASSES_ = []; // 2026-09-16: Classes 11-12 ARE now covered - the computed-values rewrite reuses computeSubjectAverageCellsForSchools_ (ReportsCode.js), which already resolves Stream-duplicated subjects correctly, unlike the old self-discovering array formula this replaced.
+
+  function avgPct_(sumMarks, count, maxMarks) {
+    const denom = count * maxMarks;
+    return denom > 0 ? Math.round((sumMarks / denom) * 100) : null;
+  }
+
+  // One entry per metric this tool can compare - mirrors
+  // CONSOLIDATED_TABLE_METRICS_ (SchoolOverviewTestCode.js) on the read
+  // side; this half instead knows how to POOL the OLD (live/rollup)
+  // avgData shape across Sections (the NEW tables are already pooled per-
+  // Class, so this makes them comparable) and how to render/compare both
+  // sides generically.
+  // Shared Grade-Band row shape (belowBasic/basic/proficient/advanced/total)
+  // - identical for the plain "gradeband" metric's per-Class accumulator
+  // AND gradebandcategory/gradebandgender's per-(Class,CrossLabel)
+  // accumulator below, so all three metrics reference the SAME oldCols/
+  // newCols/equal rather than three copies that could drift apart.
+  function gradeBandOldCols_(acc) { return [acc.belowBasic, acc.basic, acc.proficient, acc.advanced, acc.total]; }
+  function gradeBandNewCols_(row) { return row ? [row.bandCounts.belowBasic, row.bandCounts.basic, row.bandCounts.proficient, row.bandCounts.advanced, row.total] : null; }
+  function gradeBandEqual_(acc, row) {
+    return !!row && acc.belowBasic === row.bandCounts.belowBasic && acc.basic === row.bandCounts.basic && acc.proficient === row.bandCounts.proficient && acc.advanced === row.bandCounts.advanced && acc.total === row.total;
+  }
+
+  const METRICS_ = {
+    gradeband: {
+      sheetLabel: { school: 'GradeBandBySchool', cluster: 'GradeBandByCluster', block: 'GradeBandByBlock' },
+      buildFn: 'buildGradeBandTables',
+      colLabels: ['Below', 'Basic', 'Prof.', 'Adv.', 'Total'],
+      blankOld: function () { return { belowBasic: 0, basic: 0, proficient: 0, advanced: 0, total: 0 }; },
+      poolOldCell: function (cell, acc) {
+        if (!cell.bandCounts) return false;
+        acc.belowBasic += cell.bandCounts.belowBasic || 0;
+        acc.basic += cell.bandCounts.basic || 0;
+        acc.proficient += cell.bandCounts.proficient || 0;
+        acc.advanced += cell.bandCounts.advanced || 0;
+        acc.total += (cell.overall && cell.overall.count) || 0;
+        return true;
+      },
+      oldCols: gradeBandOldCols_, // this file, above
+      newCols: gradeBandNewCols_, // this file, above
+      equal: gradeBandEqual_ // this file, above
+    },
+    // Grade Band by Social Category / by Gender (2026-09-15) - same
+    // belowBasic/basic/proficient/advanced/total shape as plain "gradeband"
+    // above, just ONE MORE dimension deep: a Class's OLD data comes from
+    // cell.bandCountsByCategory/bandCountsByGender (crossField, keyed by
+    // label, e.g. "SC"/"Male") rather than the flat cell.bandCounts, and
+    // the NEW overlay is one level deeper too (readConsolidatedTable_'s
+    // hasCrossColumn handling, SchoolOverviewTestCode.js) - both handled by
+    // poolOldCrossAcrossSections_/renderResults_'s hasCross branch below,
+    // rather than by poolOldAcrossSections_/metric.poolOldCell (which
+    // assume a single flat accumulator per Class, not one per CrossLabel).
+    gradebandcategory: {
+      sheetLabel: { school: 'GradeBandCategoryBySchool', cluster: 'GradeBandCategoryByCluster', block: 'GradeBandCategoryByBlock' },
+      buildFn: 'buildGradeBandCrossTables',
+      colLabels: ['Below', 'Basic', 'Prof.', 'Adv.', 'Total'],
+      hasCross: true,
+      crossColLabel: 'Category',
+      crossField: 'bandCountsByCategory',
+      oldCols: gradeBandOldCols_, // this file, above
+      newCols: gradeBandNewCols_, // this file, above
+      equal: gradeBandEqual_ // this file, above
+    },
+    gradebandgender: {
+      sheetLabel: { school: 'GradeBandGenderBySchool', cluster: 'GradeBandGenderByCluster', block: 'GradeBandGenderByBlock' },
+      buildFn: 'buildGradeBandCrossTables',
+      colLabels: ['Below', 'Basic', 'Prof.', 'Adv.', 'Total'],
+      hasCross: true,
+      crossColLabel: 'Gender',
+      crossField: 'bandCountsByGender',
+      oldCols: gradeBandOldCols_, // this file, above
+      newCols: gradeBandNewCols_, // this file, above
+      equal: gradeBandEqual_ // this file, above
+    },
+    subjectavg: {
+      sheetLabel: { school: 'SubjectAvgBySchool', cluster: 'SubjectAvgByCluster', block: 'SubjectAvgByBlock' },
+      buildFn: 'buildSubjectAvgTables',
+      colLabels: ['Sum Marks', 'Count', 'Max Marks', 'Avg %'],
+      blankOld: function () { return { sumMarks: 0, count: 0, maxMarks: 0 }; },
+      poolOldCell: function (cell, acc) {
+        if (!cell.overall) return false;
+        acc.sumMarks += cell.overall.sumMarks || 0;
+        acc.count += cell.overall.count || 0;
+        if (!acc.maxMarks) acc.maxMarks = cell.maxMarks || 0;
+        return true;
+      },
+      oldCols: function (acc) { return [acc.sumMarks, acc.count, acc.maxMarks, avgPct_(acc.sumMarks, acc.count, acc.maxMarks)]; }, // this file, above
+      newCols: function (row) { return row ? [row.sumMarks, row.count, row.maxMarks, avgPct_(row.sumMarks, row.count, row.maxMarks)] : null; }, // this file, above
+      equal: function (acc, row) {
+        return !!row && acc.sumMarks === row.sumMarks && acc.count === row.count && acc.maxMarks === row.maxMarks;
+      }
+    },
+    // Class-wise Strength (Appeared) has NO Subject dimension at all -
+    // hasSubject:false tells renderResults_ below to loop a single ''
+    // placeholder instead of avgData.subjects, and to hide the Subject
+    // column entirely. Its OLD side can't reuse poolOldAcrossSections_
+    // (that expects a per-Section Subject CELL shape) - appeared instead
+    // comes straight from avgData.appearedStudentIdsByExam (a distinct
+    // Student ID UNION across every Section for a Class+Exam, same
+    // de-dup appearedCountsByClass_ does in Reports.html), via its own
+    // computeOld.
+    classstrength: {
+      sheetLabel: { school: 'ClassStrengthBySchool', cluster: 'ClassStrengthByCluster', block: 'ClassStrengthByBlock' },
+      buildFn: 'buildClassStrengthTables',
+      colLabels: ['Appeared'],
+      hasSubject: false,
+      computeOld: function (avgData, exam, classNum) {
+        const n = unionAppearedCount_(avgData.appearedStudentIdsByExam, exam.examId, classNum); // this file, above
+        return n === null ? null : { appeared: n };
+      },
+      oldCols: function (acc) { return [acc.appeared]; },
+      newCols: function (row) { return row ? [row.appeared] : null; },
+      equal: function (acc, row) { return !!row && acc.appeared === row.appeared; }
+    }
+  };
+
+  // Unions distinct Student IDs across every Section for one Class+Exam -
+  // same de-dup appearedCountsByClass_ (Reports.html) does, kept as its own
+  // small helper here rather than pulling that function in wholesale.
+  // Handles both shapes appearedStudentIdsByExam comes in (see that
+  // function's own comment): {classNum: [studentId,...]} (District-Rollup-
+  // sourced, no Section split) and {classNum: {section: [studentId,...]}}.
+  // Returns null (not 0) when this Class+Exam has no OLD appeared data at
+  // all, so callers can tell "genuinely zero" apart from "nothing to
+  // compare here".
+  function unionAppearedCount_(appearedStudentIdsByExam, examId, classNum) {
+    const byExam = (appearedStudentIdsByExam || {})[examId];
+    const byClass = byExam && byExam[classNum];
+    if (!byClass) return null;
+    const idSet = new Set();
+    if (Array.isArray(byClass)) {
+      byClass.forEach(function (id) { idSet.add(id); });
+    } else {
+      Object.keys(byClass).forEach(function (sec) { (byClass[sec] || []).forEach(function (id) { idSet.add(id); }); });
+    }
+    return idSet.size;
+  }
+
+  // Sums one Class's OLD cell (metric.poolOldCell) across every Section -
+  // the OLD source is per-Section, the NEW tables are already pooled per-
+  // Class, so this makes them comparable.
+  function poolOldAcrossSections_(exam, subjName, classNum, metric) {
+    const bySection = (exam.bySubject[subjName] || {})[classNum];
+    if (!bySection) return null;
+    const acc = metric.blankOld();
+    let found = false;
+    Object.keys(bySection).forEach(function (sec) {
+      const cell = bySection[sec];
+      if (!cell) return;
+      if (metric.poolOldCell(cell, acc)) found = true;
+    });
+    return found ? acc : null;
+  }
+
+  // Sums one Class's OLD cell.bandCountsByCategory/bandCountsByGender
+  // (crossField) across every Section, PER cross-group label - the
+  // by-Category/by-Gender analogue of poolOldAcrossSections_ above (which
+  // pools the flat, ungrouped cell.bandCounts into a SINGLE accumulator
+  // instead of one per label). Returns { crossLabel: {belowBasic, basic,
+  // proficient, advanced, total}, ... }, or null if this Class+Subject has
+  // no OLD data for this cross dimension at all in any Section.
+  function poolOldCrossAcrossSections_(exam, subjName, classNum, crossField) {
+    const bySection = (exam.bySubject[subjName] || {})[classNum];
+    if (!bySection) return null;
+    const acc = {};
+    let found = false;
+    Object.keys(bySection).forEach(function (sec) {
+      const cell = bySection[sec];
+      const byCross = cell && cell[crossField];
+      if (!byCross) return;
+      Object.keys(byCross).forEach(function (label) {
+        if (!acc[label]) acc[label] = { belowBasic: 0, basic: 0, proficient: 0, advanced: 0, total: 0 };
+        const bands = byCross[label];
+        acc[label].belowBasic += bands.belowBasic || 0;
+        acc[label].basic += bands.basic || 0;
+        acc[label].proficient += bands.proficient || 0;
+        acc[label].advanced += bands.advanced || 0;
+        acc[label].total += (bands.belowBasic || 0) + (bands.basic || 0) + (bands.proficient || 0) + (bands.advanced || 0);
+        found = true;
+      });
+    });
+    return found ? acc : null;
+  }
+
+  function renderResults_(avgData, overlay, oldMs, newMs, schoolCount) {
+    const metricKey = document.getElementById('metricSelect').value;
+    const metric = METRICS_[metricKey]; // this file, above
+    const mode = document.getElementById('modeSelect').value;
+    const sheetLabel = metric.sheetLabel[mode];
+    const wrap = document.getElementById('resultsWrap');
+    let html = '<div class="card"><h2>Timing</h2><p class="hint">' + schoolCount + ' School(s) pooled for this comparison.</p><div class="timing-row">' +
+      '<div class="timing-box"><div class="timing-label">OLD (live/rollup)</div><div class="timing-value">' + oldMs + ' ms</div></div>' +
+      '<div class="timing-box"><div class="timing-label">NEW (' + escapeXml_(sheetLabel) + ')</div><div class="timing-value">' + newMs + ' ms</div></div>' +
+      '</div></div>';
+
+    if (!avgData || !avgData.exams || !avgData.exams.length) {
+      html += '<div class="card"><p class="hint">No marks recorded for this selection - nothing to compare.</p></div>';
+      wrap.innerHTML = html;
+      return;
+    }
+    if (!overlay) {
+      html += '<div class="card"><p class="hint">' + escapeXml_(sheetLabel) + ' table not found for this Block yet - run ' + escapeXml_(metric.buildFn) + '&lt;Block&gt; first.</p></div>';
+      wrap.innerHTML = html;
+      return;
+    }
+
+    let okCount = 0, mismatchCount = 0, noNewCount = 0;
+    const rows = [];
+    const showSubject = metric.hasSubject !== false; // this file, above - false only for Class-wise Strength (no Subject dimension)
+    const showCross = !!metric.hasCross; // this file, above - true only for gradebandcategory/gradebandgender (one extra Category/Gender dimension)
+    const subjNames = showSubject ? avgData.subjects : ['']; // '' placeholder - matches readConsolidatedTable_'s own subjectless key, SchoolOverviewTestCode.js
+    const classNums = avgData.classNums.filter(function (c) { return EXCLUDED_CLASSES_.indexOf(String(c)) === -1; }); // this file, above
+
+    // Shared "one comparison row" recorder - used for both the plain
+    // (single accumulator per Class) and hasCross (one per CrossLabel too)
+    // cases below, so the match/mismatch/no-new-data bookkeeping and badge
+    // rendering only exist in ONE place.
+    function recordRow_(classNum, subjName, crossLabel, examName, oldAcc, newRow) {
+      let statusBadge, rowClass;
+      if (!newRow) {
+        statusBadge = '<span class="badge badge-nonew">no new data</span>';
+        rowClass = 'row-nonew';
+        noNewCount++;
+      } else if (metric.equal(oldAcc, newRow)) {
+        statusBadge = '<span class="badge badge-ok">match</span>';
+        rowClass = 'row-match';
+        okCount++;
+      } else {
+        statusBadge = '<span class="badge badge-mismatch">mismatch</span>';
+        rowClass = 'row-mismatch';
+        mismatchCount++;
+      }
+      rows.push({
+        rowClass: rowClass,
+        classLabel: 'Class ' + classNum,
+        subjName: subjName,
+        crossLabel: crossLabel,
+        examName: examName,
+        oldCols: metric.oldCols(oldAcc),
+        newCols: metric.newCols(newRow),
+        statusBadge: statusBadge
+      });
+    }
+
+    avgData.exams.forEach(function (exam) {
+      subjNames.forEach(function (subjName) {
+        classNums.forEach(function (classNum) {
+          if (showCross) {
+            const oldByCross = poolOldCrossAcrossSections_(exam, subjName, classNum, metric.crossField); // this file, above
+            const newByCross = ((overlay[exam.examName] || {})[subjName] || {})[classNum] || null; // { crossLabel: row } - SchoolOverviewTestCode.js's hasCrossColumn shape
+            const crossLabels = {};
+            if (oldByCross) Object.keys(oldByCross).forEach(function (l) { crossLabels[l] = true; });
+            if (newByCross) Object.keys(newByCross).forEach(function (l) { crossLabels[l] = true; });
+            Object.keys(crossLabels).forEach(function (crossLabel) {
+              const oldAcc = oldByCross && oldByCross[crossLabel];
+              if (!oldAcc) return; // no OLD data at all for this combo - not a meaningful row
+              recordRow_(classNum, subjName, crossLabel, exam.examName, oldAcc, newByCross && newByCross[crossLabel]); // this file, above
+            });
+            return;
+          }
+          const oldAcc = metric.computeOld ? metric.computeOld(avgData, exam, classNum) : poolOldAcrossSections_(exam, subjName, classNum, metric); // this file, above
+          if (!oldAcc) return; // no OLD data at all for this combo - not a meaningful row
+          const newRow = ((overlay[exam.examName] || {})[subjName] || {})[classNum];
+          recordRow_(classNum, subjName, null, exam.examName, oldAcc, newRow); // this file, above
+        });
+      });
+    });
+
+    html += '<div class="card"><h2>Summary</h2><p class="hint">' +
+      okCount + ' matching, ' + mismatchCount + ' mismatched, ' + noNewCount + ' with no data yet in the new table (out of ' + rows.length + ' Class' + (showSubject ? '/Subject' : '') + (showCross ? '/' + metric.crossColLabel : '') + '/Exam combinations checked).</p></div>'; // this file, above
+
+    const colLabels = metric.colLabels;
+    html += '<div class="card"><h2>Detail</h2><div class="table-scroll"><table class="cmp"><thead><tr>' +
+      '<th rowspan="2">Class</th>' + (showSubject ? '<th rowspan="2">Subject</th>' : '') + (showCross ? '<th rowspan="2">' + escapeXml_(metric.crossColLabel) + '</th>' : '') + '<th rowspan="2">Exam</th>' +
+      '<th colspan="' + colLabels.length + '">OLD (live/rollup)</th><th colspan="' + colLabels.length + '">NEW (' + escapeXml_(sheetLabel) + ')</th><th rowspan="2">Status</th>' +
+      '</tr><tr>' +
+      colLabels.map(function (l) { return '<th class="old-col">' + escapeXml_(l) + '</th>'; }).join('') +
+      colLabels.map(function (l) { return '<th class="new-col">' + escapeXml_(l) + '</th>'; }).join('') +
+      '</tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr class="' + r.rowClass + '">' +
+          '<td class="name-cell">' + escapeXml_(r.classLabel) + '</td>' +
+          (showSubject ? '<td class="name-cell">' + escapeXml_(r.subjName) + '</td>' : '') +
+          (showCross ? '<td class="name-cell">' + escapeXml_(r.crossLabel) + '</td>' : '') +
+          '<td>' + escapeXml_(r.examName) + '</td>' +
+          r.oldCols.map(function (v) { return '<td class="old-col">' + (v === null || v === undefined ? '-' : v) + '</td>'; }).join('') +
+          (r.newCols || colLabels.map(function () { return null; })).map(function (v) { return '<td class="new-col">' + (v === null || v === undefined ? '-' : v) + '</td>'; }).join('') +
+          '<td class="match-col">' + r.statusBadge + '</td>' +
+          '</tr>';
+      }).join('') +
+      '</tbody></table></div></div>';
+
+    wrap.innerHTML = html;
+  }
+</script>
+
+</body>
+</html>

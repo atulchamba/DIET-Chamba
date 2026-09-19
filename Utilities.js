@@ -251,10 +251,25 @@ function stripUdiseLeadingZero_(v) {
  * "BPO" Yes/blank columns, 2026-08-29) - fed to getSelectorRoleOptionsForSchool/
  * getAllSchoolRoleOptions_ (RegisterCode.gs) only, never the Designation side.
  */
+// In-execution memo (2026-09-05) - see Markscode.gs's marksCacheEpoch_ for
+// why this pattern is safe (fresh global scope per execution, so this can
+// never leak stale data across two different requests). getSchoolsData_'s
+// cached payload is large enough (~1,800 schools) to need MULTIPLE chunked
+// CacheService.get() calls per invocation just to reassemble one read (see
+// this function's own "CacheService caps each key at ~100KB" comment below)
+// - found live via a direct timing test that getSchoolMeta_ (called in a
+// loop, e.g. once per Class x Exam in getComparisonAcrossExams,
+// ReportsCode.gs) was paying that multi-chunk cost AND a fresh O(every
+// school in the district) tree scan on EVERY single call: 35 calls cost
+// 5.2s on their own, over half of that report's whole ~9s runtime.
+let schoolsDataMemo_ = null;
+
 function getSchoolsData_() {
+  if (schoolsDataMemo_) return schoolsDataMemo_;
+
   const cache = CacheService.getScriptCache();
   const cached = getChunkedCache_(cache, 'schools_data_v1'); // this file, below
-  if (cached) return JSON.parse(cached);
+  if (cached) { schoolsDataMemo_ = JSON.parse(cached); return schoolsDataMemo_; }
 
   // "Schools" is the raw UDISE+ export format directly (what used to be
   // pasted into a staging sheet called "Schools New" and transformed into
@@ -345,6 +360,7 @@ function getSchoolsData_() {
 
   const result = { tree: tree, infoByCode: infoByCode };
   try { putChunkedCache_(cache, 'schools_data_v1', JSON.stringify(result), CONFIG.CACHE_SECONDS); } catch (e) {}
+  schoolsDataMemo_ = result;
   return result;
 }
 
@@ -567,10 +583,10 @@ function onOpen() {
     .addItem('Clear BlockDataSheets Cache', 'clearBlockDataCacheFromMenu_')
     .addItem('Clear BlockMailRelays Cache', 'clearBlockRelayCacheFromMenu_')
     .addSeparator()
-    .addItem('Clear "mydata" Rate Limit for a Phone Number', 'clearMyDataRateLimitPrompt_')
+    .addItem('Clear "ConnectDIETChamba" Rate Limit for a Phone Number', 'clearMyDataRateLimitPrompt_')
     .addItem('Clear "register" Rate Limit for a Phone Number', 'clearRegisterRateLimitPrompt_')
     .addSeparator()
-    .addItem('Show "MyData" QR Code', 'showMyDataQrCode')
+    .addItem('Show "ConnectDIETChamba" QR Code', 'showMyDataQrCode')
     .addSeparator()
     .addItem('Set Up "Finish Registering" Data Collection', 'setupRegisterSurvey_')
     .addItem('Show Pending Registrations', 'showPendingRegistrationsPrompt_')
@@ -838,27 +854,27 @@ function showLiveResponderCountPrompt() {
 }
 
 /**
- * Instantly clears the "mydata" 10-minute rate-limit block for one phone
+ * Instantly clears the "ConnectDIETChamba" 10-minute rate-limit block for one phone
  * number - useful while testing, so you don't have to wait out the real
- * timer every time you re-message "mydata" during development. This is
+ * timer every time you re-message "ConnectDIETChamba" during development. This is
  * purely a testing convenience for YOUR OWN number - it doesn't touch the
  * underlying 3-strikes mechanism itself, which stays exactly as strict
  * for everyone else.
  */
 function clearMyDataRateLimitPrompt_() {
   const ui = SpreadsheetApp.getUi();
-  const resp = ui.prompt('Clear "mydata" Rate Limit', 'Enter the phone number to unblock (any format - digits only matter):', ui.ButtonSet.OK_CANCEL);
+  const resp = ui.prompt('Clear "ConnectDIETChamba" Rate Limit', 'Enter the phone number to unblock (any format - digits only matter):', ui.ButtonSet.OK_CANCEL);
   if (resp.getSelectedButton() !== ui.Button.OK) return;
   const phone = normalizePhone_(resp.getResponseText()); // normalizePhone_ is in Auth.gs
   clearOtpAttempts_('mydata_keyword', phone); // clearOtpAttempts_ is in Auth.gs
-  ui.alert('Done', 'Rate limit cleared for ' + phone + ' - you can message "mydata" again immediately.', ui.ButtonSet.OK);
+  ui.alert('Done', 'Rate limit cleared for ' + phone + ' - you can message "ConnectDIETChamba" again immediately.', ui.ButtonSet.OK);
 }
 
 /**
  * Same idea as clearMyDataRateLimitPrompt_ above, just for the "register"
  * keyword's own separate rate-limit bucket (see handleRegisterKeyword_,
  * Auth.gs, which rate-limits under the 'register_keyword' purpose prefix -
- * a distinct bucket from "mydata"'s, so clearing one never touches the
+ * a distinct bucket from "ConnectDIETChamba"'s, so clearing one never touches the
  * other's counter for the same phone number).
  */
 function clearRegisterRateLimitPrompt_() {
@@ -880,6 +896,7 @@ function clearAllCaches() {
   cache.remove('email_role_map_v1');
   cache.remove('whatsapp_number_map_v1');
   cache.remove('staff_type_approver_rows_v1'); // getStaffTypeApproverRows_, RegisterCode.gs
+  cache.remove('responders_by_school_v1'); // getRespondersBySchoolForRegistrationStatus_, ReportsCode.gs - so a just-completed registration shows up immediately on the Registration Status report
 
   // survey_def_ is cached per-survey, so loop over every SurveyID currently in
   // the Surveys sheet (active or not) and clear each one.
@@ -963,6 +980,38 @@ function onEdit(e) {
  */
 function include_(filename) {
   return HtmlService.createHtmlOutputFromFile(filename).getContent();
+}
+
+/**
+ * Lightweight PropertiesService-based mutex - deliberately NOT
+ * LockService.getScriptLock() (2026-09-10, "received this message in
+ * exam data entry screen" - a live Teacher hit "Could not update the
+ * roster right now - another save is in progress" while saving marks,
+ * root-caused via the code, not guessed: ensureRosterRows_ (Markscode.gs)
+ * takes the SAME global script lock for its own brief roster-row check,
+ * with only a 10-second lock.waitLock - but this project's 3 background
+ * auto-resume triggers (generateDummyMarksAllBlocksAutoResume,
+ * GenerateDummyMarks.gs; backfillAllMarksRollupsAutoResume/
+ * backfillAllDistrictRollupsAutoResume, ReportsCode.gs) were ALL also
+ * taking that exact same global lock for their ENTIRE run - up to several
+ * minutes each, every ~10 minutes - which is completely unrelated to a
+ * Teacher's own save, but blocked it anyway purely because both used the
+ * one project-wide lock. Those 3 callers now use this instead - a plain
+ * Script Property flag scoped to their OWN key, so they never contend
+ * with a live marks save (or each other's unrelated concerns) again.
+ * `staleMs` self-heals a flag left behind by an execution that was killed
+ * outright (timeout, quota) rather than reaching its own `finally` - past
+ * that age the flag is treated as abandoned, not a real lock.
+ */
+function tryAcquirePropertyLock_(propKey, staleMs) {
+  const props = PropertiesService.getScriptProperties();
+  const existing = Number(props.getProperty(propKey) || '0');
+  if (existing && Date.now() - existing < staleMs) return false;
+  props.setProperty(propKey, String(Date.now()));
+  return true;
+}
+function releasePropertyLock_(propKey) {
+  PropertiesService.getScriptProperties().deleteProperty(propKey);
 }
 
 function mustGetSheet_(name) {
@@ -1099,6 +1148,90 @@ function getResponderIdentitySummary_(email) {
     name: scope.name, designation: designation, schoolName: schoolName, schoolCode: schoolCode, block: block,
     cluster: cluster, categoryCode: categoryCode, assignedClasses: assignedClasses
   };
+}
+
+// ============================================================
+// ACTIVITY LOG (2026-09-05) - a single central record of "completed" actions
+// responders take across the whole system (login, marks saved, survey
+// submitted, registration/profile edit approved, response verified/
+// rejected, admin cache/rate-limit clears). Deliberately does NOT cover
+// pure WhatsApp menu-navigation taps (opening a menu/submenu without
+// completing anything) - that would dwarf real activity in row volume
+// across ~1800 schools; a fast-follow if ever wanted. Viewed via Reports.html's
+// "Activity Log" tab (getActivityLog, ReportsCode.gs), gated to District
+// Administrator/Survey Creator/Super User.
+// ============================================================
+
+const ACTIVITY_LOG_CONFIG = {
+  SHEET_NAME: 'ActivityLog',
+  HEADERS: ['Timestamp', 'Action Type', 'Email', 'Name', 'Designation', 'Phone', 'School Code', 'School Name', 'Block', 'Details']
+};
+
+/** Same insert-if-missing pattern as getOrCreateDeviceTokensSheet_ (Auth.gs)/getOrCreateMarksSheet_ (Markscode.gs) - always the CENTRAL spreadsheet, never per-Block, since the whole point is one place to browse every responder's activity. */
+function getOrCreateActivityLogSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(ACTIVITY_LOG_CONFIG.SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(ACTIVITY_LOG_CONFIG.SHEET_NAME);
+    sheet.appendRow(ACTIVITY_LOG_CONFIG.HEADERS);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+const ACTIVITY_TYPES = {
+  LOGIN_VERIFIED: 'LOGIN_VERIFIED',
+  ADMIN_CACHE_CLEARED: 'ADMIN_CACHE_CLEARED',
+  ADMIN_RATE_LIMIT_CLEARED: 'ADMIN_RATE_LIMIT_CLEARED',
+  REGISTRATION_REQUESTED: 'REGISTRATION_REQUESTED',
+  EMAIL_CHANGE_REQUESTED: 'EMAIL_CHANGE_REQUESTED',
+  EMAIL_CHANGE_CONFIRMED: 'EMAIL_CHANGE_CONFIRMED',
+  SURVEY_SUBMITTED: 'SURVEY_SUBMITTED',
+  PROFILE_EDIT_SUBMITTED: 'PROFILE_EDIT_SUBMITTED',
+  PROFILE_EDIT_AUTO_APPLIED: 'PROFILE_EDIT_AUTO_APPLIED',
+  REGISTRATION_APPROVED: 'REGISTRATION_APPROVED',
+  PROFILE_EDIT_APPROVED: 'PROFILE_EDIT_APPROVED',
+  RESPONSE_VERIFIED: 'RESPONSE_VERIFIED',
+  RESPONSE_REJECTED: 'RESPONSE_REJECTED',
+  MARKS_SAVED: 'MARKS_SAVED'
+};
+
+/**
+ * Best-effort activity logger - NEVER throws, NEVER blocks the caller's
+ * real business transaction (this is telemetry, not part of any write's
+ * correctness - every call site is a fire-and-forget, no return value
+ * used). `details` fields already known at the call site (a `scope` from
+ * requireVerifiedScope_/getRoleScope_, or a `verifier` from
+ * getVerifierIdentity_) should be passed straight through to avoid a
+ * redundant getResponderIdentitySummary_ lookup; only missing pieces get
+ * backfilled from `email`.
+ */
+function logActivity_(actionType, details) {
+  try {
+    details = details || {};
+    const email = String(details.email || '').trim().toLowerCase();
+    let name = details.name || '', designation = details.designation || '',
+        schoolCode = details.schoolCode || '', schoolName = details.schoolName || '',
+        block = details.block || '';
+
+    if (email && (!name || !schoolCode || !block)) {
+      const summary = getResponderIdentitySummary_(email);
+      if (summary) {
+        name = name || summary.name;
+        designation = designation || summary.designation;
+        schoolCode = schoolCode || summary.schoolCode;
+        schoolName = schoolName || summary.schoolName;
+        block = block || summary.block;
+      }
+    }
+
+    getOrCreateActivityLogSheet_().appendRow([
+      new Date(), actionType, email, name, designation,
+      details.phone || '', schoolCode, schoolName, block, details.details || ''
+    ]);
+  } catch (e) {
+    try { Logger.log('logActivity_ failed for ' + actionType + ': ' + e); } catch (e2) {}
+  }
 }
 
 function parseBool_(v) {

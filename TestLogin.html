@@ -4,7 +4,7 @@
   Designation/Role/Classes and a Block/Cluster/School from dropdowns
   instead of typing them, then mints a one-time login link (mintTestLogin,
   Auth.gs) - the exact same continueToken mechanism a real "register"/
-  "mydata" email already uses, just generated here instead of sent
+  "ConnectDIETChamba" email already uses, just generated here instead of sent
   anywhere. Only reachable via the Sheets menu (edit access to this
   project already required to see that menu at all).
 
@@ -67,6 +67,7 @@
     <option value="marks">Marks Collection</option>
     <option value="verify">Verify Responses</option>
     <option value="builder">Exam/Form Creator</option>
+    <option value="reports">Student Performance Reports</option>
   </select>
 
   <div id="surveyRow" style="display:none;">
@@ -131,10 +132,10 @@
     document.getElementById('app').addEventListener('change', updateSurveyRowVisibility_);
     function updateSurveyRowVisibility_() {
       // Deep-linking straight into a survey (survey= param) only applies
-      // to the plain picker path - app=marks/verify/builder each route to
-      // their own separate page in doGet, so a survey= alongside one of
-      // those would just be ignored server-side. Hide the option rather
-      // than let it look like a valid combination.
+      // to the plain picker path - app=marks/verify/builder/reports each
+      // route to their own separate page in doGet, so a survey= alongside
+      // one of those would just be ignored server-side. Hide the option
+      // rather than let it look like a valid combination.
       document.getElementById('surveyRow').style.display = document.getElementById('app').value === '' ? 'block' : 'none';
     }
 

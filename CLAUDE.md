@@ -103,14 +103,7 @@ blocks. Digitizes data collection, survey management, and marks entry for the di
    - Utility scripts for onboarding/importing per-Block data. (Not yet documented in
      detail — confirm exact purpose/usage next session.)
 
-## File Structure (actual, per `clasp clone` output)
-- Code files (cloned locally as `.js`, pushed to Apps Script as `.gs` automatically):
-  `Auth.js`, `Utilities.js`, `SurveysCode.js`, `Markscode.js`, `Buildercode.js`,
-  `VerifyCode.js`, `RunImportsPerBlock.js`, `Setupblockspreadsheets.js`
-- HTML files: `Index.html`, `MarksIndex.html`, `LocationPicker.html`, `Builder.html`, `Verify.html`
-- Manifest: `appsscript.json`
-- Local working folder: `C:\Project\AllPurposeForm`
-- Status: syntax-clean, zero duplicate declarations (as of last check).
+## File Structure
 - Note: filenames use inconsistent casing (`Markscode.js`, `Buildercode.js` vs
   `SurveysCode.js`, `VerifyCode.js`) — this is the real casing in the project,
   not a typo to "fix" without checking references first.

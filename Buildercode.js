@@ -34,6 +34,50 @@ const BUILDER_CONFIG = {
   QUESTION_TYPES: ['TEXT', 'TEXTAREA', 'NUMBER', 'DATE', 'DROPDOWN', 'RADIO', 'CHECKBOX', 'PICTURE']
 };
 
+/**
+ * ONE-TIME fix (2026-09-08, "The data you entered in cell E58 violates the
+ * data validation rules... Please enter one of the following values: TEXT,
+ * TEXTAREA, NUMBER, DATE, DROPDOWN, RADIO, CHECKBOX, Picture" - reported
+ * live while creating a PICTURE-type question). Every piece of CODE in
+ * this project (Builder.html's BUILDER_QUESTION_TYPES, this file's own
+ * QUESTION_TYPES above, Index.html, SurveysCode.gs) consistently reads/
+ * writes the all-caps "PICTURE" - only the Questions sheet's own Data
+ * Validation rule on its Type column had drifted to accept title-case
+ * "Picture" instead, rejecting the very value every save path actually
+ * sends. Run this once (select from the editor's function dropdown) to
+ * rebuild that rule with BUILDER_CONFIG.QUESTION_TYPES verbatim, inheriting
+ * whatever reject-vs-warn setting the existing rule already had. Applies
+ * to the WHOLE Type column below the header (not just row 58), so this
+ * also catches any other row that may have drifted the same way. Delete
+ * this function once run - it has no role in serving the app afterward,
+ * same convention as GenerateDummyMarks.gs. No trailing underscore
+ * (unlike this project's usual "private helper" naming convention) -
+ * deliberately, so it actually appears in the editor's Run function
+ * dropdown and can be selected/run directly.
+ */
+function fixQuestionsTypeColumnValidation() {
+  const sheet = mustGetSheet_(CONFIG.QUESTIONS_SHEET_NAME); // Utilities.gs
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const typeCol = headers.indexOf('Type') + 1;
+  if (typeCol === 0) throw new Error('Questions sheet has no "Type" column - check headers.');
+
+  // Generous row count (existing rows plus headroom for future ones), not
+  // just sheet.getLastRow() - a validation rule that stops partway down the
+  // column would just reproduce this exact bug for the next new row added
+  // past wherever it ends.
+  const numRows = Math.max(sheet.getLastRow() - 1, 1000);
+  const existing = sheet.getRange(2, typeCol).getDataValidation();
+  const allowInvalid = existing ? existing.getAllowInvalid() : false;
+
+  const rule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(BUILDER_CONFIG.QUESTION_TYPES, true)
+    .setAllowInvalid(allowInvalid)
+    .build();
+
+  sheet.getRange(2, typeCol, numRows, 1).setDataValidation(rule);
+  Logger.log('Questions sheet Type column (col ' + typeCol + ', rows 2-' + (numRows + 1) + ') data validation rebuilt with: ' + BUILDER_CONFIG.QUESTION_TYPES.join(', '));
+}
+
 /** Verifies + checks Designation access - throws if either fails. Mirrors requireVerifiedScope_'s pattern (MarksCode.gs). */
 function requireBuilderAccess_(email, emailToken, whatsappSessionToken) {
   if (!isEmailVerified_(email, emailToken)) {
@@ -140,7 +184,7 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
   if (!surveyId) {
     return Object.assign(
       {
-        surveyId: '', surveyName: '', title: '', instructions: '', designation: '', lastDate: '', active: false, locationHeading: '',
+        surveyId: '', surveyName: '', title: '', instructions: '', designation: '', startDate: '', lastDate: '', active: false, locationHeading: '',
         designationLabel: '', rolesLabel: '', classesLabel: '', requireVerification: false,
         schoolsAllowed: [], schoolsRestricted: [], blocksAllowed: [], blocksRestricted: [],
         clustersAllowed: [], clustersRestricted: [], classesAllowed: [], classesRestricted: [],
@@ -174,12 +218,15 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
   const idxRolesLabel = headers.indexOf('Assigned Roles');
   const idxClassesLabel = headers.indexOf('Assigned Classes');
   const idxRequireVerification = headers.indexOf('Require Verification');
+  const idxStartDate = headers.indexOf('Start Date'); // optional - add this column to Surveys yourself if you want a Start Date collected alongside Last Date
 
   const row = values.slice(CONFIG.HEADER_ROW).find(r => String(r[idx['SurveyID']]).trim() === surveyId);
   if (!row) throw new Error('Data collection "' + surveyId + '" not found.');
 
   const lastDateRaw = row[idx['Last Date']];
   const lastDate = lastDateRaw ? new Date(lastDateRaw) : null;
+  const startDateRaw = idxStartDate !== -1 ? row[idxStartDate] : null;
+  const startDate = startDateRaw ? new Date(startDateRaw) : null;
 
   const qSheet = mustGetSheet_(CONFIG.QUESTIONS_SHEET_NAME);
   const qValues = qSheet.getDataRange().getValues();
@@ -223,6 +270,7 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
     title: idxTitle !== -1 ? String(row[idxTitle] || '').trim() : '',
     instructions: idxInstructions !== -1 ? String(row[idxInstructions] || '').trim() : '',
     designation: idxDesignation !== -1 ? String(row[idxDesignation] || '').trim() : '',
+    startDate: startDate ? Utilities.formatDate(startDate, Session.getScriptTimeZone(), 'yyyy-MM-dd') : '',
     lastDate: lastDate ? Utilities.formatDate(lastDate, Session.getScriptTimeZone(), 'yyyy-MM-dd') : '',
     active: parseYesNo_(row[idx['Active']], false),
     locationHeading: idxLocationHeading !== -1 ? String(row[idxLocationHeading] || '').trim() : '',
@@ -249,7 +297,7 @@ function getSurveyForEdit(email, emailToken, whatsappSessionToken, surveyId) {
 /**
  * Creates or updates a survey. payload:
  * {
- *   surveyId, surveyName, title, instructions, designation, lastDate, active,
+ *   surveyId, surveyName, title, instructions, designation, startDate, lastDate, active,
  *   questions: [{ questionId, question, type, required, options, designation }, ...] // in the desired Order
  * }
  * A blank questionId means "brand new question" - one gets auto-assigned
@@ -304,6 +352,16 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   const idxClassesLabel = headers.indexOf('Assigned Classes'); // optional - same convention as Block\Cluster\School
   const idxRequireVerification = headers.indexOf('Require Verification'); // optional - add this column to Surveys yourself if you want this checkbox to persist
   const idxCreatedBy = headers.indexOf('Created By'); // optional - add this column to Surveys yourself if you want the response spreadsheet auto-shared with its creator (see createExternalResponseSpreadsheet_, SurveysCode.gs)
+  const idxStartDate = headers.indexOf('Start Date'); // optional - add this column to Surveys yourself if you want a Start Date collected alongside Last Date
+  // Creator's Name/Designation (2026-09-04) - optional columns, auto-filled
+  // (not collected from the Builder form) from the creator's OWN Responders
+  // row via getResponderIdentitySummary_ (Utilities.gs, the same identity
+  // lookup Reports' getReportFilters uses) - same "set only on creation,
+  // never overwritten on later edits" convention as Created By above, since
+  // all three describe whoever ORIGINALLY made this survey, not the most
+  // recent editor.
+  const idxCreatorsName = headers.indexOf("Creator's Name");
+  const idxCreatorsDesignation = headers.indexOf("Creator's Designation");
 
   const existingRowOffset = values.slice(CONFIG.HEADER_ROW).findIndex(r => String(r[idx['SurveyID']]).trim() === surveyId);
   const isNewSurvey = existingRowOffset === -1;
@@ -321,6 +379,7 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   surveyRow[idx['Survey Name']] = surveyName;
   surveyRow[idx['Active']] = effectiveActive ? 'TRUE' : 'FALSE';
   surveyRow[idx['Last Date']] = payload.lastDate ? new Date(payload.lastDate) : '';
+  if (idxStartDate !== -1) surveyRow[idxStartDate] = payload.startDate ? new Date(payload.startDate) : '';
   if (idxInstructions !== -1) surveyRow[idxInstructions] = payload.instructions || '';
   if (idxDesignation !== -1) surveyRow[idxDesignation] = payload.designation || '';
   if (idxTitle !== -1) surveyRow[idxTitle] = payload.title || '';
@@ -334,6 +393,13 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
   // response spreadsheet still gets shared with whoever ORIGINALLY built
   // it, not the most recent editor.
   if (idxCreatedBy !== -1 && isNewSurvey) surveyRow[idxCreatedBy] = email;
+  if ((idxCreatorsName !== -1 || idxCreatorsDesignation !== -1) && isNewSurvey) {
+    const creatorIdentity = getResponderIdentitySummary_(email); // Utilities.gs - null if this email has no Responders row at all
+    if (creatorIdentity) {
+      if (idxCreatorsName !== -1) surveyRow[idxCreatorsName] = creatorIdentity.name || '';
+      if (idxCreatorsDesignation !== -1) surveyRow[idxCreatorsDesignation] = creatorIdentity.designation || '';
+    }
+  }
 
   // Where this data collection is being collected - same 5 Allowed/
   // Restricted dimension pairs (minus Subjects, which is Marks/Exam-
@@ -788,6 +854,18 @@ function saveExamFromBuilder(email, emailToken, whatsappSessionToken, payload) {
   const idxStartDate = headers.indexOf('Start Date');
   const idxLastDate = headers.indexOf('Last Date');
   const idxTitle = headers.indexOf('Title');
+  // Created By/Creator's Name/Creator's Designation (2026-09-04) - optional
+  // columns, all three auto-filled (nothing collected from the Builder
+  // form for these), same "set only on creation, never overwritten on
+  // later edits" convention as Survey Builder's own Created By/Creator's
+  // Name/Creator's Designation (saveSurveyFromBuilder above) - all three
+  // describe whoever ORIGINALLY created this Exam, not the most recent
+  // editor. Creator's Name/Designation come from getResponderIdentitySummary_
+  // (Utilities.gs), the same identity lookup used there and by Reports'
+  // getReportFilters.
+  const idxCreatedBy = headers.indexOf('Created By');
+  const idxCreatorsName = headers.indexOf("Creator's Name");
+  const idxCreatorsDesignation = headers.indexOf("Creator's Designation");
 
   const existingRowOffset = values.slice(1).findIndex(r => String(r[idx['Exam ID']]).trim() === examId);
   const isNewExam = existingRowOffset === -1;
@@ -802,6 +880,16 @@ function saveExamFromBuilder(email, emailToken, whatsappSessionToken, payload) {
   if (idxStartDate !== -1) row[idxStartDate] = payload.startDate ? new Date(payload.startDate) : '';
   if (idxLastDate !== -1) row[idxLastDate] = payload.lastDate ? new Date(payload.lastDate) : '';
   if (idxTitle !== -1) row[idxTitle] = payload.title || '';
+  if (isNewExam) {
+    if (idxCreatedBy !== -1) row[idxCreatedBy] = email;
+    if (idxCreatorsName !== -1 || idxCreatorsDesignation !== -1) {
+      const creatorIdentity = getResponderIdentitySummary_(email); // Utilities.gs - null if this email has no Responders row at all
+      if (creatorIdentity) {
+        if (idxCreatorsName !== -1) row[idxCreatorsName] = creatorIdentity.name || '';
+        if (idxCreatorsDesignation !== -1) row[idxCreatorsDesignation] = creatorIdentity.designation || '';
+      }
+    }
+  }
 
   writeDimensionColumns_(headers, row, 'Schools', payload.schoolsAllowed, payload.schoolsRestricted);
   writeDimensionColumns_(headers, row, 'Blocks', payload.blocksAllowed, payload.blocksRestricted);

@@ -1469,8 +1469,10 @@ function approveRegistration_(row, headers, verifierEmail, verifiedAt, finalDesi
   // clearMarksCaches's own comment for why).
 
   sendRoutedEmail_(block, email, 'Your ' + CONFIG.APP_TITLE + ' account is approved', // Auth.gs
-    'Good news! Your registration has been reviewed and approved. You now have full access - message "mydata" to our WhatsApp number to get started.'
+    'Good news! Your registration has been reviewed and approved. You now have full access - message "ConnectDIETChamba" to our WhatsApp number to get started.'
   );
+
+  logActivity_(ACTIVITY_TYPES.REGISTRATION_APPROVED, { email: email, phone: whatsapp, designation: finalDesignation, block: block, details: 'Approved by ' + verifierEmail }); // Utilities.gs
 }
 
 /**
@@ -1564,6 +1566,7 @@ function applyProfileEditSafeFields_(email, fields) {
 
   clearAllCaches(); // Utilities.gs
   clearMarksCaches(); // Markscode.gs
+  logActivity_(ACTIVITY_TYPES.PROFILE_EDIT_AUTO_APPLIED, { email: normEmail, details: 'Name/Subjects/Classes updated' }); // Utilities.gs
 }
 
 /**
@@ -1642,6 +1645,8 @@ function applyProfileEditApproval_(row, headers, verifierEmail, verifiedAt, fina
   sendRoutedEmail_(block, email, 'Your ' + CONFIG.APP_TITLE + ' profile update is approved', // Auth.gs
     'Good news! The profile changes you submitted have been reviewed and approved.'
   );
+
+  logActivity_(ACTIVITY_TYPES.PROFILE_EDIT_APPROVED, { email: email, designation: finalDesignation, block: block, details: 'Approved by ' + verifierEmail }); // Utilities.gs
 }
 
 /**
