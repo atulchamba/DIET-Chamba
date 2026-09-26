@@ -4303,7 +4303,8 @@ function getSchoolComparisonReport(email, emailToken, whatsappToken, schoolCodes
         cluster: meta ? meta.cluster : '',
         studentCount: acc.studentIds.size,
         avgPct: acc.overall.sumMaxMarks > 0 ? Math.round((acc.overall.sumMarks / acc.overall.sumMaxMarks) * 100) : null,
-        passRatePct: totalGraded > 0 ? Math.round((acc.passCount / totalGraded) * 100) : null
+        passRatePct: totalGraded > 0 ? Math.round((acc.passCount / totalGraded) * 100) : null,
+        rank: null // assigned below, after sorting
       };
     });
 

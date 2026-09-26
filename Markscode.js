@@ -2025,6 +2025,7 @@ function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, s
     }
 
     const raw = edit.marks;
+    /** @type {string|number} */
     let value = '';
     if (raw !== '' && raw !== null && raw !== undefined) {
       const rawStr = String(raw).trim();

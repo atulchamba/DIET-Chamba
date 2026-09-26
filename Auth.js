@@ -409,7 +409,7 @@ function verifyDeviceToken(token) {
   if (!row) return { valid: false };
 
   const expires = new Date(row[idxExpires]);
-  if (!(expires instanceof Date) || isNaN(expires) || expires < new Date()) return { valid: false };
+  if (!(expires instanceof Date) || isNaN(expires.getTime()) || expires < new Date()) return { valid: false };
 
   const email = String(row[idxEmail]).trim().toLowerCase();
   const phone = idxPhone !== -1 ? String(row[idxPhone] || '').trim().replace(/^\+/, '') : '';
@@ -456,7 +456,7 @@ function cleanupExpiredDeviceTokens() {
   let deleted = 0;
   for (let i = values.length - 1; i >= 1; i--) {
     const expires = new Date(values[i][idxExpires]);
-    if (!(expires instanceof Date) || isNaN(expires) || expires < now) {
+    if (!(expires instanceof Date) || isNaN(expires.getTime()) || expires < now) {
       sheet.deleteRow(i + 1);
       deleted++;
     }
@@ -2160,6 +2160,7 @@ function sendSessionMessage_(phone, text) {
     text: text,
     payload: { to: phone, type: 'text', text: { body: text } }
   };
+  /** @type {GoogleAppsScript.URL_Fetch.URLFetchRequestOptions} */
   const options = {
     method: 'post', contentType: 'application/json',
     headers: { authkey: authkey }, payload: JSON.stringify(payload), muteHttpExceptions: true
@@ -2236,6 +2237,7 @@ function sendListMessage_(phone, bodyText, buttonText, rowsOrSections, headerTex
       }
     }
   };
+  /** @type {GoogleAppsScript.URL_Fetch.URLFetchRequestOptions} */
   const options = {
     method: 'post', contentType: 'application/json',
     headers: { authkey: authkey }, payload: JSON.stringify(payload), muteHttpExceptions: true
