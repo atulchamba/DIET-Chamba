@@ -56,6 +56,7 @@ const BUILDER_CONFIG = {
  * dropdown and can be selected/run directly.
  */
 function fixQuestionsTypeColumnValidation() {
+  requireEditorContext_();
   const sheet = mustGetSheet_(CONFIG.QUESTIONS_SHEET_NAME); // Utilities.gs
   const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   const typeCol = headers.indexOf('Type') + 1;

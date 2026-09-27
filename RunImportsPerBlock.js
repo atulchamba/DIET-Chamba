@@ -22,21 +22,21 @@
  *    individual functions in (A) instead, spread across multiple runs.
  */
 
-function importBanikhet()  { importStudentsFromSourceSheet('BANIKHET'); }
-function importBharmour()  { importStudentsFromSourceSheet('BHARMOUR'); }
-function importChamba()    { importStudentsFromSourceSheet('CHAMBA'); }
-function importChowari()   { importStudentsFromSourceSheet('CHOWARI'); }
-function importGarola()    { importStudentsFromSourceSheet('GAROLA'); }
-function importGehra()     { importStudentsFromSourceSheet('GEHRA'); }
-function importHardaspura(){ importStudentsFromSourceSheet('HARDASPURA'); }
-function importKalhel()    { importStudentsFromSourceSheet('KALHEL'); }
-function importKiani()     { importStudentsFromSourceSheet('KIANI'); }
-function importMehla()     { importStudentsFromSourceSheet('MEHLA'); }
-function importPangi()     { importStudentsFromSourceSheet('PANGI'); }
-function importSalooni()   { importStudentsFromSourceSheet('SALOONI'); }
-function importSihunta()   { importStudentsFromSourceSheet('SIHUNTA'); }
-function importSundla()    { importStudentsFromSourceSheet('SUNDLA'); }
-function importTissa()     { importStudentsFromSourceSheet('TISSA'); }
+function importBanikhet()  { requireEditorContext_(); importStudentsFromSourceSheet('BANIKHET'); }
+function importBharmour()  { requireEditorContext_(); importStudentsFromSourceSheet('BHARMOUR'); }
+function importChamba()    { requireEditorContext_(); importStudentsFromSourceSheet('CHAMBA'); }
+function importChowari()   { requireEditorContext_(); importStudentsFromSourceSheet('CHOWARI'); }
+function importGarola()    { requireEditorContext_(); importStudentsFromSourceSheet('GAROLA'); }
+function importGehra()     { requireEditorContext_(); importStudentsFromSourceSheet('GEHRA'); }
+function importHardaspura(){ requireEditorContext_(); importStudentsFromSourceSheet('HARDASPURA'); }
+function importKalhel()    { requireEditorContext_(); importStudentsFromSourceSheet('KALHEL'); }
+function importKiani()     { requireEditorContext_(); importStudentsFromSourceSheet('KIANI'); }
+function importMehla()     { requireEditorContext_(); importStudentsFromSourceSheet('MEHLA'); }
+function importPangi()     { requireEditorContext_(); importStudentsFromSourceSheet('PANGI'); }
+function importSalooni()   { requireEditorContext_(); importStudentsFromSourceSheet('SALOONI'); }
+function importSihunta()   { requireEditorContext_(); importStudentsFromSourceSheet('SIHUNTA'); }
+function importSundla()    { requireEditorContext_(); importStudentsFromSourceSheet('SUNDLA'); }
+function importTissa()     { requireEditorContext_(); importStudentsFromSourceSheet('TISSA'); }
 
 /**
  * Runs all 15 Block imports back-to-back in a single execution. Logs
@@ -47,6 +47,7 @@ function importTissa()     { importStudentsFromSourceSheet('TISSA'); }
  * its own Block's spreadsheet).
  */
 function runAllBlockImports() {
+  requireEditorContext_();
   const blocks = [
     'BANIKHET', 'BHARMOUR', 'CHAMBA', 'CHOWARI', 'GAROLA', 'GEHRA', 'HARDASPURA',
     'KALHEL', 'KIANI', 'MEHLA', 'PANGI', 'SALOONI', 'SIHUNTA', 'SUNDLA', 'TISSA'

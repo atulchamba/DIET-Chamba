@@ -845,6 +845,7 @@ function clearBlockRelayCacheFromMenu_() {
 }
 
 function showLiveResponderCountPrompt() {
+  requireEditorContext_();
   const ui = SpreadsheetApp.getUi();
   const resp = ui.prompt('Live Responder Count', 'Enter the Data Collection ID to check:', ui.ButtonSet.OK_CANCEL);
   if (resp.getSelectedButton() !== ui.Button.OK) return;
@@ -968,6 +969,26 @@ function onEdit(e) {
 // ============================================================
 // SMALL HELPERS
 // ============================================================
+
+/**
+ * Guard for admin/maintenance functions meant to be run only from the
+ * Apps Script editor's Run dropdown, the spreadsheet menu, or the
+ * TestLogin dialog. Every top-level function WITHOUT a trailing "_" can be
+ * called by anyone through google.script.run from any page this public
+ * (ANYONE_ANONYMOUS, executes-as-deployer) web app serves, so those
+ * functions call this first. In the editor/menu/dialog the active user is
+ * the person running it, same as the effective user. In an anonymous web
+ * call the active user is blank. Do NOT call this from anything a web page,
+ * doGet/doPost, or a time-driven trigger reaches - the active user can be
+ * blank there too, and the call would fail.
+ */
+function requireEditorContext_() {
+  const active = String(Session.getActiveUser().getEmail() || '').toLowerCase();
+  const effective = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  if (!active || active !== effective) {
+    throw new Error('This function can only be run from the Apps Script editor or the spreadsheet menu.');
+  }
+}
 
 /**
  * Standard Apps Script HTML-include pattern - lets one HtmlService
@@ -1294,6 +1315,7 @@ const BLOCK_PROVISIONING_CONFIG = {
  * from the editor's execution log instead of the sheet.
  */
 function createBlockDataSpreadsheets(blockNames) {
+  requireEditorContext_();
   const blocks = (blockNames && blockNames.length) ? blockNames : getAllBlockNames_();
   if (!blocks.length) {
     Logger.log('No Blocks found - nothing to provision. Pass an explicit array, e.g. createBlockDataSpreadsheets(["Hardaspura"]).');

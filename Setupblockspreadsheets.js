@@ -69,6 +69,7 @@ const BLOCK_SETUP_CONFIG = {
  * if a spreadsheet with this name already existed and was left as-is.
  */
 function createBlockDataSpreadsheet(blockName) {
+  requireEditorContext_();
   if (!blockName) throw new Error('Pass a Block name, e.g. createBlockDataSpreadsheet("HARDASPURA")');
 
   const fileName = 'Marks Data - ' + blockName;
@@ -113,6 +114,7 @@ function createBlockDataSpreadsheet(blockName) {
  * itself is still manual, deliberately.
  */
 function createAllBlockDataSpreadsheets() {
+  requireEditorContext_();
   // Reads the already-parsed Block -> Cluster -> School tree (Utilities.gs)
   // instead of the Schools sheet's own raw headers directly - decouples
   // this one-time provisioning script from whatever column structure
@@ -282,6 +284,7 @@ function findBlockSpreadsheetId_(block) {
  * so you always know exactly which spreadsheet each import went into.
  */
 function importStudentsFromSourceSheet(blockFilter) {
+  requireEditorContext_();
   const sourceSheet = SpreadsheetApp.openById(SOURCE_CONFIG.SPREADSHEET_ID).getSheetByName(SOURCE_CONFIG.SHEET_NAME);
   if (!sourceSheet) throw new Error('Sheet not found: "' + SOURCE_CONFIG.SHEET_NAME + '" in the source spreadsheet.');
 

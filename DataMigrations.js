@@ -289,21 +289,21 @@ function fixStreamsAndMarksForBlock_(block) {
 // One manual per-Block entry point each (same convention as
 // dummyMarksBanikhet() etc., GenerateDummyMarks.gs) in case the all-Blocks
 // version below runs into Apps Script's 6-minute execution cap.
-function fixStreamsBanikhet()   { fixStreamsAndMarksForBlock_('BANIKHET'); }
-function fixStreamsBharmour()   { fixStreamsAndMarksForBlock_('BHARMOUR'); }
-function fixStreamsChamba()     { fixStreamsAndMarksForBlock_('CHAMBA'); }
-function fixStreamsChowari()    { fixStreamsAndMarksForBlock_('CHOWARI'); }
-function fixStreamsGarola()     { fixStreamsAndMarksForBlock_('GAROLA'); }
-function fixStreamsGehra()      { fixStreamsAndMarksForBlock_('GEHRA'); }
-function fixStreamsHardaspura() { fixStreamsAndMarksForBlock_('HARDASPURA'); }
-function fixStreamsKalhel()     { fixStreamsAndMarksForBlock_('KALHEL'); }
-function fixStreamsKiani()      { fixStreamsAndMarksForBlock_('KIANI'); }
-function fixStreamsMehla()      { fixStreamsAndMarksForBlock_('MEHLA'); }
-function fixStreamsPangi()      { fixStreamsAndMarksForBlock_('PANGI'); }
-function fixStreamsSalooni()    { fixStreamsAndMarksForBlock_('SALOONI'); }
-function fixStreamsSihunta()    { fixStreamsAndMarksForBlock_('SIHUNTA'); }
-function fixStreamsSundla()     { fixStreamsAndMarksForBlock_('SUNDLA'); }
-function fixStreamsTissa()      { fixStreamsAndMarksForBlock_('TISSA'); }
+function fixStreamsBanikhet()   { requireEditorContext_(); fixStreamsAndMarksForBlock_('BANIKHET'); }
+function fixStreamsBharmour()   { requireEditorContext_(); fixStreamsAndMarksForBlock_('BHARMOUR'); }
+function fixStreamsChamba()     { requireEditorContext_(); fixStreamsAndMarksForBlock_('CHAMBA'); }
+function fixStreamsChowari()    { requireEditorContext_(); fixStreamsAndMarksForBlock_('CHOWARI'); }
+function fixStreamsGarola()     { requireEditorContext_(); fixStreamsAndMarksForBlock_('GAROLA'); }
+function fixStreamsGehra()      { requireEditorContext_(); fixStreamsAndMarksForBlock_('GEHRA'); }
+function fixStreamsHardaspura() { requireEditorContext_(); fixStreamsAndMarksForBlock_('HARDASPURA'); }
+function fixStreamsKalhel()     { requireEditorContext_(); fixStreamsAndMarksForBlock_('KALHEL'); }
+function fixStreamsKiani()      { requireEditorContext_(); fixStreamsAndMarksForBlock_('KIANI'); }
+function fixStreamsMehla()      { requireEditorContext_(); fixStreamsAndMarksForBlock_('MEHLA'); }
+function fixStreamsPangi()      { requireEditorContext_(); fixStreamsAndMarksForBlock_('PANGI'); }
+function fixStreamsSalooni()    { requireEditorContext_(); fixStreamsAndMarksForBlock_('SALOONI'); }
+function fixStreamsSihunta()    { requireEditorContext_(); fixStreamsAndMarksForBlock_('SIHUNTA'); }
+function fixStreamsSundla()     { requireEditorContext_(); fixStreamsAndMarksForBlock_('SUNDLA'); }
+function fixStreamsTissa()      { requireEditorContext_(); fixStreamsAndMarksForBlock_('TISSA'); }
 
 /**
  * All 15 Blocks in one execution - try this first. Only touches Classes
@@ -316,6 +316,7 @@ function fixStreamsTissa()      { fixStreamsAndMarksForBlock_('TISSA'); }
  * whichever Blocks didn't finish.
  */
 function fixStreamsAllBlocks() {
+  requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.forEach(block => fixStreamsAndMarksForBlock_(block)); // GenerateDummyMarks.gs
   Logger.log('fixStreamsAllBlocks: all ' + DUMMY_MARKS_BLOCKS_.length + ' Blocks processed.');
 }
@@ -338,6 +339,7 @@ function fixStreamsAllBlocks() {
  * Makes no changes at all.
  */
 function diagnoseStreamFilterData() {
+  requireEditorContext_();
   const raw = getAllSubjectsRaw_(); // Markscode.gs
   const headers = raw.headers;
   const idxName = headers.indexOf('Subject Name');
@@ -425,6 +427,7 @@ function renameLegacyPrePrimaryMarksSheetsIn_(ss, label) {
 
 /** Run once. Covers every Block's own spreadsheet plus the central spreadsheet (the fallback storage location for any Block not yet onboarded to its own - see getDataSpreadsheetForSchool_, Markscode.gs). */
 function renameLegacyPrePrimaryMarksSheets() {
+  requireEditorContext_();
   const blockMap = getBlockDataMap_(); // Markscode.gs
   DUMMY_MARKS_BLOCKS_.forEach(block => { // GenerateDummyMarks.gs
     const id = blockMap[block.trim().toLowerCase()];
@@ -453,6 +456,7 @@ function renameLegacyPrePrimaryMarksSheets() {
  * "data is stuck under some other name entirely".
  */
 function diagnosePrePrimaryMarksSheetsEverywhere() {
+  requireEditorContext_();
   const blockMap = getBlockDataMap_(); // Markscode.gs
   const classSuffixes = ['PP1', 'PP2', 'PP3', '-1', '-2', '-3'];
   function check(ss, label) {
@@ -496,6 +500,7 @@ function diagnosePrePrimaryMarksSheetsEverywhere() {
  * "PP2"/"PP3" appear ANYWHERE in that column at all.
  */
 function diagnoseSubjectsClassesColumnForPrePrimary() {
+  requireEditorContext_();
   const raw = getAllSubjectsRaw_(); // Markscode.gs
   const headers = raw.headers;
   const idxName = headers.indexOf('Subject Name');
@@ -530,6 +535,7 @@ const PRE_PRIMARY_CLASS_TOKEN_RENAME_ = { '-1': 'PP1', '-2': 'PP2', '-3': 'PP3' 
  * "PP2"/"PP3", leaving every other token in that same cell untouched.
  */
 function renamePrePrimaryClassesInSubjectsSheet() {
+  requireEditorContext_();
   const sheet = mustGetSheet_(MARKS_CONFIG.SUBJECTS_SHEET); // Markscode.gs
   const values = sheet.getDataRange().getValues();
   const headers = values[0];
@@ -791,11 +797,11 @@ function resolveSubjectColumnDuplicateEverywhere_(oldName, newName, jobLabel) {
 
 // ---- "Science and Technology" -> "Science" (2026-09-12) ----
 /** Run once, after renaming "Science and Technology" to "Science" in the Subjects sheet by hand. */
-function renameScienceAndTechnologyColumns() { renameSubjectColumnEverywhere_('Science and Technology', 'Science', 'renameScienceAndTechnologyColumns'); }
+function renameScienceAndTechnologyColumns() { requireEditorContext_(); renameSubjectColumnEverywhere_('Science and Technology', 'Science', 'renameScienceAndTechnologyColumns'); }
 /** READ-ONLY - see diagnoseSubjectColumnOverlapIn_'s own comment for what this reports. */
-function diagnoseScienceAndTechnologyOverlap() { diagnoseSubjectColumnOverlapEverywhere_('Science and Technology', 'Science', 'diagnoseScienceAndTechnologyOverlap'); }
+function diagnoseScienceAndTechnologyOverlap() { requireEditorContext_(); diagnoseSubjectColumnOverlapEverywhere_('Science and Technology', 'Science', 'diagnoseScienceAndTechnologyOverlap'); }
 /** Run once a diagnoseScienceAndTechnologyOverlap() pass confirms "Science" is completely empty everywhere it coexists with "Science and Technology". */
-function resolveScienceAndTechnologyDuplicateColumns() { resolveSubjectColumnDuplicateEverywhere_('Science and Technology', 'Science', 'resolveScienceAndTechnologyDuplicateColumns'); }
+function resolveScienceAndTechnologyDuplicateColumns() { requireEditorContext_(); resolveSubjectColumnDuplicateEverywhere_('Science and Technology', 'Science', 'resolveScienceAndTechnologyDuplicateColumns'); }
 
 // ---- "Environmental Studies (EVS)" -> "EVS" (2026-09-12) ----
 // This EXACT rename was already attempted once before, live (see
@@ -806,11 +812,11 @@ function resolveScienceAndTechnologyDuplicateColumns() { resolveSubjectColumnDup
 // if it reports a collision) BEFORE - or in the same sitting as - the
 // Subjects-sheet rename, so the two never fall out of sync again.
 /** Run once, after renaming "Environmental Studies (EVS)" to "EVS" in the Subjects sheet by hand. */
-function renameEVSColumns() { renameSubjectColumnEverywhere_('Environmental Studies (EVS)', 'EVS', 'renameEVSColumns'); }
+function renameEVSColumns() { requireEditorContext_(); renameSubjectColumnEverywhere_('Environmental Studies (EVS)', 'EVS', 'renameEVSColumns'); }
 /** READ-ONLY - see diagnoseSubjectColumnOverlapIn_'s own comment for what this reports. */
-function diagnoseEVSOverlap() { diagnoseSubjectColumnOverlapEverywhere_('Environmental Studies (EVS)', 'EVS', 'diagnoseEVSOverlap'); }
+function diagnoseEVSOverlap() { requireEditorContext_(); diagnoseSubjectColumnOverlapEverywhere_('Environmental Studies (EVS)', 'EVS', 'diagnoseEVSOverlap'); }
 /** Run once a diagnoseEVSOverlap() pass confirms "EVS" is completely empty everywhere it coexists with "Environmental Studies (EVS)". */
-function resolveEVSDuplicateColumns() { resolveSubjectColumnDuplicateEverywhere_('Environmental Studies (EVS)', 'EVS', 'resolveEVSDuplicateColumns'); }
+function resolveEVSDuplicateColumns() { requireEditorContext_(); resolveSubjectColumnDuplicateEverywhere_('Environmental Studies (EVS)', 'EVS', 'resolveEVSDuplicateColumns'); }
 
 // ============================================================
 // JOB 4 - Orphaned Marks_Class<N> column cleanup (2026-09-12): a column
@@ -946,9 +952,9 @@ function deleteEmptySubjectColumnEverywhere_(colName, jobLabel) {
 // STOP and figure out by hand where it should go (e.g. a current Subject
 // it should be renamed to) before ever running the delete function.
 /** READ-ONLY - see diagnoseOrphanedSubjectColumnIn_'s own comment for what this reports. */
-function diagnoseSocialScienceOrphanColumn() { diagnoseOrphanedSubjectColumnEverywhere_('Social Science / Social Studies', 'diagnoseSocialScienceOrphanColumn'); }
+function diagnoseSocialScienceOrphanColumn() { requireEditorContext_(); diagnoseOrphanedSubjectColumnEverywhere_('Social Science / Social Studies', 'diagnoseSocialScienceOrphanColumn'); }
 /** Run once diagnoseSocialScienceOrphanColumn() confirms the column is completely empty everywhere. */
-function deleteSocialScienceOrphanColumnIfEmpty() { deleteEmptySubjectColumnEverywhere_('Social Science / Social Studies', 'deleteSocialScienceOrphanColumnIfEmpty'); }
+function deleteSocialScienceOrphanColumnIfEmpty() { requireEditorContext_(); deleteEmptySubjectColumnEverywhere_('Social Science / Social Studies', 'deleteSocialScienceOrphanColumnIfEmpty'); }
 
 // ============================================================
 // JOB 5 - READ-ONLY diagnostic (2026-09-12): "GCPS BAGDHAR shows No marks
@@ -990,6 +996,7 @@ function findSchoolCodeByName_(block, nameContains) {
 
 /** READ-ONLY - logs, per Class this School has active students in, how many Exams found any Subject data at all and which Subject Names were found. Bypasses cache/rollup entirely - always a fresh live scan. */
 function diagnoseSchoolOverviewLive() {
+  requireEditorContext_();
   const schoolCode = findSchoolCodeByName_('BANIKHET', 'GCPS BAGDHAR'); // this file, above - GCPS BAGDHAR (2010102101), Block BANIKHET - not to be confused with GSSS BAGDHAR (2010102102), the other Block BANIKHET school "BAGDHAR" alone matches too. The School reported live as showing "No marks recorded yet" despite marks existing (2026-09-12 correction: an earlier version of this function hardcoded '2011304303', which is actually the logged-in Super User's OWN School, GSSS BAIRAGARH in TISSA - a different School entirely, misdiagnosed by reading the wrong on-screen code)
   Logger.log('diagnoseSchoolOverviewLive: resolved GCPS BAGDHAR to School Code ' + schoolCode);
   const roster = getActiveStudentsForSchool_(schoolCode); // Markscode.gs, cached
@@ -1022,6 +1029,7 @@ function diagnoseSchoolOverviewLive() {
  * Classes 6/7/8/9/10/11 against every active Exam.
  */
 function diagnoseSubjectsConfigForClasses() {
+  requireEditorContext_();
   const raw = getAllSubjectsRaw_(); // Markscode.gs
   Logger.log('Subjects sheet headers: [' + raw.headers.join(', ') + ']');
   Logger.log('Subjects sheet has ' + raw.rows.length + ' data row(s) total.');
@@ -1057,6 +1065,7 @@ function diagnoseSubjectsConfigForClasses() {
  * 'Section' resolve to a real column index in each.
  */
 function diagnoseMarksSheetHeadersForClasses() {
+  requireEditorContext_();
   const schoolCode = findSchoolCodeByName_('BANIKHET', 'GCPS BAGDHAR'); // this file, above
   ['6', '9', '11'].forEach(function (classNum) {
     const sheetData = getMarksSheetRows_(schoolCode, classNum); // ReportsCode.gs
@@ -1089,6 +1098,7 @@ function diagnoseMarksSheetHeadersForClasses() {
  * does not.
  */
 function diagnoseExamSubjectRestrictions() {
+  requireEditorContext_();
   const values = mustGetSheet_(MARKS_CONFIG.EXAMS_SHEET).getDataRange().getValues(); // Utilities.gs
   const headers = values[0];
   const idx = colIndexes_(headers, ['Exam ID', 'Exam Name']); // Markscode.gs
@@ -1117,6 +1127,7 @@ function diagnoseExamSubjectRestrictions() {
  * so a mismatch shows up unambiguously instead of being inferred.
  */
 function diagnoseStreamMatchForLowerClasses() {
+  requireEditorContext_();
   const schoolCode = findSchoolCodeByName_('BANIKHET', 'GCPS BAGDHAR'); // this file, above
   const roster = getActiveStudentsForSchool_(schoolCode); // Markscode.gs, cached
   ['6', '9', '11'].forEach(function (classNum) {
@@ -1175,6 +1186,7 @@ function buildSchoolToNameMap_() {
  * matters.
  */
 function addSchoolNameColumnToStudentsEverywhere() {
+  requireEditorContext_();
   const blockMap = getBlockDataMap_(); // Markscode.gs
   const nameByCode = buildSchoolToNameMap_(); // this file, above
   let totalUpdated = 0;
@@ -1255,6 +1267,7 @@ function buildSchoolLocationMap_() {
  * either is already present (e.g. a re-run).
  */
 function addBlockClusterColumnsToStudentsEverywhere() {
+  requireEditorContext_();
   const blockMap = getBlockDataMap_(); // Markscode.gs
   const locByCode = buildSchoolLocationMap_(); // this file, above
   const COLUMNS_ = [
@@ -1366,6 +1379,7 @@ function findOrphanedSubjectColumnsIn_(sheet, validNames) {
 
 /** READ-ONLY - logs, for every Marks_Class<N> sheet across every Block (+ central), every orphaned Subject-marks column found and how many rows actually have data in it. Review every "HAS REAL DATA" line before running deleteOrphanedSubjectColumnsEverywhere. */
 function diagnoseOrphanedSubjectColumnsEverywhere() {
+  requireEditorContext_();
   const blockMap = getBlockDataMap_(); // Markscode.gs
   const validNames = currentSubjectNameSet_(); // this file, above
   let totalOrphanColumns = 0, totalWithData = 0;
@@ -1408,6 +1422,7 @@ function diagnoseOrphanedSubjectColumnsEverywhere() {
 
 /** Deletes every orphaned Subject-marks column (+ paired Max Marks column) - re-verifies emptiness at delete time regardless of what diagnoseOrphanedSubjectColumnsEverywhere found earlier, skipping (and logging) any that now has real data rather than ever deleting it. Run the diagnose function first and review its output. */
 function deleteOrphanedSubjectColumnsEverywhere() {
+  requireEditorContext_();
   const blockMap = getBlockDataMap_(); // Markscode.gs
   const validNames = currentSubjectNameSet_(); // this file, above
   let totalDeleted = 0, totalSkipped = 0;
@@ -1598,6 +1613,7 @@ function deleteOrphanedSubjectColumnsAutoResume() {
 
 /** Run this ONCE from the editor to start: clears every Block's (+ central's) "done" flag for a fresh full sweep, then works through them a little at a time, fully automatically (via a time-driven trigger), until every orphaned Subject-marks column is gone everywhere - no need to keep clicking Run. */
 function startOrphanedSubjectColumnsCleanup() {
+  requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.concat(['CENTRAL']).forEach(b => clearOrphanColsDoneForBlock_(b)); // GenerateDummyMarks.gs; this file, above
   ensureOrphanColsAutoResumeTrigger_();
   deleteOrphanedSubjectColumnsAutoResume(); // do the first chunk right now instead of waiting for the first scheduled tick
@@ -1605,6 +1621,7 @@ function startOrphanedSubjectColumnsCleanup() {
 
 /** Cancels an in-progress auto-resume run - run this from the editor if you want to stop early. Whichever Blocks already finished stay finished; re-run startOrphanedSubjectColumnsCleanup() to do a fresh full sweep again later, or deleteOrphanedSubjectColumnsAutoResume() to resume this same in-progress sweep without resetting "done" flags. */
 function stopOrphanedSubjectColumnsCleanup() {
+  requireEditorContext_();
   removeOrphanColsAutoResumeTrigger_();
   Logger.log('Auto-resume trigger removed. Any already-finished Blocks are unaffected.');
 }

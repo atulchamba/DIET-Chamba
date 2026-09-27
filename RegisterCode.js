@@ -893,6 +893,7 @@ function normalizeToStaffType_(value, schoolCategoryCode) {
  * as an unexplained wrong-approver report.
  */
 function checkStaffTypeApproverLabelCollisions() {
+  requireEditorContext_();
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(STAFF_TYPE_APPROVER_SHEET_);
   if (!sheet) { Logger.log('checkStaffTypeApproverLabelCollisions: "' + STAFF_TYPE_APPROVER_SHEET_ + '" sheet not found.'); return; }
 

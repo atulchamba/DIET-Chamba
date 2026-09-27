@@ -25,6 +25,7 @@ function startDistrictRollupBackfill() {
 
 /** Cancels an in-progress backfill (e.g. to stop early) - run this from the editor. Already-backfilled Blocks are unaffected; re-run startDistrictRollupBackfill() later to continue where it left off. */
 function stopDistrictRollupBackfill() {
+  requireEditorContext_();
   removeDistrictRollupBackfillTrigger_();
   Logger.log('District rollup backfill trigger removed.');
 }
@@ -36,61 +37,65 @@ function resetDistrictRollupBackfill() {
 }
 
 // ---- DISTRICT ROLLUP BACKFILL - one-Block-at-a-time wrappers (call backfillDistrictRollupOneBlock_, ReportsCode.js) ----
-function backfillDistrictBanikhet()   { backfillDistrictRollupOneBlock_('BANIKHET'); }
-function backfillDistrictBharmour()   { backfillDistrictRollupOneBlock_('BHARMOUR'); }
-function backfillDistrictChamba()     { backfillDistrictRollupOneBlock_('CHAMBA'); }
-function backfillDistrictChowari()    { backfillDistrictRollupOneBlock_('CHOWARI'); }
-function backfillDistrictGarola()     { backfillDistrictRollupOneBlock_('GAROLA'); }
-function backfillDistrictGehra()      { backfillDistrictRollupOneBlock_('GEHRA'); }
-function backfillDistrictHardaspura() { backfillDistrictRollupOneBlock_('HARDASPURA'); }
-function backfillDistrictKalhel()     { backfillDistrictRollupOneBlock_('KALHEL'); }
-function backfillDistrictKiani()      { backfillDistrictRollupOneBlock_('KIANI'); }
-function backfillDistrictMehla()      { backfillDistrictRollupOneBlock_('MEHLA'); }
-function backfillDistrictPangi()      { backfillDistrictRollupOneBlock_('PANGI'); }
-function backfillDistrictSalooni()    { backfillDistrictRollupOneBlock_('SALOONI'); }
-function backfillDistrictSihunta()    { backfillDistrictRollupOneBlock_('SIHUNTA'); }
-function backfillDistrictSundla()     { backfillDistrictRollupOneBlock_('SUNDLA'); }
-function backfillDistrictTissa()      { backfillDistrictRollupOneBlock_('TISSA'); }
+function backfillDistrictBanikhet()   { requireEditorContext_(); backfillDistrictRollupOneBlock_('BANIKHET'); }
+function backfillDistrictBharmour()   { requireEditorContext_(); backfillDistrictRollupOneBlock_('BHARMOUR'); }
+function backfillDistrictChamba()     { requireEditorContext_(); backfillDistrictRollupOneBlock_('CHAMBA'); }
+function backfillDistrictChowari()    { requireEditorContext_(); backfillDistrictRollupOneBlock_('CHOWARI'); }
+function backfillDistrictGarola()     { requireEditorContext_(); backfillDistrictRollupOneBlock_('GAROLA'); }
+function backfillDistrictGehra()      { requireEditorContext_(); backfillDistrictRollupOneBlock_('GEHRA'); }
+function backfillDistrictHardaspura() { requireEditorContext_(); backfillDistrictRollupOneBlock_('HARDASPURA'); }
+function backfillDistrictKalhel()     { requireEditorContext_(); backfillDistrictRollupOneBlock_('KALHEL'); }
+function backfillDistrictKiani()      { requireEditorContext_(); backfillDistrictRollupOneBlock_('KIANI'); }
+function backfillDistrictMehla()      { requireEditorContext_(); backfillDistrictRollupOneBlock_('MEHLA'); }
+function backfillDistrictPangi()      { requireEditorContext_(); backfillDistrictRollupOneBlock_('PANGI'); }
+function backfillDistrictSalooni()    { requireEditorContext_(); backfillDistrictRollupOneBlock_('SALOONI'); }
+function backfillDistrictSihunta()    { requireEditorContext_(); backfillDistrictRollupOneBlock_('SIHUNTA'); }
+function backfillDistrictSundla()     { requireEditorContext_(); backfillDistrictRollupOneBlock_('SUNDLA'); }
+function backfillDistrictTissa()      { requireEditorContext_(); backfillDistrictRollupOneBlock_('TISSA'); }
 
 // ---- RICH ROLLUP BACKFILL - start/stop/reset (ReportsCode.js: backfillRichRollupOneBlock_, backfillRichRollupForBlock_) ----
 /** Run this ONCE from the editor to start - see startDistrictRollupBackfill's matching comment above for the general pattern this mirrors. Already-done Blocks are skipped on a re-run - use resetRichRollupBackfill() first for a full recompute. */
 function startRichRollupBackfill() {
+  requireEditorContext_();
   ensureRichRollupBackfillTrigger_();
   backfillAllRichRollupsAutoResume();
 }
 
 /** Cancels an in-progress backfill - run this from the editor. */
 function stopRichRollupBackfill() {
+  requireEditorContext_();
   removeRichRollupBackfillTrigger_();
   Logger.log('[RICH ROLLUP] backfill trigger removed.');
 }
 
 /** Clears every Block's "done"/progress flags so the NEXT startRichRollupBackfill() recomputes everything from scratch - run this when you want a full refresh, or after DISTRICT_RICH_ROLLUP_SCHEMA_VERSION_ ever changes (this rollup, like MarksRollup, does NOT auto-detect a stale schema version on read - a manual reset is required, same known characteristic documented on resetMarksRollupBackfill above). Does NOT clear the sheet's existing rows - they're overwritten in place as each Block is redone. */
 function resetRichRollupBackfill() {
+  requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.forEach(function (block) { clearRichRollupBackfillDoneForBlock_(block); clearRichRollupBackfillProgress_(block); }); // GenerateDummyMarks.gs
   Logger.log('[RICH ROLLUP] backfill flags cleared for all Blocks - run startRichRollupBackfill() to recompute.');
 }
 
 // ---- RICH ROLLUP BACKFILL - one-Block-at-a-time wrappers (call backfillRichRollupOneBlock_, ReportsCode.js) ----
-function backfillRichRollupBanikhet()   { backfillRichRollupOneBlock_('BANIKHET'); }
-function backfillRichRollupBharmour()   { backfillRichRollupOneBlock_('BHARMOUR'); }
-function backfillRichRollupChamba()     { backfillRichRollupOneBlock_('CHAMBA'); }
-function backfillRichRollupChowari()    { backfillRichRollupOneBlock_('CHOWARI'); }
-function backfillRichRollupGarola()     { backfillRichRollupOneBlock_('GAROLA'); }
-function backfillRichRollupGehra()      { backfillRichRollupOneBlock_('GEHRA'); }
-function backfillRichRollupHardaspura() { backfillRichRollupOneBlock_('HARDASPURA'); }
-function backfillRichRollupKalhel()     { backfillRichRollupOneBlock_('KALHEL'); }
-function backfillRichRollupKiani()      { backfillRichRollupOneBlock_('KIANI'); }
-function backfillRichRollupMehla()      { backfillRichRollupOneBlock_('MEHLA'); }
-function backfillRichRollupPangi()      { backfillRichRollupOneBlock_('PANGI'); }
-function backfillRichRollupSalooni()    { backfillRichRollupOneBlock_('SALOONI'); }
-function backfillRichRollupSihunta()    { backfillRichRollupOneBlock_('SIHUNTA'); }
-function backfillRichRollupSundla()     { backfillRichRollupOneBlock_('SUNDLA'); }
-function backfillRichRollupTissa()      { backfillRichRollupOneBlock_('TISSA'); }
+function backfillRichRollupBanikhet()   { requireEditorContext_(); backfillRichRollupOneBlock_('BANIKHET'); }
+function backfillRichRollupBharmour()   { requireEditorContext_(); backfillRichRollupOneBlock_('BHARMOUR'); }
+function backfillRichRollupChamba()     { requireEditorContext_(); backfillRichRollupOneBlock_('CHAMBA'); }
+function backfillRichRollupChowari()    { requireEditorContext_(); backfillRichRollupOneBlock_('CHOWARI'); }
+function backfillRichRollupGarola()     { requireEditorContext_(); backfillRichRollupOneBlock_('GAROLA'); }
+function backfillRichRollupGehra()      { requireEditorContext_(); backfillRichRollupOneBlock_('GEHRA'); }
+function backfillRichRollupHardaspura() { requireEditorContext_(); backfillRichRollupOneBlock_('HARDASPURA'); }
+function backfillRichRollupKalhel()     { requireEditorContext_(); backfillRichRollupOneBlock_('KALHEL'); }
+function backfillRichRollupKiani()      { requireEditorContext_(); backfillRichRollupOneBlock_('KIANI'); }
+function backfillRichRollupMehla()      { requireEditorContext_(); backfillRichRollupOneBlock_('MEHLA'); }
+function backfillRichRollupPangi()      { requireEditorContext_(); backfillRichRollupOneBlock_('PANGI'); }
+function backfillRichRollupSalooni()    { requireEditorContext_(); backfillRichRollupOneBlock_('SALOONI'); }
+function backfillRichRollupSihunta()    { requireEditorContext_(); backfillRichRollupOneBlock_('SIHUNTA'); }
+function backfillRichRollupSundla()     { requireEditorContext_(); backfillRichRollupOneBlock_('SUNDLA'); }
+function backfillRichRollupTissa()      { requireEditorContext_(); backfillRichRollupOneBlock_('TISSA'); }
 
 // ---- GRADE BAND CONSOLIDATED TABLES - all-Blocks + one-Block-at-a-time wrappers (call buildGradeBandConsolidatedTablesForBlock_, ReportsCode.js) ----
 /** Runs buildGradeBandConsolidatedTablesForBlock_ for every Block - run this once from the editor to bootstrap every Block, and again only if a Class gains/loses its Marks sheet entirely (see the comment above buildGradeBandConsolidatedTablesForBlock_ for why a new Subject/Exam no longer needs a re-run at all). */
 function buildGradeBandTablesAllBlocks() {
+  requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.forEach(function (block) { buildGradeBandConsolidatedTablesForBlock_(block); }); // GenerateDummyMarks.gs; this file, above
   Logger.log('[GRADE BAND TABLES] every Block processed.');
 }
@@ -101,25 +106,26 @@ function buildGradeBandTablesAllBlocks() {
  * (which takes one) can't be run directly from the dropdown - same
  * zero-argument-per-Block convention as backfillRichRollupBanikhet()/etc.
  */
-function buildGradeBandTablesBanikhet()   { buildGradeBandConsolidatedTablesForBlock_('BANIKHET'); }
-function buildGradeBandTablesBharmour()   { buildGradeBandConsolidatedTablesForBlock_('BHARMOUR'); }
-function buildGradeBandTablesChamba()     { buildGradeBandConsolidatedTablesForBlock_('CHAMBA'); }
-function buildGradeBandTablesChowari()    { buildGradeBandConsolidatedTablesForBlock_('CHOWARI'); }
-function buildGradeBandTablesGarola()     { buildGradeBandConsolidatedTablesForBlock_('GAROLA'); }
-function buildGradeBandTablesGehra()      { buildGradeBandConsolidatedTablesForBlock_('GEHRA'); }
-function buildGradeBandTablesHardaspura() { buildGradeBandConsolidatedTablesForBlock_('HARDASPURA'); }
-function buildGradeBandTablesKalhel()     { buildGradeBandConsolidatedTablesForBlock_('KALHEL'); }
-function buildGradeBandTablesKiani()      { buildGradeBandConsolidatedTablesForBlock_('KIANI'); }
-function buildGradeBandTablesMehla()      { buildGradeBandConsolidatedTablesForBlock_('MEHLA'); }
-function buildGradeBandTablesPangi()      { buildGradeBandConsolidatedTablesForBlock_('PANGI'); }
-function buildGradeBandTablesSalooni()    { buildGradeBandConsolidatedTablesForBlock_('SALOONI'); }
-function buildGradeBandTablesSihunta()    { buildGradeBandConsolidatedTablesForBlock_('SIHUNTA'); }
-function buildGradeBandTablesSundla()     { buildGradeBandConsolidatedTablesForBlock_('SUNDLA'); }
-function buildGradeBandTablesTissa()      { buildGradeBandConsolidatedTablesForBlock_('TISSA'); }
+function buildGradeBandTablesBanikhet()   { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('BANIKHET'); }
+function buildGradeBandTablesBharmour()   { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('BHARMOUR'); }
+function buildGradeBandTablesChamba()     { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('CHAMBA'); }
+function buildGradeBandTablesChowari()    { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('CHOWARI'); }
+function buildGradeBandTablesGarola()     { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('GAROLA'); }
+function buildGradeBandTablesGehra()      { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('GEHRA'); }
+function buildGradeBandTablesHardaspura() { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('HARDASPURA'); }
+function buildGradeBandTablesKalhel()     { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('KALHEL'); }
+function buildGradeBandTablesKiani()      { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('KIANI'); }
+function buildGradeBandTablesMehla()      { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('MEHLA'); }
+function buildGradeBandTablesPangi()      { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('PANGI'); }
+function buildGradeBandTablesSalooni()    { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('SALOONI'); }
+function buildGradeBandTablesSihunta()    { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('SIHUNTA'); }
+function buildGradeBandTablesSundla()     { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('SUNDLA'); }
+function buildGradeBandTablesTissa()      { requireEditorContext_(); buildGradeBandConsolidatedTablesForBlock_('TISSA'); }
 
 // ---- SUBJECT AVERAGE CONSOLIDATED TABLES - all-Blocks + one-Block-at-a-time wrappers (call buildSubjectAvgConsolidatedTablesForBlock_, ReportsCode.js) ----
 /** Runs buildSubjectAvgConsolidatedTablesForBlock_ for every Block - run this once from the editor to bootstrap every Block, and again only if a Class gains/loses its Marks sheet entirely. */
 function buildSubjectAvgTablesAllBlocks() {
+  requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.forEach(function (block) { buildSubjectAvgConsolidatedTablesForBlock_(block); }); // GenerateDummyMarks.gs; this file, above
   Logger.log('[SUBJECT AVG TABLES] every Block processed.');
 }
@@ -130,25 +136,26 @@ function buildSubjectAvgTablesAllBlocks() {
  * (which takes one) can't be run directly from the dropdown - same
  * zero-argument-per-Block convention as buildGradeBandTablesBanikhet()/etc.
  */
-function buildSubjectAvgTablesBanikhet()   { buildSubjectAvgConsolidatedTablesForBlock_('BANIKHET'); }
-function buildSubjectAvgTablesBharmour()   { buildSubjectAvgConsolidatedTablesForBlock_('BHARMOUR'); }
-function buildSubjectAvgTablesChamba()     { buildSubjectAvgConsolidatedTablesForBlock_('CHAMBA'); }
-function buildSubjectAvgTablesChowari()    { buildSubjectAvgConsolidatedTablesForBlock_('CHOWARI'); }
-function buildSubjectAvgTablesGarola()     { buildSubjectAvgConsolidatedTablesForBlock_('GAROLA'); }
-function buildSubjectAvgTablesGehra()      { buildSubjectAvgConsolidatedTablesForBlock_('GEHRA'); }
-function buildSubjectAvgTablesHardaspura() { buildSubjectAvgConsolidatedTablesForBlock_('HARDASPURA'); }
-function buildSubjectAvgTablesKalhel()     { buildSubjectAvgConsolidatedTablesForBlock_('KALHEL'); }
-function buildSubjectAvgTablesKiani()      { buildSubjectAvgConsolidatedTablesForBlock_('KIANI'); }
-function buildSubjectAvgTablesMehla()      { buildSubjectAvgConsolidatedTablesForBlock_('MEHLA'); }
-function buildSubjectAvgTablesPangi()      { buildSubjectAvgConsolidatedTablesForBlock_('PANGI'); }
-function buildSubjectAvgTablesSalooni()    { buildSubjectAvgConsolidatedTablesForBlock_('SALOONI'); }
-function buildSubjectAvgTablesSihunta()    { buildSubjectAvgConsolidatedTablesForBlock_('SIHUNTA'); }
-function buildSubjectAvgTablesSundla()     { buildSubjectAvgConsolidatedTablesForBlock_('SUNDLA'); }
-function buildSubjectAvgTablesTissa()      { buildSubjectAvgConsolidatedTablesForBlock_('TISSA'); }
+function buildSubjectAvgTablesBanikhet()   { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('BANIKHET'); }
+function buildSubjectAvgTablesBharmour()   { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('BHARMOUR'); }
+function buildSubjectAvgTablesChamba()     { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('CHAMBA'); }
+function buildSubjectAvgTablesChowari()    { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('CHOWARI'); }
+function buildSubjectAvgTablesGarola()     { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('GAROLA'); }
+function buildSubjectAvgTablesGehra()      { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('GEHRA'); }
+function buildSubjectAvgTablesHardaspura() { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('HARDASPURA'); }
+function buildSubjectAvgTablesKalhel()     { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('KALHEL'); }
+function buildSubjectAvgTablesKiani()      { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('KIANI'); }
+function buildSubjectAvgTablesMehla()      { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('MEHLA'); }
+function buildSubjectAvgTablesPangi()      { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('PANGI'); }
+function buildSubjectAvgTablesSalooni()    { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('SALOONI'); }
+function buildSubjectAvgTablesSihunta()    { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('SIHUNTA'); }
+function buildSubjectAvgTablesSundla()     { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('SUNDLA'); }
+function buildSubjectAvgTablesTissa()      { requireEditorContext_(); buildSubjectAvgConsolidatedTablesForBlock_('TISSA'); }
 
 // ---- GRADE BAND BY CATEGORY/GENDER CONSOLIDATED TABLES - all-Blocks + one-Block-at-a-time wrappers (call buildGradeBandCrossConsolidatedTablesForBlock_, ReportsCode.js) ----
 /** Runs buildGradeBandCrossConsolidatedTablesForBlock_ for every Block - run this once from the editor to bootstrap every Block, and again only if a Class gains/loses its Marks sheet entirely. */
 function buildGradeBandCrossTablesAllBlocks() {
+  requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.forEach(function (block) { buildGradeBandCrossConsolidatedTablesForBlock_(block); }); // GenerateDummyMarks.gs; this file, above
   Logger.log('[GRADE BAND CROSS TABLES] every Block processed.');
 }
@@ -159,25 +166,26 @@ function buildGradeBandCrossTablesAllBlocks() {
  * (which takes one) can't be run directly from the dropdown - same
  * zero-argument-per-Block convention as buildGradeBandTablesBanikhet()/etc.
  */
-function buildGradeBandCrossTablesBanikhet()   { buildGradeBandCrossConsolidatedTablesForBlock_('BANIKHET'); }
-function buildGradeBandCrossTablesBharmour()   { buildGradeBandCrossConsolidatedTablesForBlock_('BHARMOUR'); }
-function buildGradeBandCrossTablesChamba()     { buildGradeBandCrossConsolidatedTablesForBlock_('CHAMBA'); }
-function buildGradeBandCrossTablesChowari()    { buildGradeBandCrossConsolidatedTablesForBlock_('CHOWARI'); }
-function buildGradeBandCrossTablesGarola()     { buildGradeBandCrossConsolidatedTablesForBlock_('GAROLA'); }
-function buildGradeBandCrossTablesGehra()      { buildGradeBandCrossConsolidatedTablesForBlock_('GEHRA'); }
-function buildGradeBandCrossTablesHardaspura() { buildGradeBandCrossConsolidatedTablesForBlock_('HARDASPURA'); }
-function buildGradeBandCrossTablesKalhel()     { buildGradeBandCrossConsolidatedTablesForBlock_('KALHEL'); }
-function buildGradeBandCrossTablesKiani()      { buildGradeBandCrossConsolidatedTablesForBlock_('KIANI'); }
-function buildGradeBandCrossTablesMehla()      { buildGradeBandCrossConsolidatedTablesForBlock_('MEHLA'); }
-function buildGradeBandCrossTablesPangi()      { buildGradeBandCrossConsolidatedTablesForBlock_('PANGI'); }
-function buildGradeBandCrossTablesSalooni()    { buildGradeBandCrossConsolidatedTablesForBlock_('SALOONI'); }
-function buildGradeBandCrossTablesSihunta()    { buildGradeBandCrossConsolidatedTablesForBlock_('SIHUNTA'); }
-function buildGradeBandCrossTablesSundla()     { buildGradeBandCrossConsolidatedTablesForBlock_('SUNDLA'); }
-function buildGradeBandCrossTablesTissa()      { buildGradeBandCrossConsolidatedTablesForBlock_('TISSA'); }
+function buildGradeBandCrossTablesBanikhet()   { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('BANIKHET'); }
+function buildGradeBandCrossTablesBharmour()   { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('BHARMOUR'); }
+function buildGradeBandCrossTablesChamba()     { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('CHAMBA'); }
+function buildGradeBandCrossTablesChowari()    { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('CHOWARI'); }
+function buildGradeBandCrossTablesGarola()     { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('GAROLA'); }
+function buildGradeBandCrossTablesGehra()      { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('GEHRA'); }
+function buildGradeBandCrossTablesHardaspura() { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('HARDASPURA'); }
+function buildGradeBandCrossTablesKalhel()     { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('KALHEL'); }
+function buildGradeBandCrossTablesKiani()      { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('KIANI'); }
+function buildGradeBandCrossTablesMehla()      { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('MEHLA'); }
+function buildGradeBandCrossTablesPangi()      { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('PANGI'); }
+function buildGradeBandCrossTablesSalooni()    { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('SALOONI'); }
+function buildGradeBandCrossTablesSihunta()    { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('SIHUNTA'); }
+function buildGradeBandCrossTablesSundla()     { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('SUNDLA'); }
+function buildGradeBandCrossTablesTissa()      { requireEditorContext_(); buildGradeBandCrossConsolidatedTablesForBlock_('TISSA'); }
 
 // ---- CLASS-WISE STRENGTH (APPEARED) CONSOLIDATED TABLES - all-Blocks + one-Block-at-a-time wrappers (call buildClassStrengthConsolidatedTablesForBlock_, ReportsCode.js) ----
 /** Runs buildClassStrengthConsolidatedTablesForBlock_ for every Block - run this once from the editor to bootstrap every Block, and again only if a Class gains/loses its Marks sheet entirely. */
 function buildClassStrengthTablesAllBlocks() {
+  requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.forEach(function (block) { buildClassStrengthConsolidatedTablesForBlock_(block); }); // GenerateDummyMarks.gs; this file, above
   Logger.log('[CLASS STRENGTH TABLES] every Block processed.');
 }
@@ -188,21 +196,21 @@ function buildClassStrengthTablesAllBlocks() {
  * (which takes one) can't be run directly from the dropdown - same
  * zero-argument-per-Block convention as buildGradeBandTablesBanikhet()/etc.
  */
-function buildClassStrengthTablesBanikhet()   { buildClassStrengthConsolidatedTablesForBlock_('BANIKHET'); }
-function buildClassStrengthTablesBharmour()   { buildClassStrengthConsolidatedTablesForBlock_('BHARMOUR'); }
-function buildClassStrengthTablesChamba()     { buildClassStrengthConsolidatedTablesForBlock_('CHAMBA'); }
-function buildClassStrengthTablesChowari()    { buildClassStrengthConsolidatedTablesForBlock_('CHOWARI'); }
-function buildClassStrengthTablesGarola()     { buildClassStrengthConsolidatedTablesForBlock_('GAROLA'); }
-function buildClassStrengthTablesGehra()      { buildClassStrengthConsolidatedTablesForBlock_('GEHRA'); }
-function buildClassStrengthTablesHardaspura() { buildClassStrengthConsolidatedTablesForBlock_('HARDASPURA'); }
-function buildClassStrengthTablesKalhel()     { buildClassStrengthConsolidatedTablesForBlock_('KALHEL'); }
-function buildClassStrengthTablesKiani()      { buildClassStrengthConsolidatedTablesForBlock_('KIANI'); }
-function buildClassStrengthTablesMehla()      { buildClassStrengthConsolidatedTablesForBlock_('MEHLA'); }
-function buildClassStrengthTablesPangi()      { buildClassStrengthConsolidatedTablesForBlock_('PANGI'); }
-function buildClassStrengthTablesSalooni()    { buildClassStrengthConsolidatedTablesForBlock_('SALOONI'); }
-function buildClassStrengthTablesSihunta()    { buildClassStrengthConsolidatedTablesForBlock_('SIHUNTA'); }
-function buildClassStrengthTablesSundla()     { buildClassStrengthConsolidatedTablesForBlock_('SUNDLA'); }
-function buildClassStrengthTablesTissa()      { buildClassStrengthConsolidatedTablesForBlock_('TISSA'); }
+function buildClassStrengthTablesBanikhet()   { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('BANIKHET'); }
+function buildClassStrengthTablesBharmour()   { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('BHARMOUR'); }
+function buildClassStrengthTablesChamba()     { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('CHAMBA'); }
+function buildClassStrengthTablesChowari()    { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('CHOWARI'); }
+function buildClassStrengthTablesGarola()     { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('GAROLA'); }
+function buildClassStrengthTablesGehra()      { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('GEHRA'); }
+function buildClassStrengthTablesHardaspura() { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('HARDASPURA'); }
+function buildClassStrengthTablesKalhel()     { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('KALHEL'); }
+function buildClassStrengthTablesKiani()      { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('KIANI'); }
+function buildClassStrengthTablesMehla()      { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('MEHLA'); }
+function buildClassStrengthTablesPangi()      { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('PANGI'); }
+function buildClassStrengthTablesSalooni()    { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('SALOONI'); }
+function buildClassStrengthTablesSihunta()    { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('SIHUNTA'); }
+function buildClassStrengthTablesSundla()     { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('SUNDLA'); }
+function buildClassStrengthTablesTissa()      { requireEditorContext_(); buildClassStrengthConsolidatedTablesForBlock_('TISSA'); }
 
 // ---- ALL 4 CONSOLIDATED TABLE FAMILIES, ONE BLOCK AT A TIME - one-Block-at-a-time wrappers (call buildAllConsolidatedTablesForBlock_, ReportsCode.js) ----
 /**
@@ -211,21 +219,21 @@ function buildClassStrengthTablesTissa()      { buildClassStrengthConsolidatedTa
  * covering all 4 table families in one run instead of one. Run all 15 of
  * these (one click each) to roll every table family out to every Block.
  */
-function buildAllConsolidatedTablesBanikhet()   { buildAllConsolidatedTablesForBlock_('BANIKHET'); }
-function buildAllConsolidatedTablesBharmour()   { buildAllConsolidatedTablesForBlock_('BHARMOUR'); }
-function buildAllConsolidatedTablesChamba()     { buildAllConsolidatedTablesForBlock_('CHAMBA'); }
-function buildAllConsolidatedTablesChowari()    { buildAllConsolidatedTablesForBlock_('CHOWARI'); }
-function buildAllConsolidatedTablesGarola()     { buildAllConsolidatedTablesForBlock_('GAROLA'); }
-function buildAllConsolidatedTablesGehra()      { buildAllConsolidatedTablesForBlock_('GEHRA'); }
-function buildAllConsolidatedTablesHardaspura() { buildAllConsolidatedTablesForBlock_('HARDASPURA'); }
-function buildAllConsolidatedTablesKalhel()     { buildAllConsolidatedTablesForBlock_('KALHEL'); }
-function buildAllConsolidatedTablesKiani()      { buildAllConsolidatedTablesForBlock_('KIANI'); }
-function buildAllConsolidatedTablesMehla()      { buildAllConsolidatedTablesForBlock_('MEHLA'); }
-function buildAllConsolidatedTablesPangi()      { buildAllConsolidatedTablesForBlock_('PANGI'); }
-function buildAllConsolidatedTablesSalooni()    { buildAllConsolidatedTablesForBlock_('SALOONI'); }
-function buildAllConsolidatedTablesSihunta()    { buildAllConsolidatedTablesForBlock_('SIHUNTA'); }
-function buildAllConsolidatedTablesSundla()     { buildAllConsolidatedTablesForBlock_('SUNDLA'); }
-function buildAllConsolidatedTablesTissa()      { buildAllConsolidatedTablesForBlock_('TISSA'); }
+function buildAllConsolidatedTablesBanikhet()   { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('BANIKHET'); }
+function buildAllConsolidatedTablesBharmour()   { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('BHARMOUR'); }
+function buildAllConsolidatedTablesChamba()     { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('CHAMBA'); }
+function buildAllConsolidatedTablesChowari()    { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('CHOWARI'); }
+function buildAllConsolidatedTablesGarola()     { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('GAROLA'); }
+function buildAllConsolidatedTablesGehra()      { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('GEHRA'); }
+function buildAllConsolidatedTablesHardaspura() { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('HARDASPURA'); }
+function buildAllConsolidatedTablesKalhel()     { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('KALHEL'); }
+function buildAllConsolidatedTablesKiani()      { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('KIANI'); }
+function buildAllConsolidatedTablesMehla()      { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('MEHLA'); }
+function buildAllConsolidatedTablesPangi()      { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('PANGI'); }
+function buildAllConsolidatedTablesSalooni()    { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('SALOONI'); }
+function buildAllConsolidatedTablesSihunta()    { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('SIHUNTA'); }
+function buildAllConsolidatedTablesSundla()     { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('SUNDLA'); }
+function buildAllConsolidatedTablesTissa()      { requireEditorContext_(); buildAllConsolidatedTablesForBlock_('TISSA'); }
 
 // ---- MARKS ROLLUP (per-School-Class) BACKFILL - start/stop/reset + one-Block-at-a-time wrappers (call backfillMarksRollupForBlock_, ReportsCode.js) ----
 /** Run this ONCE from the editor to start: backfills every Block's rollup data, fully automatically (via a time-driven trigger), until done - no need to keep clicking Run. Safe to run again later (e.g. after real data changes) - already-done Blocks are skipped, not recomputed, unless you clear their flags first (see the Script Properties ROLLUP_BACKFILL_DONE_* / stopMarksRollupBackfill below). */
@@ -236,6 +244,7 @@ function startMarksRollupBackfill() {
 
 /** Cancels an in-progress backfill (e.g. to stop early) - run this from the editor. Already-backfilled Blocks/Schools are unaffected; re-run startMarksRollupBackfill() later to continue where it left off. */
 function stopMarksRollupBackfill() {
+  requireEditorContext_();
   removeRollupBackfillTrigger_();
   Logger.log('Rollup backfill trigger removed.');
 }
@@ -278,18 +287,18 @@ function resetMarksRollupBackfill() {
  * idempotent backfillMarksRollupForBlock_), just to avoid two things
  * working on the district at once and making progress harder to follow.
  */
-function backfillRollupBanikhet()   { backfillMarksRollupForBlock_('BANIKHET', Date.now()); }
-function backfillRollupBharmour()   { backfillMarksRollupForBlock_('BHARMOUR', Date.now()); }
-function backfillRollupChamba()     { backfillMarksRollupForBlock_('CHAMBA', Date.now()); }
-function backfillRollupChowari()    { backfillMarksRollupForBlock_('CHOWARI', Date.now()); }
-function backfillRollupGarola()     { backfillMarksRollupForBlock_('GAROLA', Date.now()); }
-function backfillRollupGehra()      { backfillMarksRollupForBlock_('GEHRA', Date.now()); }
-function backfillRollupHardaspura() { backfillMarksRollupForBlock_('HARDASPURA', Date.now()); }
-function backfillRollupKalhel()     { backfillMarksRollupForBlock_('KALHEL', Date.now()); }
-function backfillRollupKiani()      { backfillMarksRollupForBlock_('KIANI', Date.now()); }
-function backfillRollupMehla()      { backfillMarksRollupForBlock_('MEHLA', Date.now()); }
-function backfillRollupPangi()      { backfillMarksRollupForBlock_('PANGI', Date.now()); }
-function backfillRollupSalooni()    { backfillMarksRollupForBlock_('SALOONI', Date.now()); }
-function backfillRollupSihunta()    { backfillMarksRollupForBlock_('SIHUNTA', Date.now()); }
-function backfillRollupSundla()     { backfillMarksRollupForBlock_('SUNDLA', Date.now()); }
-function backfillRollupTissa()      { backfillMarksRollupForBlock_('TISSA', Date.now()); }
+function backfillRollupBanikhet()   { requireEditorContext_(); backfillMarksRollupForBlock_('BANIKHET', Date.now()); }
+function backfillRollupBharmour()   { requireEditorContext_(); backfillMarksRollupForBlock_('BHARMOUR', Date.now()); }
+function backfillRollupChamba()     { requireEditorContext_(); backfillMarksRollupForBlock_('CHAMBA', Date.now()); }
+function backfillRollupChowari()    { requireEditorContext_(); backfillMarksRollupForBlock_('CHOWARI', Date.now()); }
+function backfillRollupGarola()     { requireEditorContext_(); backfillMarksRollupForBlock_('GAROLA', Date.now()); }
+function backfillRollupGehra()      { requireEditorContext_(); backfillMarksRollupForBlock_('GEHRA', Date.now()); }
+function backfillRollupHardaspura() { requireEditorContext_(); backfillMarksRollupForBlock_('HARDASPURA', Date.now()); }
+function backfillRollupKalhel()     { requireEditorContext_(); backfillMarksRollupForBlock_('KALHEL', Date.now()); }
+function backfillRollupKiani()      { requireEditorContext_(); backfillMarksRollupForBlock_('KIANI', Date.now()); }
+function backfillRollupMehla()      { requireEditorContext_(); backfillMarksRollupForBlock_('MEHLA', Date.now()); }
+function backfillRollupPangi()      { requireEditorContext_(); backfillMarksRollupForBlock_('PANGI', Date.now()); }
+function backfillRollupSalooni()    { requireEditorContext_(); backfillMarksRollupForBlock_('SALOONI', Date.now()); }
+function backfillRollupSihunta()    { requireEditorContext_(); backfillMarksRollupForBlock_('SIHUNTA', Date.now()); }
+function backfillRollupSundla()     { requireEditorContext_(); backfillMarksRollupForBlock_('SUNDLA', Date.now()); }
+function backfillRollupTissa()      { requireEditorContext_(); backfillMarksRollupForBlock_('TISSA', Date.now()); }

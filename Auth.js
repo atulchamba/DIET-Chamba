@@ -1889,6 +1889,7 @@ function doPost(e) {
  * automatically after running, same as viewLastWebhookPayload.
  */
 function viewLastWebhookPayload() {
+  requireEditorContext_();
   const raw = PropertiesService.getScriptProperties().getProperty('LAST_WEBHOOK_PAYLOAD');
   Logger.log(raw || 'No webhook payload captured yet.');
   return raw;
@@ -1994,6 +1995,7 @@ function showTestLoginDialog_() {
  * the real selectors' School-change narrowing uses.
  */
 function getDesignationRoleOptionsForDialog() {
+  requireEditorContext_();
   return {
     designations: getAllSchoolDesignationOptions_(), // RegisterCode.gs
     roles: getAllSchoolRoleOptions_() // RegisterCode.gs
@@ -2002,11 +2004,13 @@ function getDesignationRoleOptionsForDialog() {
 
 /** PUBLIC (google.script.run) - feeds TestLogin.html's cascading Block/Cluster/School dropdowns, same tree the real Location picker uses. */
 function getLocationHierarchyForDialog() {
+  requireEditorContext_();
   return getLocationHierarchy_(); // Utilities.gs
 }
 
 /** PUBLIC (google.script.run) - feeds TestLogin.html's Classes checkboxes BEFORE a School is picked, same ALL_CLASS_OPTIONS_ (Utilities.gs) the real Show Classes selector starts from. Once a School is picked, TestLogin.html instead calls getClassOptionsForSchool (RegisterCode.gs) directly to narrow, same as the real selector. */
 function getAllClassOptionsForDialog() {
+  requireEditorContext_();
   return { classes: ALL_CLASS_OPTIONS_ }; // Utilities.gs
 }
 
@@ -2047,6 +2051,7 @@ function mintTestLoginEmail_() {
 }
 
 function mintTestLogin(designation, role, classes, schoolCode, app, surveyId) {
+  requireEditorContext_();
   designation = String(designation || '').trim();
   role = String(role || '').trim();
   classes = Array.isArray(classes) ? classes.map(c => String(c).trim()).filter(Boolean) : []; // written to Assigned Classes below - lets a minted test identity exercise the new per-school Classes identity-default too (a005d7f)
@@ -2264,6 +2269,7 @@ function sendListMessage_(phone, bodyText, buttonText, rowsOrSections, headerTex
  * Sheets browser loads this dialog to fetch/print the image.
  */
 function showMyDataQrCode() {
+  requireEditorContext_();
   const ui = SpreadsheetApp.getUi();
   const { integratedNumber } = getWhatsAppProps_();
   if (!integratedNumber) {

@@ -81,21 +81,21 @@ function dummyMarkValue_(maxMarks) {
   return options[idx];
 }
 
-function dummyMarksBanikhet()   { generateDummyMarksForBlock_('BANIKHET'); }
-function dummyMarksBharmour()   { generateDummyMarksForBlock_('BHARMOUR'); }
-function dummyMarksChamba()     { generateDummyMarksForBlock_('CHAMBA'); }
-function dummyMarksChowari()    { generateDummyMarksForBlock_('CHOWARI'); }
-function dummyMarksGarola()     { generateDummyMarksForBlock_('GAROLA'); }
-function dummyMarksGehra()      { generateDummyMarksForBlock_('GEHRA'); }
-function dummyMarksHardaspura() { generateDummyMarksForBlock_('HARDASPURA'); }
-function dummyMarksKalhel()     { generateDummyMarksForBlock_('KALHEL'); }
-function dummyMarksKiani()      { generateDummyMarksForBlock_('KIANI'); }
-function dummyMarksMehla()      { generateDummyMarksForBlock_('MEHLA'); }
-function dummyMarksPangi()      { generateDummyMarksForBlock_('PANGI'); }
-function dummyMarksSalooni()    { generateDummyMarksForBlock_('SALOONI'); }
-function dummyMarksSihunta()    { generateDummyMarksForBlock_('SIHUNTA'); }
-function dummyMarksSundla()     { generateDummyMarksForBlock_('SUNDLA'); }
-function dummyMarksTissa()      { generateDummyMarksForBlock_('TISSA'); }
+function dummyMarksBanikhet()   { requireEditorContext_(); generateDummyMarksForBlock_('BANIKHET'); }
+function dummyMarksBharmour()   { requireEditorContext_(); generateDummyMarksForBlock_('BHARMOUR'); }
+function dummyMarksChamba()     { requireEditorContext_(); generateDummyMarksForBlock_('CHAMBA'); }
+function dummyMarksChowari()    { requireEditorContext_(); generateDummyMarksForBlock_('CHOWARI'); }
+function dummyMarksGarola()     { requireEditorContext_(); generateDummyMarksForBlock_('GAROLA'); }
+function dummyMarksGehra()      { requireEditorContext_(); generateDummyMarksForBlock_('GEHRA'); }
+function dummyMarksHardaspura() { requireEditorContext_(); generateDummyMarksForBlock_('HARDASPURA'); }
+function dummyMarksKalhel()     { requireEditorContext_(); generateDummyMarksForBlock_('KALHEL'); }
+function dummyMarksKiani()      { requireEditorContext_(); generateDummyMarksForBlock_('KIANI'); }
+function dummyMarksMehla()      { requireEditorContext_(); generateDummyMarksForBlock_('MEHLA'); }
+function dummyMarksPangi()      { requireEditorContext_(); generateDummyMarksForBlock_('PANGI'); }
+function dummyMarksSalooni()    { requireEditorContext_(); generateDummyMarksForBlock_('SALOONI'); }
+function dummyMarksSihunta()    { requireEditorContext_(); generateDummyMarksForBlock_('SIHUNTA'); }
+function dummyMarksSundla()     { requireEditorContext_(); generateDummyMarksForBlock_('SUNDLA'); }
+function dummyMarksTissa()      { requireEditorContext_(); generateDummyMarksForBlock_('TISSA'); }
 
 /**
  * Does the actual work for one Block: for each Class that has active
@@ -418,6 +418,7 @@ function deleteDummyMarksForBlock_(block) {
 
 /** Runs deleteDummyMarksForBlock_ across all 15 Blocks in one execution - cheap (2 Sheets API calls per Class sheet, no per-row deletes), so unlike the generator this shouldn't need per-Block chunking for execution-time reasons. */
 function deleteDummyMarksAllBlocks() {
+  requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.forEach(block => deleteDummyMarksForBlock_(block));
   Logger.log('All 15 Blocks: dummy-data deletion complete.');
 }
@@ -504,6 +505,7 @@ function clearDummyGenDoneForBlock_(block) {
  * for that specific Block by hand.
  */
 function startDummyDataRegeneration() {
+  requireEditorContext_();
   ensureDummyAutoResumeTrigger_();
   deleteDummyMarksAllBlocks();
   generateDummyMarksAllBlocksAutoResume(); // do the first chunk right now instead of waiting for the first scheduled tick
@@ -534,12 +536,14 @@ function startDummyDataRegeneration() {
  * its own subsequent firings, fully independently of this one.
  */
 function regenerateDummyDataThenRollups() {
+  requireEditorContext_();
   PropertiesService.getScriptProperties().setProperty(CHAIN_ROLLUPS_AFTER_DUMMY_GEN_PROP_, '1');
   startDummyDataRegeneration();
 }
 
 /** Cancels an in-progress auto-resume run (e.g. if you want to stop early) - run this from the editor. Whichever Blocks already finished regenerating stay as they are; re-run startDummyDataRegeneration() to pick up again later (it re-deletes first, so don't use this mid-way through if you want to KEEP the partial progress - just let it keep running instead, or re-run generateDummyMarksAllBlocksAutoResume() manually without deleting). */
 function stopDummyDataRegeneration() {
+  requireEditorContext_();
   removeDummyAutoResumeTrigger_();
   Logger.log('Auto-resume trigger removed. Any already-regenerated Blocks are unaffected.');
 }
@@ -666,7 +670,7 @@ function deleteDummyMarksExceptBanikhet_() {
 }
 
 /** Runnable wrapper - Apps Script's editor Run dropdown hides any function whose name ends in "_", so this is the one to actually select/run. */
-function runDeleteDummyMarksExceptBanikhet() { deleteDummyMarksExceptBanikhet_(); }
+function runDeleteDummyMarksExceptBanikhet() { requireEditorContext_(); deleteDummyMarksExceptBanikhet_(); }
 
 /**
  * Run this ONCE after deleteDummyMarksExceptBanikhet_() has confirmed every
@@ -685,4 +689,4 @@ function resumeDummyGenerationAfterCleanup_() {
 }
 
 /** Runnable wrapper - Apps Script's editor Run dropdown hides any function whose name ends in "_", so this is the one to actually select/run. */
-function runResumeDummyGenerationAfterCleanup() { resumeDummyGenerationAfterCleanup_(); }
+function runResumeDummyGenerationAfterCleanup() { requireEditorContext_(); resumeDummyGenerationAfterCleanup_(); }

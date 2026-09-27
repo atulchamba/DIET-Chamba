@@ -2956,18 +2956,21 @@ function removeConsolidatedTablesBuildTrigger_() {
  * automatic per-Block one, is ever needed).
  */
 function startConsolidatedTablesBuild() {
+  requireEditorContext_();
   ensureConsolidatedTablesBuildTrigger_();
   buildAllConsolidatedTablesAutoResume();
 }
 
 /** Manual override: removes the trigger, stopping BOTH an in-progress initial rollout AND the ongoing self-heal loop that otherwise auto-rebuilds a Block after every marks save (markConsolidatedTablesDirtyForBlock_, above) - run this from the editor if you need to pause it for some reason. Already-built Blocks are unaffected. markConsolidatedTablesDirtyForBlock_ re-installs the trigger the very next time ANY Block's marks are saved, same as startConsolidatedTablesBuild() does manually - this is a pause, not a permanent opt-out. */
 function stopConsolidatedTablesBuild() {
+  requireEditorContext_();
   removeConsolidatedTablesBuildTrigger_();
   Logger.log('Consolidated tables build trigger removed.');
 }
 
 /** Clears every Block's "done" flag so the NEXT startConsolidatedTablesBuild() run rebuilds every table from scratch - run this before re-running after a Class gains/loses its Marks sheet entirely. Each sheet is still fully cleared and rewritten in place as its Block is redone (same as every buildXConsolidatedTablesForBlock_ above), so this never leaves stale/duplicate columns behind. */
 function resetConsolidatedTablesBuild() {
+  requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.forEach(function (block) { resetConsolidatedTablesBuildForBlock_(block); }); // GenerateDummyMarks.gs; this file, above - clears both the per-sheet AND whole-Block flags
   Logger.log('Consolidated tables build flags cleared for all Blocks - run startConsolidatedTablesBuild() to rebuild.');
 }
@@ -3179,6 +3182,7 @@ function getSchoolBlockDistrictBenchmark(email, emailToken, whatsappToken, schoo
  * Safe to delete once run - it's not needed again after this.
  */
 function forceRefreshSkippedRollups() {
+  requireEditorContext_();
   [
     { schoolCode: '2010802403', classNum: '11' },
     { schoolCode: '2010802602', classNum: '12' }
