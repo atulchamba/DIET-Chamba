@@ -210,7 +210,8 @@ from what's actually in the sheet; corrected in place._
 - Google Drive — PICTURE-type uploads and each survey's `Responses_<SurveyID>`
   spreadsheet both go in `All Purpose Google Form/Survey Data of All Purpose Google
   Form/<SurveyID>/` (`getSurveyDataFolder_`, SurveysCode.js). Photo filename:
-  `yyyyMMdd_HHmmss-SchoolCode-SchoolName-ResponderName.ext` (`buildPhotoFileName_`).
+  `yyyyMMdd_HHmmss-SchoolCode-SchoolName-ResponderName-Q#.ext`, where Q# is the
+  question's position in the survey, not its QuestionID (`buildPhotoFileName_`).
   Photos uploaded before 2026-09-27 stay in the old `My Drive/Survey Photos/<SurveyID>/`.
 - MailApp / Block mail relay architecture — distributes Gmail OTP quota across
   Block-owned Google accounts (central app + per-Block relay projects via

@@ -699,9 +699,10 @@ function getResponderHomeLocation(email, emailToken) {
  * Responses_<SurveyID> spreadsheet lives in), named by buildPhotoFileName_,
  * and returns its URL, which is what actually gets stored in the response
  * row (not the image data itself). `location` is the School picked on the
- * form ({ schoolCode, schoolName }), used only for the file name.
+ * form ({ schoolCode, schoolName }) and `questionId` the PICTURE question
+ * being answered - both used only for the file name.
  */
-function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, emailToken, whatsappSessionToken, location) {
+function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, emailToken, whatsappSessionToken, location, questionId) {
   try {
     // Same verification submitSurveyResponse requires - without it anyone
     // could write files into the deploying account's Drive.
@@ -710,7 +711,13 @@ function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, em
     }
     if (!base64Data) return { status: 'error', message: 'No image data received.' };
     // surveyId becomes a Drive folder name below - only ever a real survey's.
-    if (!surveyId || !getSurveyDefinition(surveyId).found) return { status: 'error', message: 'Data collection not found.' };
+    const def = surveyId ? getSurveyDefinition(surveyId) : null;
+    if (!def || !def.found) return { status: 'error', message: 'Data collection not found.' };
+    // "Q<n>" = the question's position in the survey (questions are sorted
+    // by Order), not its QuestionID - auto-assigned IDs stop matching the
+    // on-form order once questions are reordered or deleted.
+    const qIndex = def.questions.findIndex(q => q.questionId === String(questionId || '').trim());
+    const questionLabel = qIndex === -1 ? '' : 'Q' + (qIndex + 1);
 
     const sizeBytes = Math.ceil(base64Data.length * 3 / 4); // rough base64 -> bytes estimate
     if (sizeBytes > CONFIG.PHOTO_UPLOAD.MAX_FILE_SIZE_BYTES) {
@@ -719,7 +726,7 @@ function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, em
 
     const folder = getSurveyDataFolder_(surveyId);
     const decoded = Utilities.base64Decode(base64Data);
-    const blob = Utilities.newBlob(decoded, mimeType || 'image/jpeg', buildPhotoFileName_(email, location, filename, mimeType));
+    const blob = Utilities.newBlob(decoded, mimeType || 'image/jpeg', buildPhotoFileName_(email, location, filename, mimeType, questionLabel));
     const file = folder.createFile(blob);
 
     return { status: 'success', url: file.getUrl() };
@@ -730,14 +737,15 @@ function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, em
 }
 
 /**
- * "<Timestamp>-<School Code>-<School Name>-<Responder Name>.<ext>", e.g.
- * "20260927_104512-2011302101-GCPS SEI KOTHI-Sanjeev Gupta.jpg". The School
- * is the one picked on the form; if the survey has no location picker (or
- * none was picked), the responder's own School from Responders
- * (getResponderIdentitySummary_, Utilities.js). Missing pieces are left out
+ * "<Timestamp>-<School Code>-<School Name>-<Responder Name>-<Q#>.<ext>", e.g.
+ * "20260927_104512-2011302101-GCPS SEI KOTHI-Sanjeev Gupta-Q3.jpg". The
+ * School is the one picked on the form; if the survey has no location
+ * picker (or none was picked), the responder's own School from Responders
+ * (getResponderIdentitySummary_, Utilities.js). Q# keeps two photos from
+ * the same submission (same timestamp) apart. Missing pieces are left out
  * rather than leaving empty "--" gaps.
  */
-function buildPhotoFileName_(email, location, originalName, mimeType) {
+function buildPhotoFileName_(email, location, originalName, mimeType, questionLabel) {
   const clean = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
   const identity = getResponderIdentitySummary_(email); // null if no Responders row
   const loc = location || {};
@@ -748,7 +756,7 @@ function buildPhotoFileName_(email, location, originalName, mimeType) {
   const extMatch = String(originalName || '').match(/\.([A-Za-z0-9]{1,5})$/);
   const mimeExt = String(mimeType || '').split('/')[1];
   const ext = (extMatch ? extMatch[1] : (mimeExt && /^[a-z0-9]{1,5}$/i.test(mimeExt) ? mimeExt : 'jpg')).toLowerCase();
-  return [stamp, schoolCode, schoolName, clean(identity && identity.name)].filter(Boolean).join('-') + '.' + ext;
+  return [stamp, schoolCode, schoolName, clean(identity && identity.name), clean(questionLabel)].filter(Boolean).join('-') + '.' + ext;
 }
 
 /**
