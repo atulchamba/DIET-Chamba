@@ -84,7 +84,7 @@ function requireBuilderAccess_(email, emailToken, whatsappSessionToken) {
   if (!isEmailVerified_(email, emailToken)) {
     throw new Error('Please verify your Email ID first.');
   }
-  if (!getVerifiedWhatsAppSession_(whatsappSessionToken)) {
+  if (!getVerifiedWhatsAppSession_(whatsappSessionToken, email)) {
     throw new Error('Please verify your WhatsApp number first.');
   }
   const roles = getRolesForEmail_(email);
@@ -568,7 +568,7 @@ function saveSurveyFromBuilder(email, emailToken, whatsappSessionToken, payload)
       .forEach(rowNum => qSheet.deleteRow(rowNum));
   }
 
-  clearAllCaches(); // Utilities.gs - so the new/edited survey shows up immediately, not after up to 6 hours
+  clearAllCaches_(); // Utilities.gs - so the new/edited survey shows up immediately, not after up to 6 hours
   return { status: 'success', surveyId: surveyId, downgraded: downgraded };
 }
 
@@ -905,6 +905,6 @@ function saveExamFromBuilder(email, emailToken, whatsappSessionToken, payload) {
     sheet.getRange(2 + existingRowOffset, 1, 1, row.length).setValues([row]);
   }
 
-  clearMarksCaches(); // Markscode.gs - so the new/edited exam shows up immediately, not after the 15-minute cache
+  clearMarksCaches_(); // Markscode.gs - so the new/edited exam shows up immediately, not after the 15-minute cache
   return { status: 'success', examId: examId };
 }

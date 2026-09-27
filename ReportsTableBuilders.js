@@ -18,9 +18,10 @@
 
 // ---- DISTRICT ROLLUP BACKFILL - start/stop/reset (ReportsCode.js: startDistrictRollupBackfill's trigger, backfillDistrictRollupOneBlock_, backfillDistrictRollupForBlock_) ----
 /** Run this ONCE from the editor to start: backfills every Block's District-benchmark data, fully automatically (via a time-driven trigger), until done - no need to keep clicking Run. Already-done Blocks are skipped on a re-run - use resetDistrictRollupBackfill() below first if you want a full recompute (e.g. after a marking window closes). */
-function startDistrictRollupBackfill() {
+function startDistrictRollupBackfill() { requireEditorContext_(); return startDistrictRollupBackfill_(); } // Utilities.js - editor/menu entry point; code calls startDistrictRollupBackfill_ directly
+function startDistrictRollupBackfill_() {
   ensureDistrictRollupBackfillTrigger_();
-  backfillAllDistrictRollupsAutoResume();
+  backfillAllDistrictRollupsAutoResume_();
 }
 
 /** Cancels an in-progress backfill (e.g. to stop early) - run this from the editor. Already-backfilled Blocks are unaffected; re-run startDistrictRollupBackfill() later to continue where it left off. */
@@ -31,7 +32,8 @@ function stopDistrictRollupBackfill() {
 }
 
 /** Clears every Block's "done" flag/progress so the NEXT startDistrictRollupBackfill() run recomputes everything from scratch - run this from the editor when you want a full refresh rather than the incremental catch-up startDistrictRollupBackfill() does on its own. Does NOT clear the DistrictAverageRollup sheet's existing rows - they're simply overwritten in place as each Block is redone. */
-function resetDistrictRollupBackfill() {
+function resetDistrictRollupBackfill() { requireEditorContext_(); return resetDistrictRollupBackfill_(); } // Utilities.js - editor/menu entry point; code calls resetDistrictRollupBackfill_ directly
+function resetDistrictRollupBackfill_() {
   DUMMY_MARKS_BLOCKS_.forEach(function (block) { clearDistrictRollupBackfillDoneForBlock_(block); clearDistrictRollupBackfillProgress_(block); }); // GenerateDummyMarks.gs
   Logger.log('District rollup backfill flags cleared for all Blocks - run startDistrictRollupBackfill() to recompute.');
 }
@@ -58,7 +60,7 @@ function backfillDistrictTissa()      { requireEditorContext_(); backfillDistric
 function startRichRollupBackfill() {
   requireEditorContext_();
   ensureRichRollupBackfillTrigger_();
-  backfillAllRichRollupsAutoResume();
+  backfillAllRichRollupsAutoResume_();
 }
 
 /** Cancels an in-progress backfill - run this from the editor. */
@@ -237,9 +239,10 @@ function buildAllConsolidatedTablesTissa()      { requireEditorContext_(); build
 
 // ---- MARKS ROLLUP (per-School-Class) BACKFILL - start/stop/reset + one-Block-at-a-time wrappers (call backfillMarksRollupForBlock_, ReportsCode.js) ----
 /** Run this ONCE from the editor to start: backfills every Block's rollup data, fully automatically (via a time-driven trigger), until done - no need to keep clicking Run. Safe to run again later (e.g. after real data changes) - already-done Blocks are skipped, not recomputed, unless you clear their flags first (see the Script Properties ROLLUP_BACKFILL_DONE_* / stopMarksRollupBackfill below). */
-function startMarksRollupBackfill() {
+function startMarksRollupBackfill() { requireEditorContext_(); return startMarksRollupBackfill_(); } // Utilities.js - editor/menu entry point; code calls startMarksRollupBackfill_ directly
+function startMarksRollupBackfill_() {
   ensureRollupBackfillTrigger_();
-  backfillAllMarksRollupsAutoResume();
+  backfillAllMarksRollupsAutoResume_();
 }
 
 /** Cancels an in-progress backfill (e.g. to stop early) - run this from the editor. Already-backfilled Blocks/Schools are unaffected; re-run startMarksRollupBackfill() later to continue where it left off. */
@@ -264,7 +267,8 @@ function stopMarksRollupBackfill() {
  * themselves - each row is simply overwritten in place with the current
  * schema version as its Block is redone.
  */
-function resetMarksRollupBackfill() {
+function resetMarksRollupBackfill() { requireEditorContext_(); return resetMarksRollupBackfill_(); } // Utilities.js - editor/menu entry point; code calls resetMarksRollupBackfill_ directly
+function resetMarksRollupBackfill_() {
   const props = PropertiesService.getScriptProperties();
   DUMMY_MARKS_BLOCKS_.forEach(function (block) { clearRollupBackfillProgress_(block); props.deleteProperty(rollupBackfillDoneKey_(block)); }); // GenerateDummyMarks.gs
   Logger.log('Marks rollup backfill flags cleared for all Blocks - run startMarksRollupBackfill() to recompute every row under the current schema version.');

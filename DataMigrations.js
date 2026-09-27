@@ -557,7 +557,7 @@ function renamePrePrimaryClassesInSubjectsSheet() {
       Logger.log('Row ' + (r + 1) + ': Classes "' + raw + '" -> "' + renamed.join(';') + '"');
     }
   }
-  clearMarksCaches(); // Markscode.gs - Subjects sheet is cached (getAllSubjectsRaw_); without this, reports keep reading the pre-fix cached copy until it naturally expires
+  clearMarksCaches_(); // Markscode.gs - Subjects sheet is cached (getAllSubjectsRaw_); without this, reports keep reading the pre-fix cached copy until it naturally expires
   Logger.log('renamePrePrimaryClassesInSubjectsSheet: done (' + changedRows + ' row(s) updated).');
 }
 
@@ -1550,7 +1550,8 @@ function deleteOrphanedSubjectColumnsInBudgeted_(ss, label, validNames, deadline
  * generateDummyMarksAllBlocksAutoResume, GenerateDummyMarks.gs) against a
  * manual run coinciding with a scheduled trigger firing.
  */
-function deleteOrphanedSubjectColumnsAutoResume() {
+function deleteOrphanedSubjectColumnsAutoResume(e) { requireTriggerOrEditor_(e); return deleteOrphanedSubjectColumnsAutoResume_(); } // Utilities.js - trigger handler; code calls deleteOrphanedSubjectColumnsAutoResume_ directly
+function deleteOrphanedSubjectColumnsAutoResume_() {
   ensureOrphanColsAutoResumeTrigger_();
   const lockKey = 'ORPHAN_COLS_AUTO_RESUME_LOCK'; // Utilities.gs tryAcquirePropertyLock_/releasePropertyLock_
   if (!tryAcquirePropertyLock_(lockKey, 6.5 * 60 * 1000)) {
@@ -1616,7 +1617,7 @@ function startOrphanedSubjectColumnsCleanup() {
   requireEditorContext_();
   DUMMY_MARKS_BLOCKS_.concat(['CENTRAL']).forEach(b => clearOrphanColsDoneForBlock_(b)); // GenerateDummyMarks.gs; this file, above
   ensureOrphanColsAutoResumeTrigger_();
-  deleteOrphanedSubjectColumnsAutoResume(); // do the first chunk right now instead of waiting for the first scheduled tick
+  deleteOrphanedSubjectColumnsAutoResume_(); // do the first chunk right now instead of waiting for the first scheduled tick
 }
 
 /** Cancels an in-progress auto-resume run - run this from the editor if you want to stop early. Whichever Blocks already finished stay finished; re-run startOrphanedSubjectColumnsCleanup() to do a fresh full sweep again later, or deleteOrphanedSubjectColumnsAutoResume() to resume this same in-progress sweep without resetting "done" flags. */

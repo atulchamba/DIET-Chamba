@@ -140,6 +140,21 @@ from what's actually in the sheet; corrected in place._
 
 ## Key Learnings & Principles
 
+- **Every function without a trailing `_` is public.** The web app is
+  `ANYONE_ANONYMOUS` and executes as the deployer, so anyone can call any such
+  function through `google.script.run` (found 2026-09-27: `mintTestLogin`
+  handed out Super User logins). Rules:
+  - Client endpoints check the caller's email + WhatsApp tokens
+    (`requireVerifiedScope_`, `requireBuilderAccess_`, `requireVerifierAccess_`).
+    A WhatsApp session only counts for the email it was issued to.
+  - Editor/menu-only functions call `requireEditorContext_()` (Utilities.js)
+    first.
+  - Time-driven trigger handlers take `(e)` and call
+    `requireTriggerOrEditor_(e)`. Code that needs their work calls the `_`
+    twin directly (e.g. `backfillAllMarksRollupsAutoResume_`), never the
+    public name, or it throws inside another trigger.
+  - Cache clears follow the same split: code calls `clearAllCaches_()`,
+    `clearMarksCaches_()`, etc.
 - **Header precision is critical.** A trailing space on `"WhatsAppNumber "` and a
   leading space on `" Block"` in the Responders sheet once broke all WhatsApp
   verification. Treat headers as exact strings — never assume trimming.

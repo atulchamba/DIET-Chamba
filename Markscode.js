@@ -656,7 +656,7 @@ function requireVerifiedScope_(email, emailToken, whatsappToken) {
   if (!isEmailVerified_(email, emailToken)) {
     throw new Error('Please verify your Email ID first.');
   }
-  const waSession = getVerifiedWhatsAppSession_(whatsappToken);
+  const waSession = getVerifiedWhatsAppSession_(whatsappToken, email);
   if (!waSession) {
     // Diagnostic detail on WHY, since this same generic message can mean
     // several different underlying causes - "never verified this session",
@@ -671,7 +671,9 @@ function requireVerifiedScope_(email, emailToken, whatsappToken) {
       detail = 'no session found in cache for this token (expired, or never created)';
     } else {
       const session = JSON.parse(raw);
-      detail = 'session found but status is "' + session.status + '", not "verified"';
+      detail = session.status !== 'verified'
+        ? 'session found but status is "' + session.status + '", not "verified"'
+        : 'session belongs to a different email'; // getVerifiedWhatsAppSession_, Auth.js
     }
     throw new Error('Please verify your WhatsApp number first. (' + detail + ')');
   }
@@ -1076,7 +1078,7 @@ function migrateExamRestrictionColumnsPrompt_() {
     migrated.push(dim);
   });
 
-  if (migrated.length) clearMarksCaches(); // so getActiveExams re-reads the new column layout immediately, not the cached old one
+  if (migrated.length) clearMarksCaches_(); // so getActiveExams re-reads the new column layout immediately, not the cached old one
   ui.alert('Migrate Exam Restriction Columns',
     (migrated.length ? 'Migrated: ' + migrated.join(', ') + '\n' : 'Nothing to migrate.\n') +
     (skipped.length ? 'Skipped: ' + skipped.join(', ') : ''),
@@ -1672,7 +1674,7 @@ function keepMarksSessionAlive(email, emailToken, whatsappToken) {
   const emailOk = isEmailVerified_(email, emailToken);
   if (emailOk) cache.put('email_verified_token_' + emailToken, addr, CONFIG.EMAIL_OTP.VERIFIED_TOKEN_TTL_SECONDS);
 
-  const session = getVerifiedWhatsAppSession_(whatsappToken);
+  const session = getVerifiedWhatsAppSession_(whatsappToken, emailOk ? email : '');
   if (session) cache.put('session_' + whatsappToken, JSON.stringify(session), CONFIG.WHATSAPP_OTP.SESSION_EXPIRY_MINUTES * 60);
 
   return { emailValid: emailOk, waValid: !!session };
@@ -1717,7 +1719,8 @@ function getBlockDataMap_() {
 }
 
 /** Run from the editor's function dropdown after adding/editing a BlockDataSheets row, for an instant refresh instead of waiting out the 30-minute cache. */
-function clearBlockDataCache() {
+function clearBlockDataCache() { requireEditorContext_(); return clearBlockDataCache_(); } // Utilities.js - editor/menu entry point; code calls clearBlockDataCache_ directly
+function clearBlockDataCache_() {
   CacheService.getScriptCache().remove('block_data_map_v1');
   Logger.log('Block data spreadsheet map cache cleared - next Students/Marks read will re-read BlockDataSheets fresh.');
 }
@@ -1984,6 +1987,14 @@ function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, s
   const scope = requireVerifiedScope_(email, emailToken, whatsappToken);
   // Same check as getMarksGrid's entry point - see its comment.
   if (!isValidClassNum_(classNum)) return { status: 'error', message: 'Invalid class: "' + classNum + '" (must be 1-' + MARKS_CONFIG.MAX_CLASS + ').' };
+  // Class-level entry right, checked before anything below creates the
+  // marks sheet/roster rows or writes Roll Numbers (which have no subject,
+  // so the per-edit canEnter_ check further down never covers them). Every
+  // subject-level pass of canEnter_ below implies this one, so it can't
+  // reject a save that would otherwise have been allowed.
+  if (!canEnter_(scope, schoolCode, classNum, null, null)) {
+    return { status: 'error', message: 'You are not authorised to enter marks for this class at this school.' };
+  }
 
   const exam = getActiveExams().find(x => x.examId === examId);
   if (!exam) return { status: 'error', message: 'Exam not found or not active.' };
@@ -2275,7 +2286,8 @@ function updateStudentRollNumbersInStudentsSheet_(schoolCode, rollNumberById) {
  * inert in cache until they naturally expire on their own TTL - harmless,
  * nothing will ever read them again).
  */
-function clearMarksCaches() {
+function clearMarksCaches() { requireEditorContext_(); return clearMarksCaches_(); } // Utilities.js - editor/menu entry point; code calls clearMarksCaches_ directly
+function clearMarksCaches_() {
   bumpMarksCacheEpoch_();
   Logger.log('Marks caches invalidated (epoch now ' + marksCacheEpoch_() + '). Every school/email will be freshly re-read on next use.');
 }

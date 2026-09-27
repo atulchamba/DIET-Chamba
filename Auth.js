@@ -94,7 +94,8 @@ function getBlockRelayMap_() {
 }
 
 /** Run from the editor's function dropdown after adding/editing a BlockMailRelays row, for an instant refresh instead of waiting out the 30-minute cache. */
-function clearBlockRelayCache() {
+function clearBlockRelayCache() { requireEditorContext_(); return clearBlockRelayCache_(); } // Utilities.js - editor/menu entry point; code calls clearBlockRelayCache_ directly
+function clearBlockRelayCache_() {
   CacheService.getScriptCache().remove('block_relay_map_v1');
   Logger.log('Block relay map cache cleared - next email send will re-read BlockMailRelays fresh.');
 }
@@ -283,8 +284,8 @@ function verifyContinueToken(continueToken) {
   const emailToken = Utilities.getUuid();
   cache.put('email_verified_token_' + emailToken, email, CONFIG.EMAIL_OTP.VERIFIED_TOKEN_TTL_SECONDS);
 
-  const waToken = Utilities.getUuid().split('-')[0].toUpperCase();
-  cache.put('session_' + waToken, JSON.stringify({ status: 'verified', phone: normalizePhone_(data.phone) }), CONFIG.WHATSAPP_OTP.SESSION_EXPIRY_MINUTES * 60);
+  const waToken = Utilities.getUuid();
+  cache.put('session_' + waToken, JSON.stringify({ status: 'verified', phone: normalizePhone_(data.phone), email: email }), CONFIG.WHATSAPP_OTP.SESSION_EXPIRY_MINUTES * 60);
 
   // prefill is present on a "register <code> <name> <email>" link
   // (handleRegisterKeyword_) or an "Edit My Profile" link
@@ -366,7 +367,7 @@ function issueDeviceToken(email, emailVerifyToken, whatsappSessionToken) {
   if (!isEmailVerified_(addr, emailVerifyToken)) {
     return { status: 'error', message: 'Email not verified.' };
   }
-  const waSession = getVerifiedWhatsAppSession_(whatsappSessionToken);
+  const waSession = getVerifiedWhatsAppSession_(whatsappSessionToken, addr);
   if (!waSession) {
     return { status: 'error', message: 'WhatsApp not verified.' };
   }
@@ -417,8 +418,8 @@ function verifyDeviceToken(token) {
   const emailToken = Utilities.getUuid();
   CacheService.getScriptCache().put('email_verified_token_' + emailToken, email, CONFIG.EMAIL_OTP.VERIFIED_TOKEN_TTL_SECONDS);
 
-  const waToken = Utilities.getUuid().split('-')[0].toUpperCase();
-  CacheService.getScriptCache().put('session_' + waToken, JSON.stringify({ status: 'verified', phone: phone }), CONFIG.WHATSAPP_OTP.SESSION_EXPIRY_MINUTES * 60);
+  const waToken = Utilities.getUuid();
+  CacheService.getScriptCache().put('session_' + waToken, JSON.stringify({ status: 'verified', phone: phone, email: email }), CONFIG.WHATSAPP_OTP.SESSION_EXPIRY_MINUTES * 60);
 
   return { valid: true, email: email, emailToken: emailToken, waToken: waToken, roles: getRolesForEmail_(email), identity: getResponderIdentitySummary_(email) };
 }
@@ -447,7 +448,8 @@ function forgetDeviceToken(token) {
  * dropdown, or wire to a daily time-driven trigger if you'd rather it run
  * automatically.
  */
-function cleanupExpiredDeviceTokens() {
+function cleanupExpiredDeviceTokens(e) { requireTriggerOrEditor_(e); return cleanupExpiredDeviceTokens_(); } // Utilities.js - trigger handler; code calls cleanupExpiredDeviceTokens_ directly
+function cleanupExpiredDeviceTokens_() {
   const sheet = getOrCreateDeviceTokensSheet_();
   const values = sheet.getDataRange().getValues();
   const idxExpires = values[0].indexOf('Expires At');
@@ -624,12 +626,30 @@ function getBusinessNumber() {
   return getWhatsAppProps_().integratedNumber || '';
 }
 
-function getVerifiedWhatsAppSession_(token) {
+/**
+ * Returns the verified WhatsApp session for this token, or null. Every
+ * session carries the email it was issued for (verifyContinueToken/
+ * verifyDeviceToken), and a session only counts for THAT email - otherwise
+ * any live session would pass alongside anyone else's email token. A
+ * session issued before this binding existed has no email yet; it's bound
+ * to the first verified email that uses it, then treated like any other.
+ * Callers must check isEmailVerified_ for the same email first.
+ */
+function getVerifiedWhatsAppSession_(token, email) {
   if (!token) return null;
-  const raw = CacheService.getScriptCache().get('session_' + token);
+  const cache = CacheService.getScriptCache();
+  const raw = cache.get('session_' + token);
   if (!raw) return null;
   const session = JSON.parse(raw);
-  return session.status === 'verified' ? session : null;
+  if (session.status !== 'verified') return null;
+  const addr = String(email || '').trim().toLowerCase();
+  if (!addr) return null;
+  if (session.email && session.email !== addr) return null;
+  if (!session.email) {
+    session.email = addr;
+    cache.put('session_' + token, JSON.stringify(session), CONFIG.WHATSAPP_OTP.SESSION_EXPIRY_MINUTES * 60);
+  }
+  return session;
 }
 
 /**
@@ -1113,6 +1133,18 @@ function handleEditProfileTap_(phone) {
 // ============================================================
 
 /**
+ * The Survey Creator/Super User gate for the WhatsApp Admin Menu, as a
+ * yes/no - doPost runs it before EVERY "admin_" row tap and every reply to
+ * an admin prompt, since each is its own webhook call and the individual
+ * handlers (handleAdminClearCache_, handleAdminTextInput_, ...) don't
+ * re-check it themselves.
+ */
+function isAdminPhone_(phone) {
+  const matched = getWhatsAppNumberMap_()[normalizePhone_(phone)];
+  return !!(matched && !matched.ambiguous && matchesRole_(['Survey Creator', 'Super User'], getRolesForEmail_(matched.email)));
+}
+
+/**
  * "Survey Engine Menu" tap (handleMyDataKeyword_'s menu) - sends the
  * top-level Admin Menu list. Re-checks the Survey Creator/Super User gate
  * here too (not just at the point the row was offered) since a list tap is
@@ -1219,11 +1251,11 @@ function handleAdminMoreTap_(phone) {
  */
 function handleAdminClearCache_(phone, which) {
   const actions = {
-    all: { run: () => { clearAllCaches(); clearMarksCaches(); try { clearBlockDataCache(); } catch (e) {} try { clearBlockRelayCache(); } catch (e) {} }, label: 'All caches' },
-    surveys: { run: clearAllCaches, label: 'Data Collections/Questions/Options cache' },
-    marks: { run: clearMarksCaches, label: 'Marks Collection cache' },
-    blockdata: { run: clearBlockDataCache, label: 'BlockDataSheets cache' },
-    relay: { run: clearBlockRelayCache, label: 'BlockMailRelays cache' }
+    all: { run: () => { clearAllCaches_(); clearMarksCaches_(); try { clearBlockDataCache_(); } catch (e) {} try { clearBlockRelayCache_(); } catch (e) {} }, label: 'All caches' },
+    surveys: { run: clearAllCaches_, label: 'Data Collections/Questions/Options cache' },
+    marks: { run: clearMarksCaches_, label: 'Marks Collection cache' },
+    blockdata: { run: clearBlockDataCache_, label: 'BlockDataSheets cache' },
+    relay: { run: clearBlockRelayCache_, label: 'BlockMailRelays cache' }
   };
   const action = actions[which];
   action.run();
@@ -1630,8 +1662,8 @@ function confirmEmailChange_(token) {
   matchingRowNums.forEach(rowNum => sheet.getRange(rowNum, idxEmail + 1).setValue(newEmail));
   cache.remove(key);
   PropertiesService.getScriptProperties().deleteProperty(propsKey);
-  clearAllCaches(); // Utilities.gs
-  clearMarksCaches(); // Markscode.gs - same reasoning as mintTestLogin's own post-write cache clear
+  clearAllCaches_(); // Utilities.gs
+  clearMarksCaches_(); // Markscode.gs - same reasoning as mintTestLogin's own post-write cache clear
   logActivity_(ACTIVITY_TYPES.EMAIL_CHANGE_CONFIRMED, { email: newEmail, details: 'Changed from ' + oldEmail + ' to ' + newEmail }); // Utilities.gs
 
   return { ok: true, message: 'Your email has been updated to ' + newEmail + '. You can message "ConnectDIETChamba" from WhatsApp any time using your new email on file.' };
@@ -1786,6 +1818,10 @@ function doPost(e) {
       // below since these carry a dynamic suffix.
       if (id.indexOf('sv:') === 0) return handleSurveyLinkTap_(interactive.phone, id.slice(3));
       if (id.indexOf('ex:') === 0) return handleExamLinkTap_(interactive.phone, id.slice(3));
+      if (id.indexOf('admin_') === 0 && !isAdminPhone_(interactive.phone)) {
+        sendSessionMessage_(interactive.phone, 'Sorry, we could not confirm your account just now. Please message "ConnectDIETChamba" again.');
+        return jsonOut_({ ok: true, note: 'admin row tap: not authorized' });
+      }
       switch (id) {
         case 'register': return promptForRegisterInput_(interactive.phone);
         case 'changeemail': return promptForChangeEmailInput_(interactive.phone);
@@ -1846,7 +1882,10 @@ function doPost(e) {
       if (awaiting === 'changeemail') return handleChangeEmailKeyword_(parsed.phone, parsed.text.trim());
       // Admin Menu prompts (promptForAdminTextInput_) - each `awaiting`
       // value is one of the ids set there, routed to its own handler here.
-      if (awaiting.indexOf('admin_') === 0) return handleAdminTextInput_(parsed.phone, awaiting, parsed.text.trim());
+      if (awaiting.indexOf('admin_') === 0) {
+        if (!isAdminPhone_(parsed.phone)) return jsonOut_({ ok: true, note: 'admin text input: not authorized' });
+        return handleAdminTextInput_(parsed.phone, awaiting, parsed.text.trim());
+      }
     }
 
     // "ConnectDIETChamba" is the ONLY entry point for both apps - no web app
@@ -2093,8 +2132,8 @@ function mintTestLogin(designation, role, classes, schoolCode, app, surveyId) {
   setCell_(idxClasses, classes.join(';')); // same semicolon convention parseResponderRoleList_ (Utilities.gs) expects
   if (idxBlock !== -1) sheet.getRange(rowNum, idxBlock + 1).setValue(block);
 
-  clearAllCaches(); // Utilities.gs
-  clearMarksCaches(); // Markscode.gs - see approveRegistration_'s comment (RegisterCode.gs) for why both are needed, not just one
+  clearAllCaches_(); // Utilities.gs
+  clearMarksCaches_(); // Markscode.gs - see approveRegistration_'s comment (RegisterCode.gs) for why both are needed, not just one
 
   const continueToken = Utilities.getUuid();
   CacheService.getScriptCache().put(

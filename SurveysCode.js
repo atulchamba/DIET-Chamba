@@ -697,8 +697,13 @@ function getResponderHomeLocation(email, emailToken) {
  * returns its URL, which is what actually gets stored in the response row
  * (not the image data itself).
  */
-function uploadQuestionImage(base64Data, mimeType, filename, surveyId) {
+function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, emailToken, whatsappSessionToken) {
   try {
+    // Same verification submitSurveyResponse requires - without it anyone
+    // could write files into the deploying account's Drive.
+    if (!isEmailVerified_(email, emailToken) || !getVerifiedWhatsAppSession_(whatsappSessionToken, email)) {
+      return { status: 'error', message: 'Please verify your Email ID and WhatsApp number before uploading.' };
+    }
     if (!base64Data) return { status: 'error', message: 'No image data received.' };
 
     const sizeBytes = Math.ceil(base64Data.length * 3 / 4); // rough base64 -> bytes estimate
@@ -779,7 +784,7 @@ function submitSurveyResponse(payload) {
   if (!isEmailVerified_(payload.responder.email, payload.responder.emailVerifyToken)) {
     return { status: 'error', message: 'Please verify your Email ID before submitting.' };
   }
-  const whatsappSession = getVerifiedWhatsAppSession_(payload.responder.whatsappSessionToken);
+  const whatsappSession = getVerifiedWhatsAppSession_(payload.responder.whatsappSessionToken, payload.responder.email);
   if (!whatsappSession) {
     return { status: 'error', message: 'Please verify your WhatsApp number before submitting.' };
   }
@@ -1128,7 +1133,7 @@ function submitSurveyResponse(payload) {
  */
 function checkAlreadyResponded(surveyId, email, emailToken, whatsappSessionToken) {
   if (!isEmailVerified_(email, emailToken)) return { alreadyResponded: false }; // not actually verified - let the normal flow handle it
-  const whatsappSession = getVerifiedWhatsAppSession_(whatsappSessionToken);
+  const whatsappSession = getVerifiedWhatsAppSession_(whatsappSessionToken, email);
   const whatsapp = whatsappSession ? '+' + whatsappSession.phone : '';
   return { alreadyResponded: hasAlreadyResponded_(surveyId, email, whatsapp, null) };
 }

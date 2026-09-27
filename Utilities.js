@@ -206,7 +206,7 @@ function migrateSchoolsSheetPrompt_() {
   }
 
   props.setProperty(SCHOOLS_SPREADSHEET_ID_PROPERTY_, newSpreadsheet.getId());
-  clearAllCaches();
+  clearAllCaches_();
 
   ui.alert('Migration Complete',
     'Copied ' + (originalRows - 1) + ' school row(s) to "Schools Data":\n' + newSpreadsheet.getUrl() +
@@ -803,10 +803,10 @@ function listDistinctStaffTypesPrompt_() {
  * next read for that data re-scans its sheet instead of hitting cache.
  */
 function clearEverythingFromMenu_() {
-  clearAllCaches();
-  clearMarksCaches();
-  try { clearBlockDataCache(); } catch (e) {}
-  try { clearBlockRelayCache(); } catch (e) {}
+  clearAllCaches_();
+  clearMarksCaches_();
+  try { clearBlockDataCache_(); } catch (e) {}
+  try { clearBlockRelayCache_(); } catch (e) {}
   SpreadsheetApp.getActiveSpreadsheet().toast('All caches cleared across every sheet - changes will show up immediately.', 'Done', 5);
 }
 
@@ -818,7 +818,7 @@ function clearEverythingFromMenu_() {
  * isn't just silent.
  */
 function clearAllCachesFromMenu_() {
-  clearAllCaches();
+  clearAllCaches_();
   SpreadsheetApp.getActiveSpreadsheet().toast('Data Collection/Question/Option caches cleared - changes will show up immediately.', 'Done', 5);
 }
 
@@ -828,19 +828,19 @@ function clearAllCachesFromMenu_() {
  * Data Collection Engine > Clear Marks Collection Caches for an instant refresh.
  */
 function clearMarksCachesFromMenu_() {
-  clearMarksCaches();
+  clearMarksCaches_();
   SpreadsheetApp.getActiveSpreadsheet().toast('Marks Collection caches cleared - changes will show up immediately.', 'Done', 5);
 }
 
 /** Menu wrapper around clearBlockDataCache() (defined in MarksCode.gs) - after editing BlockDataSheets, click this for an instant refresh instead of waiting out the 30-minute cache. */
 function clearBlockDataCacheFromMenu_() {
-  clearBlockDataCache();
+  clearBlockDataCache_();
   SpreadsheetApp.getActiveSpreadsheet().toast('BlockDataSheets cache cleared - changes will show up immediately.', 'Done', 5);
 }
 
 /** Menu wrapper around clearBlockRelayCache() - after editing BlockMailRelays, click this for an instant refresh instead of waiting out the 30-minute cache. */
 function clearBlockRelayCacheFromMenu_() {
-  clearBlockRelayCache();
+  clearBlockRelayCache_();
   SpreadsheetApp.getActiveSpreadsheet().toast('BlockMailRelays cache cleared - changes will show up immediately.', 'Done', 5);
 }
 
@@ -891,7 +891,8 @@ function clearRegisterRateLimitPrompt_() {
 // CACHE INVALIDATION
 // ============================================================
 
-function clearAllCaches() {
+function clearAllCaches() { requireEditorContext_(); return clearAllCaches_(); } // Utilities.js - editor/menu entry point; code calls clearAllCaches_ directly
+function clearAllCaches_() {
   const cache = CacheService.getScriptCache();
   cache.remove('schools_data_v1');
   cache.remove('email_role_map_v1');
@@ -988,6 +989,21 @@ function requireEditorContext_() {
   if (!active || active !== effective) {
     throw new Error('This function can only be run from the Apps Script editor or the spreadsheet menu.');
   }
+}
+
+/**
+ * Guard for time-driven trigger handlers, which must stay callable by name
+ * (ScriptApp.newTrigger) and therefore can't end in "_". A real trigger
+ * run passes an event object whose triggerUid matches one of this
+ * project's own triggers; anything else (e.g. an anonymous
+ * google.script.run call) must pass requireEditorContext_ instead. Code
+ * that needs the handler's work from inside another trigger calls the
+ * handler's "_" twin directly, not the public handler.
+ */
+function requireTriggerOrEditor_(e) {
+  const uid = e && e.triggerUid ? String(e.triggerUid) : '';
+  if (uid && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === uid)) return;
+  requireEditorContext_();
 }
 
 /**

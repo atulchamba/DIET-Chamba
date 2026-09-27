@@ -196,7 +196,7 @@ function setupRegisterSurvey_() {
   });
 
   syncRegisterCheckboxOptions_();
-  clearAllCaches(); // Utilities.gs
+  clearAllCaches_(); // Utilities.gs
 
   ui.alert('Done', '"Finish Registering" data collection is set up (or already was), and its Designation/Role/Subjects/Classes choices are synced from StaffTypeApprover and Subjects - check the Surveys/Questions sheets, or open it in Builder to review/edit it like any other data collection.', ui.ButtonSet.OK);
 }
@@ -572,7 +572,7 @@ function migrateTeachersSheetPrompt_() {
   }
 
   props.setProperty(TEACHERS_SPREADSHEET_ID_PROPERTY_, newSpreadsheet.getId());
-  clearAllCaches(); // Utilities.gs
+  clearAllCaches_(); // Utilities.gs
 
   ui.alert('Migration Complete',
     'Copied ' + (originalRows - 1) + ' data row(s) to "Teachers Data":\n' + newSpreadsheet.getUrl() +
@@ -1456,8 +1456,8 @@ function approveRegistration_(row, headers, verifierEmail, verifiedAt, finalDesi
   setIfPresent_('Verified At', verifiedAt || new Date());
 
   sheet.appendRow(newRow);
-  clearAllCaches(); // Utilities.gs - Survey Engine caches (email_role_map_v1, etc.)
-  clearMarksCaches(); // Markscode.gs - bumps the epoch getRoleScope_ is keyed on. Needed
+  clearAllCaches_(); // Utilities.gs - Survey Engine caches (email_role_map_v1, etc.)
+  clearMarksCaches_(); // Markscode.gs - bumps the epoch getRoleScope_ is keyed on. Needed
   // specifically because this person's email almost certainly already has a
   // CACHED "no role" getRoleScope_ result sitting there from before approval -
   // just reaching "Finish Registering" requires verifying email+WhatsApp,
@@ -1565,8 +1565,8 @@ function applyProfileEditSafeFields_(email, fields) {
   setCell_('Sub_Taught', fields.subjects);
   setCell_('Assigned Classes', fields.classes);
 
-  clearAllCaches(); // Utilities.gs
-  clearMarksCaches(); // Markscode.gs
+  clearAllCaches_(); // Utilities.gs
+  clearMarksCaches_(); // Markscode.gs
   logActivity_(ACTIVITY_TYPES.PROFILE_EDIT_AUTO_APPLIED, { email: normEmail, details: 'Name/Subjects/Classes updated' }); // Utilities.gs
 }
 
@@ -1640,8 +1640,8 @@ function applyProfileEditApproval_(row, headers, verifierEmail, verifiedAt, fina
   setCell_('Verified By', verifierEmail);
   setCell_('Verified At', verifiedAt || new Date());
 
-  clearAllCaches(); // Utilities.gs - Survey Engine caches (email_role_map_v1, etc.)
-  clearMarksCaches(); // Markscode.gs - see approveRegistration_'s own comment for why this is needed separately
+  clearAllCaches_(); // Utilities.gs - Survey Engine caches (email_role_map_v1, etc.)
+  clearMarksCaches_(); // Markscode.gs - see approveRegistration_'s own comment for why this is needed separately
 
   sendRoutedEmail_(block, email, 'Your ' + CONFIG.APP_TITLE + ' profile update is approved', // Auth.gs
     'Good news! The profile changes you submitted have been reviewed and approved.'

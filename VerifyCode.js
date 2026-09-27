@@ -52,7 +52,7 @@ function requireVerifierAccess_(email, emailToken, whatsappSessionToken) {
   if (!isEmailVerified_(email, emailToken)) {
     throw new Error('Please verify your Email ID first.');
   }
-  if (!getVerifiedWhatsAppSession_(whatsappSessionToken)) {
+  if (!getVerifiedWhatsAppSession_(whatsappSessionToken, email)) {
     throw new Error('Please verify your WhatsApp number first.');
   }
 }

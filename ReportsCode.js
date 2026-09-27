@@ -2015,7 +2015,8 @@ function backfillDistrictRollupForBlock_(block, startTime, sheet, execIndex) {
 // unrelated to a Teacher's own save, but blocking it anyway purely by
 // sharing one project-wide lock. See tryAcquirePropertyLock_'s own
 // comment for the full reasoning.
-function backfillAllDistrictRollupsAutoResume() {
+function backfillAllDistrictRollupsAutoResume(e) { requireTriggerOrEditor_(e); return backfillAllDistrictRollupsAutoResume_(); } // Utilities.js - trigger handler; code calls backfillAllDistrictRollupsAutoResume_ directly
+function backfillAllDistrictRollupsAutoResume_() {
   ensureDistrictRollupBackfillTrigger_();
   const lockKey = 'DISTRICT_ROLLUP_BACKFILL_LOCK'; // Utilities.gs tryAcquirePropertyLock_/releasePropertyLock_
   if (!tryAcquirePropertyLock_(lockKey, DISTRICT_ROLLUP_BACKFILL_TIME_BUDGET_MS_ + 60000)) { // Utilities.gs - stale threshold comfortably above this function's own time budget, well under its 10-minute trigger interval
@@ -2308,7 +2309,8 @@ function finalizeRichRollupTotals_(sheet, execIndex) {
 }
 
 /** The trigger's own entry point - same structure/reasoning as backfillAllDistrictRollupsAutoResume above (own lock key, so the two rollups never block each other, only themselves). */
-function backfillAllRichRollupsAutoResume() {
+function backfillAllRichRollupsAutoResume(e) { requireTriggerOrEditor_(e); return backfillAllRichRollupsAutoResume_(); } // Utilities.js - trigger handler; code calls backfillAllRichRollupsAutoResume_ directly
+function backfillAllRichRollupsAutoResume_() {
   ensureRichRollupBackfillTrigger_();
   const lockKey = 'RICH_ROLLUP_BACKFILL_LOCK'; // Utilities.gs tryAcquirePropertyLock_/releasePropertyLock_
   if (!tryAcquirePropertyLock_(lockKey, RICH_ROLLUP_BACKFILL_TIME_BUDGET_MS_ + 60000)) { // Utilities.gs
@@ -2958,7 +2960,7 @@ function removeConsolidatedTablesBuildTrigger_() {
 function startConsolidatedTablesBuild() {
   requireEditorContext_();
   ensureConsolidatedTablesBuildTrigger_();
-  buildAllConsolidatedTablesAutoResume();
+  buildAllConsolidatedTablesAutoResume_();
 }
 
 /** Manual override: removes the trigger, stopping BOTH an in-progress initial rollout AND the ongoing self-heal loop that otherwise auto-rebuilds a Block after every marks save (markConsolidatedTablesDirtyForBlock_, above) - run this from the editor if you need to pause it for some reason. Already-built Blocks are unaffected. markConsolidatedTablesDirtyForBlock_ re-installs the trigger the very next time ANY Block's marks are saved, same as startConsolidatedTablesBuild() does manually - this is a pause, not a permanent opt-out. */
@@ -2985,7 +2987,8 @@ function resetConsolidatedTablesBuild() {
  * entry screen" incident traced to LockService blocking unrelated
  * concurrent requests on the SAME script project).
  */
-function buildAllConsolidatedTablesAutoResume() {
+function buildAllConsolidatedTablesAutoResume(e) { requireTriggerOrEditor_(e); return buildAllConsolidatedTablesAutoResume_(); } // Utilities.js - trigger handler; code calls buildAllConsolidatedTablesAutoResume_ directly
+function buildAllConsolidatedTablesAutoResume_() {
   ensureConsolidatedTablesBuildTrigger_();
   const lockKey = 'CONSOLIDATED_TABLES_BUILD_LOCK'; // Utilities.gs tryAcquirePropertyLock_/releasePropertyLock_
   if (!tryAcquirePropertyLock_(lockKey, CONSOLIDATED_TABLES_BUILD_TIME_BUDGET_MS_ + 60000)) { // Utilities.gs - stale threshold comfortably above this function's own time budget, well under its 10-minute trigger interval
@@ -3300,7 +3303,8 @@ function backfillMarksRollupForBlock_(block, startTime) {
 // (2026-09-10, "received this message in exam data entry screen" - see the
 // matching comment on backfillAllDistrictRollupsAutoResume above for the
 // full root-cause reasoning - this was the same bug).
-function backfillAllMarksRollupsAutoResume() {
+function backfillAllMarksRollupsAutoResume(e) { requireTriggerOrEditor_(e); return backfillAllMarksRollupsAutoResume_(); } // Utilities.js - trigger handler; code calls backfillAllMarksRollupsAutoResume_ directly
+function backfillAllMarksRollupsAutoResume_() {
   ensureRollupBackfillTrigger_();
   const lockKey = 'MARKS_ROLLUP_BACKFILL_LOCK'; // Utilities.gs tryAcquirePropertyLock_/releasePropertyLock_
   if (!tryAcquirePropertyLock_(lockKey, ROLLUP_BACKFILL_TIME_BUDGET_MS_ + 60000)) { // Utilities.gs - stale threshold comfortably above this function's own time budget, well under its 10-minute trigger interval

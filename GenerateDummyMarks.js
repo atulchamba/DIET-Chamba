@@ -508,7 +508,7 @@ function startDummyDataRegeneration() {
   requireEditorContext_();
   ensureDummyAutoResumeTrigger_();
   deleteDummyMarksAllBlocks();
-  generateDummyMarksAllBlocksAutoResume(); // do the first chunk right now instead of waiting for the first scheduled tick
+  generateDummyMarksAllBlocksAutoResume_(); // do the first chunk right now instead of waiting for the first scheduled tick
 }
 
 /**
@@ -597,7 +597,8 @@ function removeDummyAutoResumeTrigger_() {
  * project-wide lock. See tryAcquirePropertyLock_'s own comment for the
  * full reasoning - this now uses its own dedicated flag instead).
  */
-function generateDummyMarksAllBlocksAutoResume() {
+function generateDummyMarksAllBlocksAutoResume(e) { requireTriggerOrEditor_(e); return generateDummyMarksAllBlocksAutoResume_(); } // Utilities.js - trigger handler; code calls generateDummyMarksAllBlocksAutoResume_ directly
+function generateDummyMarksAllBlocksAutoResume_() {
   ensureDummyAutoResumeTrigger_();
   const lockKey = 'DUMMY_GEN_AUTO_RESUME_LOCK'; // Utilities.gs tryAcquirePropertyLock_/releasePropertyLock_
   if (!tryAcquirePropertyLock_(lockKey, 6.5 * 60 * 1000)) { // Utilities.gs - stale threshold comfortably above Apps Script's own ~6-minute execution cap, well under this trigger's own 10-minute interval
@@ -629,10 +630,10 @@ function generateDummyMarksAllBlocksAutoResume() {
       if (PropertiesService.getScriptProperties().getProperty(CHAIN_ROLLUPS_AFTER_DUMMY_GEN_PROP_) === '1') {
         PropertiesService.getScriptProperties().deleteProperty(CHAIN_ROLLUPS_AFTER_DUMMY_GEN_PROP_);
         Logger.log('Dummy data regeneration complete - starting MarksRollup/DistrictAverageRollup backfills to bring them back in sync...');
-        resetMarksRollupBackfill(); // ReportsCode.gs
-        startMarksRollupBackfill(); // ReportsCode.gs - schedules its own trigger + does its first chunk now
-        resetDistrictRollupBackfill(); // ReportsCode.gs
-        startDistrictRollupBackfill(); // ReportsCode.gs - same as above
+        resetMarksRollupBackfill_(); // ReportsCode.gs
+        startMarksRollupBackfill_(); // ReportsCode.gs - schedules its own trigger + does its first chunk now
+        resetDistrictRollupBackfill_(); // ReportsCode.gs
+        startDistrictRollupBackfill_(); // ReportsCode.gs - same as above
       }
     } else {
       Logger.log('Auto-resume: wrote ' + totalWritten + ' row(s) this pass - more may remain, will fire again in ' + DUMMY_AUTO_RESUME_INTERVAL_MINUTES_ + ' minute(s).');
@@ -685,7 +686,7 @@ function runDeleteDummyMarksExceptBanikhet() { requireEditorContext_(); deleteDu
  */
 function resumeDummyGenerationAfterCleanup_() {
   ensureDummyAutoResumeTrigger_();
-  generateDummyMarksAllBlocksAutoResume();
+  generateDummyMarksAllBlocksAutoResume_();
 }
 
 /** Runnable wrapper - Apps Script's editor Run dropdown hides any function whose name ends in "_", so this is the one to actually select/run. */
