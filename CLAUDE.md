@@ -207,8 +207,11 @@ from what's actually in the sheet; corrected in place._
 - Google Apps Script (standalone project) — primary dev environment
 - Google Sheets — backend data store
 - MSG91 WhatsApp API — user-initiated session flow for verification
-- Google Drive — storage for PICTURE-type question uploads
-  (filename format: `timestamp-SchoolName--SchoolCode.ext`)
+- Google Drive — PICTURE-type uploads and each survey's `Responses_<SurveyID>`
+  spreadsheet both go in `All Purpose Google Form/Survey Data of All Purpose Google
+  Form/<SurveyID>/` (`getSurveyDataFolder_`, SurveysCode.js). Photo filename:
+  `yyyyMMdd_HHmmss-SchoolCode-SchoolName-ResponderName.ext` (`buildPhotoFileName_`).
+  Photos uploaded before 2026-09-27 stay in the old `My Drive/Survey Photos/<SurveyID>/`.
 - MailApp / Block mail relay architecture — distributes Gmail OTP quota across
   Block-owned Google accounts (central app + per-Block relay projects via
   `UrlFetchApp`, falling back to central sending on relay failure)

@@ -68,7 +68,6 @@ const CONFIG = {
   PRESENCE: { HEARTBEAT_INTERVAL_SECONDS: 25, STALE_AFTER_SECONDS: 75 },
 
   PHOTO_UPLOAD: {
-    DRIVE_FOLDER_NAME: 'Survey Photos', // root folder in Drive; a subfolder per SurveyID is created inside it - NOT renamed (2026-08-31 Data Collection terminology pass) - DriveApp.getFoldersByName looks this up by exact string, so changing it would orphan every photo already uploaded under the existing folder instead of reusing it
     MAX_FILE_SIZE_BYTES: 5 * 1024 * 1024 // 5 MB
   }
 };

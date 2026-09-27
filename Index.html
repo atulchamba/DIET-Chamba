@@ -1824,7 +1824,7 @@
 
         try {
           const base64 = await readFileAsBase64(file);
-          const res = await runScript('uploadQuestionImage', base64, file.type, file.name, SURVEY_ID, verifiedEmail, emailVerifyToken, waSessionToken);
+          const res = await runScript('uploadQuestionImage', base64, file.type, file.name, SURVEY_ID, verifiedEmail, emailVerifyToken, waSessionToken, { schoolCode: loc.schoolCode, schoolName: loc.school });
           if (res.status !== 'success') {
             submitBtn.disabled = false;
             submitBtn.textContent = 'Submit';

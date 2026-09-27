@@ -143,10 +143,12 @@
  * - A survey's Responses sheet header is fixed the first time it's created;
  *   if you edit that survey's questions afterward, rename/archive its old
  *   Responses sheet so a fresh one gets created with the updated columns.
- * - Uploaded pictures are saved to a Drive folder owned by whoever the
- *   script runs as ("Execute as: Me"), so only that account can see them by
- *   default. Share the "Survey Photos" folder in Drive manually if others
- *   need to view the images via the links stored in the Responses sheet.
+ * - Uploaded pictures are saved, together with the survey's
+ *   Responses_<SurveyID> spreadsheet, in a "<SurveyID>" folder inside
+ *   RESPONSE_STORAGE_CONFIG's Drive folder, owned by whoever the script
+ *   runs as ("Execute as: Me"), so only that account can see them by
+ *   default. Share that folder in Drive manually if others need to view the
+ *   images via the links stored in the Responses sheet.
  * - Role access is all-or-nothing per role: there's no per-person exception
  *   list (e.g. "every Principal except this one"). If you need that later,
  *   it would be a small additive extension - not built now to stay simple.
@@ -692,12 +694,14 @@ function getResponderHomeLocation(email, emailToken) {
 // ============================================================
 
 /**
- * Called from the client for each PICTURE-type answer. Saves the image to
- * Drive under CONFIG.PHOTO_UPLOAD.DRIVE_FOLDER_NAME / <surveyId> / and
- * returns its URL, which is what actually gets stored in the response row
- * (not the image data itself).
+ * Called from the client for each PICTURE-type answer. Saves the image into
+ * this survey's own Drive folder (getSurveyDataFolder_ - the same folder its
+ * Responses_<SurveyID> spreadsheet lives in), named by buildPhotoFileName_,
+ * and returns its URL, which is what actually gets stored in the response
+ * row (not the image data itself). `location` is the School picked on the
+ * form ({ schoolCode, schoolName }), used only for the file name.
  */
-function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, emailToken, whatsappSessionToken) {
+function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, emailToken, whatsappSessionToken, location) {
   try {
     // Same verification submitSurveyResponse requires - without it anyone
     // could write files into the deploying account's Drive.
@@ -705,15 +709,17 @@ function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, em
       return { status: 'error', message: 'Please verify your Email ID and WhatsApp number before uploading.' };
     }
     if (!base64Data) return { status: 'error', message: 'No image data received.' };
+    // surveyId becomes a Drive folder name below - only ever a real survey's.
+    if (!surveyId || !getSurveyDefinition(surveyId).found) return { status: 'error', message: 'Data collection not found.' };
 
     const sizeBytes = Math.ceil(base64Data.length * 3 / 4); // rough base64 -> bytes estimate
     if (sizeBytes > CONFIG.PHOTO_UPLOAD.MAX_FILE_SIZE_BYTES) {
       return { status: 'error', message: 'Image is too large (max ' + Math.round(CONFIG.PHOTO_UPLOAD.MAX_FILE_SIZE_BYTES / (1024 * 1024)) + ' MB).' };
     }
 
-    const folder = getOrCreateSurveyPhotoFolder_(surveyId);
+    const folder = getSurveyDataFolder_(surveyId);
     const decoded = Utilities.base64Decode(base64Data);
-    const blob = Utilities.newBlob(decoded, mimeType || 'image/jpeg', filename || ('photo_' + Date.now()));
+    const blob = Utilities.newBlob(decoded, mimeType || 'image/jpeg', buildPhotoFileName_(email, location, filename, mimeType));
     const file = folder.createFile(blob);
 
     return { status: 'success', url: file.getUrl() };
@@ -723,11 +729,49 @@ function uploadQuestionImage(base64Data, mimeType, filename, surveyId, email, em
   }
 }
 
-function getOrCreateSurveyPhotoFolder_(surveyId) {
-  const rootIter = DriveApp.getFoldersByName(CONFIG.PHOTO_UPLOAD.DRIVE_FOLDER_NAME);
-  const rootFolder = rootIter.hasNext() ? rootIter.next() : DriveApp.createFolder(CONFIG.PHOTO_UPLOAD.DRIVE_FOLDER_NAME);
-  const subIter = rootFolder.getFoldersByName(surveyId);
-  return subIter.hasNext() ? subIter.next() : rootFolder.createFolder(surveyId);
+/**
+ * "<Timestamp>-<School Code>-<School Name>-<Responder Name>.<ext>", e.g.
+ * "20260927_104512-2011302101-GCPS SEI KOTHI-Sanjeev Gupta.jpg". The School
+ * is the one picked on the form; if the survey has no location picker (or
+ * none was picked), the responder's own School from Responders
+ * (getResponderIdentitySummary_, Utilities.js). Missing pieces are left out
+ * rather than leaving empty "--" gaps.
+ */
+function buildPhotoFileName_(email, location, originalName, mimeType) {
+  const clean = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const identity = getResponderIdentitySummary_(email); // null if no Responders row
+  const loc = location || {};
+  const picked = clean(loc.schoolCode);
+  const schoolCode = picked || clean(identity && identity.schoolCode);
+  const schoolName = picked ? clean(loc.schoolName) : clean(identity && identity.schoolName);
+  const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Kolkata', 'yyyyMMdd_HHmmss');
+  const extMatch = String(originalName || '').match(/\.([A-Za-z0-9]{1,5})$/);
+  const mimeExt = String(mimeType || '').split('/')[1];
+  const ext = (extMatch ? extMatch[1] : (mimeExt && /^[a-z0-9]{1,5}$/i.test(mimeExt) ? mimeExt : 'jpg')).toLowerCase();
+  return [stamp, schoolCode, schoolName, clean(identity && identity.name)].filter(Boolean).join('-') + '.' + ext;
+}
+
+/**
+ * This survey's own folder, "<SurveyID>", inside RESPONSE_STORAGE_CONFIG's
+ * Drive folder - holds both its Responses_<SurveyID> spreadsheet
+ * (createExternalResponseSpreadsheet_) and every uploaded photo
+ * (uploadQuestionImage). Created on first use. Find-or-create runs under the
+ * script lock so two simultaneous first uploads can't make two same-named
+ * folders - but only takes the lock when the caller doesn't already hold it
+ * (the response-spreadsheet path does), since releasing it here would end
+ * the caller's lock early.
+ */
+function getSurveyDataFolder_(surveyId) {
+  const parent = getResponseStorageFolder_();
+  const lock = LockService.getScriptLock();
+  const takeLock = !lock.hasLock();
+  if (takeLock) lock.waitLock(15000);
+  try {
+    const iter = parent.getFoldersByName(surveyId);
+    return iter.hasNext() ? iter.next() : parent.createFolder(surveyId);
+  } finally {
+    if (takeLock) lock.releaseLock();
+  }
 }
 
 // ============================================================
@@ -1279,12 +1323,14 @@ function recordResponseSpreadsheetLink_(surveyId, ss) {
   }
 }
 
-/** Creates a brand-new spreadsheet for this survey's responses, filed into RESPONSE_STORAGE_CONFIG's Drive folder, named "Responses_<SurveyID>". Shared read-only with the survey's creator, if recorded (see shareResponseSpreadsheetWithCreator_). */
+/** Creates a brand-new spreadsheet for this survey's responses, named "Responses_<SurveyID>" and filed into the survey's own folder alongside its photos (getSurveyDataFolder_). Shared read-only with the survey's creator, if recorded (see shareResponseSpreadsheetWithCreator_). */
 function createExternalResponseSpreadsheet_(surveyId) {
   const fileName = ('Responses_' + surveyId).substring(0, 100);
+  // Folder first - if the Drive folder path is wrong this throws before a
+  // spreadsheet exists, instead of leaving a stray one in My Drive's root.
+  const folder = getSurveyDataFolder_(surveyId);
   const ss = SpreadsheetApp.create(fileName);
   const file = DriveApp.getFileById(ss.getId());
-  const folder = getResponseStorageFolder_();
   folder.addFile(file);
   try { DriveApp.getRootFolder().removeFile(file); } catch (e) {} // SpreadsheetApp.create() drops it in My Drive root by default; file it into the configured folder instead
   shareResponseSpreadsheetWithCreator_(surveyId, file);
