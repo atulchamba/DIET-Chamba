@@ -204,6 +204,26 @@ from what's actually in the sheet; corrected in place._
 - Builder link is role-gated (Survey Creator/Super User only); Verify Responses link
   is visible to anyone since eligibility is determined dynamically at runtime.
 
+## Deploying
+Worked on from two computers, synced through GitHub (`atulchamba/AllPurposeForm`,
+private). `creds.json` is git-ignored and never leaves the machine.
+- **Live web app deployment ID:**
+  `AKfycbwxrR99x9VdefgExBQ46M2QDOUu3sg1sqtgiR8n7Wft4Msytxd1EF2IFdcOKnYQIxHS5w`
+  (same as `PRODUCTION_WEBAPP_URL_`, Auth.js). The other deployment, `@HEAD`, is the
+  test one and always runs the latest pushed code.
+- **Order:**
+  1. `git pull` — never `clasp push` from a copy that isn't up to date; it would
+     overwrite newer code in Apps Script.
+  2. `clasp push` (`--force` only when `appsscript.json` changed on purpose; without
+     it clasp prints "Skipping push." and uploads nothing).
+  3. `clasp create-version "<what changed>"` — note the version number it prints.
+  4. `clasp update-deployment <live ID above> -V <that number> -d "<what changed>"`.
+  5. `clasp list-deployments` to confirm, then commit and `git push`.
+- Always write a real description for steps 3–4, never a placeholder. Apps Script
+  can't rename a version afterwards.
+- Never `clasp create-deployment` for a release — it makes a second web app with a
+  new URL that no link or WhatsApp message points to.
+
 ## Tools & Resources
 - Google Apps Script (standalone project) — primary dev environment
 - Google Sheets — backend data store
