@@ -27,12 +27,14 @@ blocks. Digitizes data collection, survey management, and marks entry for the di
      thing still worth checking on this sheet.
 
 2. **Marks Collection System** — `Markscode.js` + `MarksIndex.html`
-   - Access scoping rules (not yet implemented against real code):
-     - **Teacher:** add/edit marks only for their own School + Class + Subject
-     - **Principal:** add/edit marks for all Classes/Subjects within their own
-       School only
-   - `EmailIDs` sheet has `Assigned Subjects` and `Assigned Classes` columns to
-     support this scoping.
+   - Entry scoping is implemented in `canEnter_` (Markscode.js), checked in
+     `saveMarksGrid` once per class (covers Roll Number edits) and again per
+     edited subject:
+     - **Teacher:** only their own School; within it, only their `Assigned
+       Classes`/`Assigned Subjects` (from their `Responders` row) when listed
+     - **Principal (School Head):** all Classes/Subjects in their own School
+     - **District Admin:** any School
+     - **Block Officer / Viewer:** view only (`canView_`), no entry
    - Marks sheets are class-wise: `Marks_Class1` through `Marks_Class12` (not
      exam-wise).
 
@@ -181,7 +183,6 @@ from what's actually in the sheet; corrected in place._
   per school.
 
 ## Open Items / On the Horizon
-- Implement Teacher/Principal marks-scoping rules in `MarksCode.gs`.
 - Confirm whether the duplicate/corrupted header row found mid-`Responders` sheet
   (see Sheet Headers, verified 2026-08-18) is a stray pasted row or a genuine second
   sheet, and clean it up if it's live data pollution.
