@@ -15,6 +15,8 @@
  *                                              MarksRollup rows re-pointed to the new school.
  *   3. previewSchoolMergeResponders()        - Responders (teachers/principals) roster.
  *      applySchoolMergeResponders()
+ *   3b. previewSchoolMergeSchoolsSheet()    - Schools sheet: adds the merged classes, moves each receiving
+ *      applySchoolMergeSchoolsSheet()        school to the right Category and re-derives its Designations.
  *   4. activateMergedSchoolsFilter()         - ONLY after 2 and 3: hides the closed schools
  *                                              from pickers, reports, rollups, registration.
  *      (deactivateMergedSchoolsFilter() undoes just this step.)
@@ -284,6 +286,93 @@ function schoolMergeResponders_(apply) {
 
 function previewSchoolMergeResponders() { requireEditorContext_(); schoolMergeResponders_(false); }
 function applySchoolMergeResponders() { requireEditorContext_(); schoolMergeResponders_(true); }
+
+/**
+ * The Schools sheet ("Schools Data" spreadsheet, tab "Schools" - getSchoolsSheet_, Utilities.gs) is
+ * hand-maintained for Category/Classes/Designations, so a receiving school still says (e.g.)
+ * "GSSS (6-12)" / "6;7;...;12" after taking in a primary school's classes. For every receiving
+ * school this adds the closed schools' classes to "Classes", moves the school to the category
+ * that covers its new class range (Categories tab), and re-derives "Designations" from that
+ * category's Staff_Type rows (Designations tab) - the same list the registration dropdown uses.
+ * A school whose Category/Classes/Designations cell is a FORMULA is skipped and logged, never
+ * overwritten. The closed schools' own rows are left in place (they are the source, and the
+ * filter hides them). Pre-primary is kept as the sheet writes it (-3;-2;-1).
+ */
+function categoryCodeForClassRange_(classes) {
+  const positive = classes.filter(function (c) { return c > 0; });
+  if (!positive.length) return null;
+  const lo = Math.min.apply(null, positive), hi = Math.max.apply(null, positive);
+  if (lo <= 5) return hi <= 5 ? '1' : hi <= 8 ? '2' : hi <= 10 ? '6' : '3'; // GPS(1-5) / GMS(1-8) / GHS(1-10) / GSSS(1-12)
+  if (lo <= 8) return hi <= 8 ? '4' : hi <= 10 ? '7' : '5';                  // GMS(6-8) / GHS(6-10) / GSSS(6-12)
+  return hi <= 10 ? '8' : null;                                              // GHS(9-10); anything else: leave alone
+}
+
+function schoolMergeSchoolsSheet_(apply) {
+  const label = (apply ? 'APPLY' : 'PREVIEW') + ' Schools sheet: ';
+  const merged = readMergedSchoolsSheet_(); // Utilities.gs
+  const sheet = getSchoolsSheet_(); // Utilities.gs
+  const ss = sheet.getParent();
+  const range = sheet.getDataRange();
+  const values = range.getValues();
+  const formulas = range.getFormulas();
+  const headers = values[CONFIG.HEADER_ROW - 1];
+  const idx = colIndexes_(headers, ['UDISE_Code', 'School_Managment_Code', 'School_Category_Code', 'School_Category_Label', 'Classes', 'Designations']);
+  const first = CONFIG.HEADER_ROW; // 0-based index of the first data row
+
+  const catLabel = {};
+  const catSheet = ss.getSheetByName('Categories');
+  if (catSheet) catSheet.getDataRange().getValues().slice(1).forEach(function (r) { if (String(r[0]).trim()) catLabel[String(r[0]).trim()] = String(r[1]).trim(); });
+  const staffTypes = {}; // "mgmt|category" -> [Staff_Type]
+  const desSheet = ss.getSheetByName('Designations');
+  if (desSheet) desSheet.getDataRange().getValues().slice(1).forEach(function (r) {
+    const st = String(r[2] || '').trim();
+    if (!st) return;
+    const k = String(r[0]).trim() + '|' + String(r[1]).trim();
+    (staffTypes[k] = staffTypes[k] || []).push(st);
+  });
+
+  const rowByCode = {};
+  for (let i = first; i < values.length; i++) { const c = stripUdiseLeadingZero_(values[i][idx['UDISE_Code']]); if (c) rowByCode[c] = i; }
+  const closedByNew = {};
+  Object.keys(merged.map).forEach(function (o) { (closedByNew[merged.map[o]] = closedByNew[merged.map[o]] || []).push(o); });
+
+  function classesOf(row) { return String(values[row][idx['Classes']] || '').split(';').map(function (t) { return t.trim(); }).filter(Boolean).map(Number).filter(function (n) { return !isNaN(n); }); }
+  let schools = 0, changedSchools = 0, skipped = 0;
+  Object.keys(closedByNew).forEach(function (newCode) {
+    schools++;
+    const row = rowByCode[newCode];
+    if (row === undefined) { Logger.log(label + 'SKIPPED ' + newCode + ': not in the Schools sheet.'); skipped++; return; }
+    const name = values[row][2];
+    const have = classesOf(row);
+    const union = have.slice();
+    closedByNew[newCode].forEach(function (o) { if (rowByCode[o] !== undefined) classesOf(rowByCode[o]).forEach(function (c) { if (union.indexOf(c) === -1) union.push(c); }); });
+    if (union.length === have.length) return; // nothing new to add
+    union.sort(function (a, b) { return a - b; });
+    const curCat = String(values[row][idx['School_Category_Code']]).trim();
+    const newCat = categoryCodeForClassRange_(union) || curCat;
+    const catChanged = newCat !== curCat;
+    const mgmt = String(values[row][idx['School_Managment_Code']]).trim();
+    const newTypes = catChanged ? staffTypes[mgmt + '|' + newCat] : null;
+    if (catChanged && (!catLabel[newCat] || !newTypes || !newTypes.length)) { Logger.log(label + 'SKIPPED ' + newCode + ' ' + name + ': no label/staff types for category ' + newCat + ' (management ' + mgmt + ') - fix by hand.'); skipped++; return; }
+    const targets = ['Classes'].concat(catChanged ? ['School_Category_Code', 'School_Category_Label', 'Designations'] : []);
+    const formulaHit = targets.filter(function (h) { return formulas[row][idx[h]]; });
+    if (formulaHit.length) { Logger.log(label + 'SKIPPED ' + newCode + ' ' + name + ': ' + formulaHit.join(', ') + ' is a formula - change it by hand.'); skipped++; return; }
+    Logger.log(label + newCode + ' ' + name + ': Classes ' + have.join(';') + ' -> ' + union.join(';') + (catChanged ? '; category ' + curCat + ' -> ' + newCat + ' (' + catLabel[newCat] + ')' : '; category unchanged (' + curCat + ')'));
+    changedSchools++;
+    if (!apply) return;
+    sheet.getRange(row + 1, idx['Classes'] + 1).setValue(union.join(';'));
+    if (catChanged) {
+      sheet.getRange(row + 1, idx['School_Category_Code'] + 1).setValue(Number(newCat));
+      sheet.getRange(row + 1, idx['School_Category_Label'] + 1).setValue(catLabel[newCat]);
+      sheet.getRange(row + 1, idx['Designations'] + 1).setValue(newTypes.join(';'));
+    }
+  });
+  Logger.log(label + schools + ' receiving school(s) checked, ' + changedSchools + ' ' + (apply ? 'updated' : 'would be updated') + ', ' + skipped + ' skipped.');
+  if (apply && changedSchools) clearAllCaches_(); // Utilities.gs
+}
+
+function previewSchoolMergeSchoolsSheet() { requireEditorContext_(); schoolMergeSchoolsSheet_(false); }
+function applySchoolMergeSchoolsSheet() { requireEditorContext_(); schoolMergeSchoolsSheet_(true); }
 
 /** Step 4 - switches on the closed-school filter (getSchoolsData_, Utilities.gs) and flushes caches so it shows immediately. */
 function activateMergedSchoolsFilter() {
