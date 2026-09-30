@@ -38,6 +38,66 @@ function resetDistrictRollupBackfill_() {
   Logger.log('District rollup backfill flags cleared for all Blocks - run startDistrictRollupBackfill() to recompute.');
 }
 
+// ---- DISTRICT ROLLUP CLEANUP - drops the dead schema-v1 rows left behind by the rebuild (2026-09-30) ----
+/**
+ * Which DistrictAverageRollup rows are dead: anything that isn't a proper
+ * current-schema row. Two kinds - (1) old schema-v1 rows, which have no
+ * Version in column I, and (2) junk 'block'/'district' rows that
+ * finalizeDistrictRollupBlockTotals_/finalizeDistrictRollupTotals_ (ReportsCode.js)
+ * built out of those v1 rows while they were still in the sheet (they read
+ * a subject name like "English" as the Class). A live row has Version ==
+ * DISTRICT_ROLLUP_SCHEMA_VERSION_ AND a real Class (PP1-PP3 or 1-12).
+ */
+function isLiveDistrictRollupRow_(r) {
+  return Number(r[8]) === DISTRICT_ROLLUP_SCHEMA_VERSION_ && /^(PP[123]|[1-9]|1[0-2])$/.test(String(r[3] || '').trim());
+}
+
+/** Read-only: logs how many DistrictAverageRollup rows are live vs dead and shows a few dead ones. Run this first. */
+function previewOldDistrictRollupRows() {
+  requireEditorContext_();
+  const sheet = getOrCreateDistrictRollupSheet_(); // ReportsCode.js
+  const n = sheet.getLastRow() - 1;
+  if (n < 1) { Logger.log('DistrictAverageRollup has no data rows.'); return; }
+  const values = sheet.getRange(2, 1, n, DISTRICT_ROLLUP_HEADERS_.length).getValues();
+  const dead = values.filter(function (r) { return !isLiveDistrictRollupRow_(r); });
+  Logger.log('DistrictAverageRollup: ' + n + ' data rows - ' + (n - dead.length) + ' live, ' + dead.length + ' dead (would be deleted).');
+  dead.slice(0, 5).forEach(function (r) { Logger.log('  dead example: ' + r[0] + ' | Class=' + r[3] + ' | Version=' + r[8]); });
+}
+
+/**
+ * Deletes every dead row (see isLiveDistrictRollupRow_) from DistrictAverageRollup.
+ * Refuses to run while the district backfill trigger exists: the backfill
+ * keeps a key -> row-number index, and deleting rows would shift every row
+ * number under it. Live rows are written back to the top FIRST (each only
+ * moves up, from data already in memory), then the leftover tail is
+ * deleted, so an interruption can't lose a live row. Run
+ * previewOldDistrictRollupRows() first.
+ */
+function deleteOldDistrictRollupRows() {
+  requireEditorContext_();
+  const busy = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === DISTRICT_ROLLUP_BACKFILL_TRIGGER_FN_; }); // ReportsCode.js
+  if (busy) throw new Error('The district rollup backfill is still running (its trigger exists) - wait until it finishes, then run this again.');
+  const sheet = getOrCreateDistrictRollupSheet_(); // ReportsCode.js
+  const lastRow = sheet.getLastRow();
+  const n = lastRow - 1;
+  if (n < 1) { Logger.log('DistrictAverageRollup has no data rows.'); return; }
+  const width = DISTRICT_ROLLUP_HEADERS_.length;
+  // Plain numbers first, so a leftover date-formatted SumMaxMarks cell can't come back as a Date and get written back as one.
+  sheet.getRange(2, 7, n, 3).setNumberFormat('0.##');
+  const values = sheet.getRange(2, 1, n, width).getValues();
+  const live = values.filter(isLiveDistrictRollupRow_);
+  const removed = n - live.length;
+  if (!removed) { Logger.log('Nothing to delete - all ' + n + ' rows are live.'); return; }
+  if (!live.length) throw new Error('No live rows found at all - refusing to delete everything. Check that the district backfill finished.');
+  sheet.getRange(2, 1, live.length, width).setValues(live);
+  const firstDead = live.length + 2;
+  sheet.getRange(firstDead, 1, lastRow - firstDead + 1, width).clearContent();
+  const maxRows = sheet.getMaxRows();
+  if (maxRows - firstDead + 1 > 0 && firstDead <= maxRows - 1) sheet.deleteRows(firstDead, maxRows - firstDead + 1); // always leaves the live rows + header
+  bumpDistrictRollupEpoch_(); // ReportsCode.js - so getDistrictRollupData_'s cache reloads
+  Logger.log('Deleted ' + removed + ' dead rows; ' + live.length + ' live rows remain.');
+}
+
 // ---- DISTRICT ROLLUP BACKFILL - one-Block-at-a-time wrappers (call backfillDistrictRollupOneBlock_, ReportsCode.js) ----
 function backfillDistrictBanikhet()   { requireEditorContext_(); backfillDistrictRollupOneBlock_('BANIKHET'); }
 function backfillDistrictBharmour()   { requireEditorContext_(); backfillDistrictRollupOneBlock_('BHARMOUR'); }

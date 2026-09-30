@@ -1322,6 +1322,18 @@ function getOrCreateDistrictRollupSheet_() {
     const existingHeaders = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), DISTRICT_ROLLUP_HEADERS_.length)).getValues()[0];
     const matches = DISTRICT_ROLLUP_HEADERS_.every(function (h, i) { return existingHeaders[i] === h; });
     if (!matches) sheet.getRange(1, 1, 1, DISTRICT_ROLLUP_HEADERS_.length).setValues([DISTRICT_ROLLUP_HEADERS_]);
+    // Found live 2026-09-30: the old schema-v1 layout had 'Updated At' in
+    // column H, so H kept its DATE format after the columns shifted - a
+    // SumMaxMarks of 2820 then displays as 18/03/1908 and getValues()
+    // returns a Date, which Number() turns into a huge negative number, so
+    // getSchoolBlockDistrictBenchmark drops every cell (sumMaxMarks <= 0)
+    // and the School vs Block vs District chart stays empty. Force plain
+    // number formats on SumMarks/SumMaxMarks/Version (cols 7-9) whenever any
+    // of them still looks like a date.
+    const numFmts = sheet.getRange(2, 7, 1, 3).getNumberFormats()[0];
+    if (sheet.getLastRow() >= 2 && numFmts.some(function (f) { return /[dyhm]{2}|yy/i.test(f) && f.indexOf('0') === -1; })) {
+      sheet.getRange(1, 7, sheet.getMaxRows(), 3).setNumberFormat('0.##');
+    }
   }
   return sheet;
 }
