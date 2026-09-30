@@ -263,6 +263,62 @@ function stripUdiseLeadingZero_(v) {
 // 5.2s on their own, over half of that report's whole ~9s runtime.
 let schoolsDataMemo_ = null;
 
+const MERGED_SCHOOLS_SHEET_NAME_ = 'MergedSchools';
+const MERGED_SCHOOLS_ACTIVE_PROP_ = 'MERGED_SCHOOLS_FILTER_ACTIVE';
+let mergedSchoolsMapMemo_ = null;
+
+/**
+ * Reads the hand-maintained "MergedSchools" sheet (Old Code | New Code) in
+ * the central spreadsheet - the closed school and the school it was merged
+ * into (2026-09-30, ~268 Government schools merged one-to-one). Always
+ * reads the sheet, whether or not the filter below is switched on.
+ * Returns { map: { oldCode: newCode }, problems: [text] } - a self-merge,
+ * a chain (the new code is itself an old code), a duplicate old code
+ * pointing at two different new codes and a half-blank row are reported in
+ * `problems` and left out of `map`.
+ */
+function readMergedSchoolsSheet_() {
+  const result = { map: {}, problems: [] };
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MERGED_SCHOOLS_SHEET_NAME_);
+  if (!sheet || sheet.getLastRow() < 2) return result;
+  const values = sheet.getDataRange().getValues();
+  const iOld = findColumnIndexCI_(values[0], 'Old Code'); // Markscode.gs
+  const iNew = findColumnIndexCI_(values[0], 'New Code');
+  if (iOld === -1 || iNew === -1) { result.problems.push('MergedSchools needs "Old Code" and "New Code" headers; found: ' + values[0].join(' | ')); return result; }
+  const raw = {};
+  values.slice(1).forEach(function (r, i) {
+    const oldCode = stripUdiseLeadingZero_(r[iOld]);
+    const newCode = stripUdiseLeadingZero_(r[iNew]);
+    if (!oldCode && !newCode) return;
+    if (!oldCode || !newCode) { result.problems.push('Row ' + (i + 2) + ': one of Old Code / New Code is blank.'); return; }
+    if (oldCode === newCode) { result.problems.push('Row ' + (i + 2) + ': ' + oldCode + ' is merged into itself.'); return; }
+    if (raw[oldCode] && raw[oldCode] !== newCode) { result.problems.push('Row ' + (i + 2) + ': ' + oldCode + ' already maps to ' + raw[oldCode] + ', not ' + newCode + '.'); return; }
+    raw[oldCode] = newCode;
+  });
+  Object.keys(raw).forEach(function (oldCode) {
+    if (raw[raw[oldCode]]) { result.problems.push(oldCode + ' -> ' + raw[oldCode] + ', but ' + raw[oldCode] + ' is itself closed (-> ' + raw[raw[oldCode]] + '). Point ' + oldCode + ' at the final school.'); return; }
+    result.map[oldCode] = raw[oldCode];
+  });
+  return result;
+}
+
+/**
+ * Closed-school filter used by getSchoolsData_ below: { oldCode: newCode },
+ * or {} while the filter is switched off. Off by default and only switched
+ * on by activateMergedSchoolsFilter() (SchoolMergeMigration.js) AFTER the
+ * Students/Marks/Responders rows have been moved to the new codes -
+ * hiding a school first would leave its teachers with no school to resolve.
+ */
+function getMergedSchoolsMap_() {
+  if (mergedSchoolsMapMemo_) return mergedSchoolsMapMemo_;
+  let map = {};
+  try {
+    if (PropertiesService.getScriptProperties().getProperty(MERGED_SCHOOLS_ACTIVE_PROP_) === '1') map = readMergedSchoolsSheet_().map;
+  } catch (e) { Logger.log('getMergedSchoolsMap_: ' + e); }
+  mergedSchoolsMapMemo_ = map;
+  return map;
+}
+
 function getSchoolsData_() {
   if (schoolsDataMemo_) return schoolsDataMemo_;
 
@@ -318,12 +374,14 @@ function getSchoolsData_() {
   const tree = {};
   const infoByCode = {};
   const invisibleSchools = [];
+  const closedSchools = getMergedSchoolsMap_(); // this file, above - {} unless the merged-schools filter is switched on
   values.slice(CONFIG.HEADER_ROW).forEach(r => {
     const blockNameAndCode = String(r[idx['Block_Name_&_Code']] || '').trim();
     const block = blockNameAndCode.replace(/\s*\([^()]*\)\s*$/, '').trim(); // "KIANI (020107)" -> "KIANI"
     const cluster = String(r[idx['CRC_Name_&_Code']] || '').trim();
     const school = String(r[idx['School_Name']] || '').trim();
     const code = stripUdiseLeadingZero_(r[idx['UDISE_Code']]);
+    if (code && closedSchools[code]) return; // merged into another school - gone from pickers, reports, rollups and registration
 
     if (block && cluster) {
       if (!tree[block]) tree[block] = {};

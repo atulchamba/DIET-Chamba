@@ -47,8 +47,16 @@ function resetDistrictRollupBackfill_() {
  * built out of those v1 rows while they were still in the sheet (they read
  * a subject name like "English" as the Class). A live row has Version ==
  * DISTRICT_ROLLUP_SCHEMA_VERSION_ AND a real Class (PP1-PP3 or 1-12).
+ * (3) A 'school' row of a school closed by the 2026-09-30 merge (`closed`
+ * = getMergedSchoolsMap_(), Utilities.js - empty until the merged-schools
+ * filter is switched on) is dead too, or the block/district totals would
+ * keep adding it in.
  */
-function isLiveDistrictRollupRow_(r) {
+function isLiveDistrictRollupRow_(r, closed) {
+  if (closed) {
+    const m = /^school_(\d+)_/.exec(String(r[0] || ''));
+    if (m && closed[m[1]]) return false;
+  }
   return Number(r[8]) === DISTRICT_ROLLUP_SCHEMA_VERSION_ && /^(PP[123]|[1-9]|1[0-2])$/.test(String(r[3] || '').trim());
 }
 
@@ -59,7 +67,8 @@ function previewOldDistrictRollupRows() {
   const n = sheet.getLastRow() - 1;
   if (n < 1) { Logger.log('DistrictAverageRollup has no data rows.'); return; }
   const values = sheet.getRange(2, 1, n, DISTRICT_ROLLUP_HEADERS_.length).getValues();
-  const dead = values.filter(function (r) { return !isLiveDistrictRollupRow_(r); });
+  const closed = getMergedSchoolsMap_(); // Utilities.js
+  const dead = values.filter(function (r) { return !isLiveDistrictRollupRow_(r, closed); });
   Logger.log('DistrictAverageRollup: ' + n + ' data rows - ' + (n - dead.length) + ' live, ' + dead.length + ' dead (would be deleted).');
   dead.slice(0, 5).forEach(function (r) { Logger.log('  dead example: ' + r[0] + ' | Class=' + r[3] + ' | Version=' + r[8]); });
 }
@@ -85,7 +94,8 @@ function deleteOldDistrictRollupRows() {
   // Plain numbers first, so a leftover date-formatted SumMaxMarks cell can't come back as a Date and get written back as one.
   sheet.getRange(2, 7, n, 3).setNumberFormat('0.##');
   const values = sheet.getRange(2, 1, n, width).getValues();
-  const live = values.filter(isLiveDistrictRollupRow_);
+  const closed = getMergedSchoolsMap_(); // Utilities.js
+  const live = values.filter(function (r) { return isLiveDistrictRollupRow_(r, closed); });
   const removed = n - live.length;
   if (!removed) { Logger.log('Nothing to delete - all ' + n + ' rows are live.'); return; }
   if (!live.length) throw new Error('No live rows found at all - refusing to delete everything. Check that the district backfill finished.');
