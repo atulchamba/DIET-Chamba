@@ -1,0 +1,30 @@
+/* OrgTheme.html - shared header/footer styles. Included INSIDE each page's
+   <style> block via <?!= include_('OrgTheme') ?>. A page that needs a wider
+   header sets --org-header-max on :root (default 620px). */
+.tricolour-bar { display: flex; height: 5px; }
+.tricolour-bar span { flex: 1; }
+.tricolour-bar span:nth-child(1) { background: #ff9933; }
+.tricolour-bar span:nth-child(2) { background: #ffffff; box-shadow: inset 0 1px 0 #e5e7eb, inset 0 -1px 0 #e5e7eb; }
+.tricolour-bar span:nth-child(3) { background: #138808; }
+.org-header {
+  max-width: var(--org-header-max, 620px); margin: 0 auto 18px; text-align: center;
+  padding: 12px 16px 14px; border-bottom: 3px solid #14532d; background: #fff;
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+}
+.org-header .org-logo { height: 56px; width: auto; flex-shrink: 0; }
+.org-header .org-name { font-size: 21px; font-weight: 800; color: #14532d; letter-spacing: 0.3px; line-height: 1.3; }
+.org-header .org-location {
+  font-size: 12px; font-weight: 700; color: #4b5563; text-transform: uppercase;
+  letter-spacing: 2px; margin-top: 6px;
+}
+@media (max-width: 480px) {
+  .org-header { gap: 10px; padding: 10px 12px; }
+  .org-header .org-logo { height: 44px; }
+  .org-header .org-name { font-size: 16px; }
+  .org-header .org-location { font-size: 10.5px; letter-spacing: 1.2px; margin-top: 4px; }
+}
+.org-footer {
+  max-width: var(--org-header-max, 620px); margin: 28px auto 0; padding: 14px 16px 22px;
+  border-top: 1px solid #e5e7eb; text-align: center; font-size: 12px; color: #6b7280; line-height: 1.6;
+}
+.org-footer strong { color: #374151; }
