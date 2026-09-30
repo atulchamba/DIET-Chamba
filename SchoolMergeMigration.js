@@ -322,20 +322,12 @@ function schoolMergeSchoolsSheet_(apply) {
   const catLabel = {};
   const catSheet = ss.getSheetByName('Categories');
   if (catSheet) catSheet.getDataRange().getValues().slice(1).forEach(function (r) { if (String(r[0]).trim()) catLabel[String(r[0]).trim()] = String(r[1]).trim(); });
-  const staffTypes = {}; // "mgmt|category" -> [Staff_Type]
-  const desSheet = ss.getSheetByName('Designations');
-  if (desSheet) desSheet.getDataRange().getValues().slice(1).forEach(function (r) {
-    const st = String(r[2] || '').trim();
-    if (!st) return;
-    const k = String(r[0]).trim() + '|' + String(r[1]).trim();
-    (staffTypes[k] = staffTypes[k] || []).push(st);
-  });
-
   const rowByCode = {};
   for (let i = first; i < values.length; i++) { const c = stripUdiseLeadingZero_(values[i][idx['UDISE_Code']]); if (c) rowByCode[c] = i; }
   const closedByNew = {};
   Object.keys(merged.map).forEach(function (o) { (closedByNew[merged.map[o]] = closedByNew[merged.map[o]] || []).push(o); });
 
+  function typesOf(row) { return String(values[row][idx['Designations']] || '').split(';').map(function (t) { return t.trim(); }).filter(Boolean); }
   function classesOf(row) { return String(values[row][idx['Classes']] || '').split(';').map(function (t) { return t.trim(); }).filter(Boolean).map(Number).filter(function (n) { return !isNaN(n); }); }
   let schools = 0, changedSchools = 0, skipped = 0;
   Object.keys(closedByNew).forEach(function (newCode) {
@@ -351,21 +343,24 @@ function schoolMergeSchoolsSheet_(apply) {
     const curCat = String(values[row][idx['School_Category_Code']]).trim();
     const newCat = categoryCodeForClassRange_(union) || curCat;
     const catChanged = newCat !== curCat;
-    const mgmt = String(values[row][idx['School_Managment_Code']]).trim();
-    const newTypes = catChanged ? staffTypes[mgmt + '|' + newCat] : null;
-    if (catChanged && (!catLabel[newCat] || !newTypes || !newTypes.length)) { Logger.log(label + 'SKIPPED ' + newCode + ' ' + name + ': no label/staff types for category ' + newCat + ' (management ' + mgmt + ') - fix by hand.'); skipped++; return; }
-    const targets = ['Classes'].concat(catChanged ? ['School_Category_Code', 'School_Category_Label', 'Designations'] : []);
+    // Staff types: the receiving school's own plus every merged-in school's, de-duplicated and ordered by their leading code ("1-Head Teacher", "17-JBT", ...).
+    const types = typesOf(row);
+    closedByNew[newCode].forEach(function (o) { if (rowByCode[o] !== undefined) typesOf(rowByCode[o]).forEach(function (t) { if (types.indexOf(t) === -1) types.push(t); }); });
+    types.sort(function (a, b) { return (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0); });
+    const typesChanged = types.length !== typesOf(row).length;
+    if (catChanged && !catLabel[newCat]) { Logger.log(label + 'SKIPPED ' + newCode + ' ' + name + ': no label for category ' + newCat + ' on the Categories tab - fix by hand.'); skipped++; return; }
+    const targets = ['Classes'].concat(catChanged ? ['School_Category_Code', 'School_Category_Label'] : []).concat(typesChanged ? ['Designations'] : []);
     const formulaHit = targets.filter(function (h) { return formulas[row][idx[h]]; });
     if (formulaHit.length) { Logger.log(label + 'SKIPPED ' + newCode + ' ' + name + ': ' + formulaHit.join(', ') + ' is a formula - change it by hand.'); skipped++; return; }
-    Logger.log(label + newCode + ' ' + name + ': Classes ' + have.join(';') + ' -> ' + union.join(';') + (catChanged ? '; category ' + curCat + ' -> ' + newCat + ' (' + catLabel[newCat] + ')' : '; category unchanged (' + curCat + ')'));
+    Logger.log(label + newCode + ' ' + name + ': Classes ' + have.join(';') + ' -> ' + union.join(';') + (catChanged ? '; category ' + curCat + ' -> ' + newCat + ' (' + catLabel[newCat] + ')' : '; category unchanged (' + curCat + ')') + (typesChanged ? '; +' + (types.length - typesOf(row).length) + ' staff type(s)' : '; staff types unchanged'));
     changedSchools++;
     if (!apply) return;
     sheet.getRange(row + 1, idx['Classes'] + 1).setValue(union.join(';'));
     if (catChanged) {
       sheet.getRange(row + 1, idx['School_Category_Code'] + 1).setValue(Number(newCat));
       sheet.getRange(row + 1, idx['School_Category_Label'] + 1).setValue(catLabel[newCat]);
-      sheet.getRange(row + 1, idx['Designations'] + 1).setValue(newTypes.join(';'));
     }
+    if (typesChanged) sheet.getRange(row + 1, idx['Designations'] + 1).setValue(types.join(';'));
   });
   Logger.log(label + schools + ' receiving school(s) checked, ' + changedSchools + ' ' + (apply ? 'updated' : 'would be updated') + ', ' + skipped + ' skipped.');
   if (apply && changedSchools) clearAllCaches_(); // Utilities.gs
