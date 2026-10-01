@@ -1811,8 +1811,9 @@ function marksColLetter_(index0) { // 0-based column index -> A1 letter(s)
 function subjectGradeHeaderFormula_(subjectName, marksIdx0, maxIdx0) {
   const m = marksColLetter_(marksIdx0) + '2:' + marksColLetter_(marksIdx0);
   const x = marksColLetter_(maxIdx0) + '2:' + marksColLetter_(maxIdx0);
-  const title = subjectGradeColName_(subjectName).replace(/"/g, '""');
-  return '={"' + title + '"; ARRAYFORMULA(IF(ISNUMBER(' + m + ')*ISNUMBER(' + x + '), IF(' + x + '>0, '
+  // The title is built from the Subject's own header cell (row 1) rather than typed in, so renaming the Subject column (DataMigrations.js) renames this one too.
+  const title = marksColLetter_(marksIdx0) + '1 & " - Grade"';
+  return '={' + title + '; ARRAYFORMULA(IF(ISNUMBER(' + m + ')*ISNUMBER(' + x + '), IF(' + x + '>0, '
     + 'IF(' + m + '/' + x + '<0.4, "Below Basic (0-40%)", IF(' + m + '/' + x + '<0.6, "Basic (40-60%)", IF(' + m + '/' + x + '<0.8, "Proficient (60-80%)", "Advanced (80-100%)"))), ""), ""))}';
 }
 /** True for a "<Subject> - Grade" header. Subject columns are matched by exact name elsewhere, so the only code that needs this is anything iterating ALL headers. */

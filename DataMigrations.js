@@ -753,6 +753,8 @@ function resolveSubjectColumnDuplicateIn_(ss, label, oldName, newName) {
     const newMaxIdx = headers.indexOf(newMaxName);
     const toDelete = [newIdx];
     if (newMaxIdx !== -1) toDelete.push(newMaxIdx);
+    const newGradeIdx = headers.indexOf(subjectGradeColName_(newName)); // Markscode.gs - its Grade formula column would otherwise be left pointing at deleted cells (#REF!)
+    if (newGradeIdx !== -1) toDelete.push(newGradeIdx);
     toDelete.sort(function (a, b) { return b - a; }).forEach(function (idx) { sheet.deleteColumn(idx + 1); });
 
     // Columns shifted after the delete - re-read headers before renaming.
@@ -910,6 +912,8 @@ function deleteEmptySubjectColumnIn_(ss, label, colName) {
     const maxIdx = headers.indexOf(maxName);
     const toDelete = [idx];
     if (maxIdx !== -1) toDelete.push(maxIdx);
+    const gradeIdx = headers.indexOf(subjectGradeColName_(colName)); // Markscode.gs - delete its Grade column too, or it is left showing #REF!
+    if (gradeIdx !== -1) toDelete.push(gradeIdx);
     toDelete.sort(function (a, b) { return b - a; }).forEach(function (i) { sheet.deleteColumn(i + 1); });
 
     Logger.log(label + ', ' + sheetName + ': deleted the empty "' + colName + '" column' + (maxIdx !== -1 ? ' and its Max Marks pair' : '') + '.');
@@ -1446,6 +1450,8 @@ function deleteOrphanedSubjectColumnsEverywhere() {
           return;
         }
         toDeleteCols.push(o.colIdx, o.maxColIdx);
+        const g = gradeColIdxAfterMax_(sheet, o.maxColIdx); // its Grade column (Markscode.gs), if any
+        if (g !== -1) toDeleteCols.push(g);
         totalDeleted++;
         Logger.log(label + ', ' + sheetName + ': deleting orphaned column "' + o.name + '" and its Max Marks pair.');
       });
@@ -1532,11 +1538,13 @@ function deleteOrphanedSubjectColumnsInBudgeted_(ss, label, validNames, deadline
         return;
       }
       toDeleteCols.push(o.colIdx, o.maxColIdx);
+      const g = gradeColIdxAfterMax_(sheet, o.maxColIdx); // its Grade column (Markscode.gs), if any
+      if (g !== -1) toDeleteCols.push(g);
       deleted++;
     });
     const uniqueCols = Array.from(new Set(toDeleteCols)).sort((a, b) => b - a);
     uniqueCols.forEach(i => sheet.deleteColumn(i + 1));
-    if (uniqueCols.length) Logger.log(label + ', ' + sheetName + ': deleted ' + (uniqueCols.length / 2) + ' orphaned column-pair(s).');
+    if (uniqueCols.length) Logger.log(label + ', ' + sheetName + ': deleted ' + uniqueCols.length + ' column(s) of orphaned subject(s) (marks, Max Marks, and Grade where present).');
   }
   return { deleted, skipped, fullyDone };
 }
@@ -1625,4 +1633,10 @@ function stopOrphanedSubjectColumnsCleanup() {
   requireEditorContext_();
   removeOrphanColsAutoResumeTrigger_();
   Logger.log('Auto-resume trigger removed. Any already-finished Blocks are unaffected.');
+}
+
+/** Index (0-based) of the "<Subject> - Grade" column sitting right after the Max Marks column at maxColIdx, or -1 (also -1 when maxColIdx is -1). */
+function gradeColIdxAfterMax_(sheet, maxColIdx) {
+  if (maxColIdx < 0) return -1;
+  return isGradeColName_(sheet.getRange(1, maxColIdx + 2).getValue()) ? maxColIdx + 1 : -1; // isGradeColName_: Markscode.js
 }

@@ -2711,10 +2711,16 @@ function appendClassStrengthRows_(rows, result, examNameById, classLabel, groupN
  */
 function writeConsolidatedValueSheet_(spreadsheet, sheetName, headers, rows) {
   withTransientSheetsRetry_(function () { // this file, above
-    const existing = spreadsheet.getSheetByName(sheetName);
-    if (existing) spreadsheet.deleteSheet(existing);
-    const sheet = spreadsheet.insertSheet(sheetName);
+    // 2026-10-01: an existing sheet is cleared and overwritten IN PLACE rather than deleted and
+    // re-inserted - deleteSheet+insertSheet on a Block's busy data spreadsheet (BANIKHET) kept
+    // hitting "Service timed out: Spreadsheets", and overwriting is a much lighter call. Any
+    // rows/columns left over from a longer previous version are simply emptied by clear().
+    let sheet = spreadsheet.getSheetByName(sheetName);
+    if (sheet) sheet.clear();
+    else sheet = spreadsheet.insertSheet(sheetName);
     const allRows = [headers].concat(rows);
+    if (sheet.getMaxRows() < allRows.length) sheet.insertRowsAfter(sheet.getMaxRows(), allRows.length - sheet.getMaxRows());
+    if (sheet.getMaxColumns() < headers.length) sheet.insertColumnsAfter(sheet.getMaxColumns(), headers.length - sheet.getMaxColumns());
     sheet.getRange(1, 1, allRows.length, headers.length).setValues(allRows);
     sheet.setFrozenRows(1);
   }, 2);

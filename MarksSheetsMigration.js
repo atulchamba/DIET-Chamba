@@ -38,7 +38,7 @@ function marksSheetsMigrationForBlock_(block, apply) {
     { header: 'Gender', map: MARKS_GENDER_LABELS_ },
     { header: 'Social Category', map: MARKS_SOCIAL_CATEGORY_LABELS_ }
   ];
-  let cellsChanged = 0, gradeColsAdded = 0, sheetsDone = 0, stoppedEarly = false;
+  let cellsChanged = 0, gradeColsAdded = 0, gradeHeadersUpgraded = 0, sheetsDone = 0, stoppedEarly = false;
 
   for (let si = 0; si < sheets.length; si++) {
     if (Date.now() - start > MARKS_SHEETS_MIGRATION_TIME_BUDGET_MS_) { stoppedEarly = true; Logger.log(label + 'time budget reached before ' + sheets[si].getName() + ' - run this again to continue.'); break; }
@@ -65,7 +65,16 @@ function marksSheetsMigrationForBlock_(block, apply) {
       }
     });
 
-    // 2. Grade column after every "<Subject> - Max Marks" (right to left so earlier positions stay valid)
+    // 2a. A Grade column added by an earlier run has its title typed in; make it follow the Subject's header cell instead (so a subject rename carries over)
+    const headerFormulas = sheet.getRange(1, 1, 1, headers.length).getFormulas()[0];
+    for (let g = 2; g < headers.length; g++) {
+      if (!isGradeColName_(headers[g]) || !/ - Max Marks$/.test(String(headers[g - 1] || ''))) continue; // Markscode.js
+      if (String(headerFormulas[g]).indexOf('& " - Grade"') !== -1) continue; // already the new form
+      gradeHeadersUpgraded++;
+      if (apply) sheet.getRange(1, g + 1).setFormula(subjectGradeHeaderFormula_(String(headers[g - 2]), g - 2, g - 1)); // Markscode.js
+    }
+
+    // 2b. Grade column after every "<Subject> - Max Marks" (right to left so earlier positions stay valid)
     const toAdd = [];
     for (let i = 1; i < headers.length; i++) {
       const h = String(headers[i] || '');
@@ -84,8 +93,8 @@ function marksSheetsMigrationForBlock_(block, apply) {
     sheetsDone++;
     if (cellsChanged || toAdd.length) Logger.log(label + sheet.getName() + ': ' + toAdd.length + ' Grade column(s) ' + (apply ? 'added' : 'to add') + '.');
   }
-  Logger.log(label + sheetsDone + '/' + sheets.length + ' sheet(s) checked, ' + cellsChanged + ' Section/Gender/Category cell(s) ' + (apply ? 'converted' : 'to convert') + ', ' + gradeColsAdded + ' Grade column(s) ' + (apply ? 'added' : 'to add') + (stoppedEarly ? ' - STOPPED EARLY, run again.' : '.'));
-  if (apply && (cellsChanged || gradeColsAdded)) { SpreadsheetApp.flush(); clearAllCaches_(); } // Utilities.js
+  Logger.log(label + sheetsDone + '/' + sheets.length + ' sheet(s) checked, ' + cellsChanged + ' Section/Gender/Category cell(s) ' + (apply ? 'converted' : 'to convert') + ', ' + gradeColsAdded + ' Grade column(s) ' + (apply ? 'added' : 'to add') + ', ' + gradeHeadersUpgraded + ' Grade header(s) ' + (apply ? 'upgraded' : 'to upgrade') + (stoppedEarly ? ' - STOPPED EARLY, run again.' : '.'));
+  if (apply && (cellsChanged || gradeColsAdded || gradeHeadersUpgraded)) { SpreadsheetApp.flush(); clearAllCaches_(); } // Utilities.js
 }
 
 // One pair per Block, same names as buildAllConsolidatedTables<Block>() (ReportsTableBuilders.js).
