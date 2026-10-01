@@ -20,7 +20,7 @@
  * (the band label in the header cell is the criterion). Run the builder again when a new Exam,
  * Subject or Cluster appears; the counts themselves never need a re-run.
  *
- * KNOWN DIFFERENCE from the script-built table: that one counts a non-numeric mark
+ * KNOWN DIFFERENCE from the script-built table (decided 2026-10-01): Absent/Pending/Leave count as Below Basic (added to that column below); BLANK cells do not (a blank can also mean "does not take this elective"). The script-built table counts a blank as 0 too, so expect it to be higher by exactly the blank cells. [older note follows] that one counts a non-numeric mark
  * (Absent/Pending/blank-with-status) as 0 marks ("Below Basic"); the Grade column is BLANK for
  * those, so the formula table counts only students with a real numeric mark. Expect the
  * formula table's totals to be lower by exactly those students - see compare...() below.
@@ -75,13 +75,22 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
       if (!isGradeColName_(hdr[i]) || !/ - Max Marks$/.test(String(hdr[i - 1] || ''))) continue; // Markscode.js
       const subject = String(hdr[i - 2]);
       const gradeRange = colRange(i);
+      const marksRange = colRange(i - 2); // the subject's own marks column - holds the status words
       pairList.forEach(function (p) {
         const row = keyRows.length + 2; // sheet row this will land on
         keyRows.push([p[0], classLabel, subject, p[1]]);
         const f = [];
         for (let b = 0; b < 4; b++) {
           const bandHeaderCell = marksColLetter_(4 + b) + '$1'; // E..H row 1 holds the band label
-          f.push('=COUNTIFS(' + clusterRange + ',$A' + row + ',' + examRange + ',$D' + row + ',' + gradeRange + ',' + bandHeaderCell + ')');
+          let formula = '=COUNTIFS(' + clusterRange + ',$A' + row + ',' + examRange + ',$D' + row + ',' + gradeRange + ',' + bandHeaderCell + ')';
+          if (b === 0) {
+            // Absent / Pending / Leave count as 0 marks, i.e. Below Basic (decided 2026-10-01, same rule as
+            // numericMarksForAverage_, ReportsCode.js). Blank cells and Migrated / Not Opted do NOT count.
+            ['Absent', 'Pending', 'Leave'].forEach(function (word) {
+              formula += '+COUNTIFS(' + clusterRange + ',$A' + row + ',' + examRange + ',$D' + row + ',' + marksRange + ',"' + word + '")';
+            });
+          }
+          f.push(formula);
         }
         f.push('=SUM(E' + row + ':H' + row + ')');
         formulaRows.push(f);
