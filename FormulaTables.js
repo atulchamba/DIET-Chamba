@@ -98,6 +98,10 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
     }
   });
 
+  if (!keyRows.length) { // no Grade columns yet in this Block - an empty sheet would only confuse
+    Logger.log('[FORMULA TABLE] ' + block + ': NOTHING WRITTEN - no "<Subject> - Grade" columns found in its Marks_ClassN sheets. Run applyMarksSheets for this Block (MarksSheetsMigration.js) first.');
+    return;
+  }
   let out = ss.getSheetByName(FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_);
   if (out) out.clear(); else out = ss.insertSheet(FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_);
   const needRows = keyRows.length + 1;
