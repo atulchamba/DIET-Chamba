@@ -40,7 +40,12 @@ function formulaTableBlockSpreadsheet_(block) {
   return getDataSpreadsheetForSchool_(codes[0]); // Markscode.js
 }
 
-function buildGradeBandByClusterFormulasForBlock_(block) {
+/**
+ * OLD design (kept for reference, no longer called): five COUNTIFS per row, each rescanning whole
+ * Marks_ClassN columns. Fine for PANGI (428 rows) but CHAMBA (128 schools, 35k Marks rows) timed out
+ * ("Service Spreadsheets timed out") while writing/calculating them. Replaced below by a helper-sheet design.
+ */
+function buildGradeBandByClusterFormulasForBlockCountifs_(block) {
   const ss = formulaTableBlockSpreadsheet_(block);
   const headers = ['Cluster', 'Class', 'Subject', 'Exam Name'].concat(FORMULA_TABLE_BAND_LABELS_).concat(['Total Students']);
   const keyRows = [];   // [cluster, classLabel, subject, exam]
@@ -257,3 +262,99 @@ function buildGradeBandByClusterFormulasSundla()     { requireEditorContext_(); 
 function compareGradeBandByClusterFormulasSundla()   { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('SUNDLA'); }
 function buildGradeBandByClusterFormulasTissa()      { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('TISSA'); }
 function compareGradeBandByClusterFormulasTissa()    { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('TISSA'); }
+
+// ---------------------------------------------------------------------------------------------
+// v2 (2026-10-02): HELPER-SHEET design - scales to the big Blocks.
+// One QUERY per (Class, Subject) summarises that subject once, into a small long table on a helper
+// sheet "GradeBandHelperF" (Cluster | Exam | Band | Count - a few hundred rows at most). The main
+// table's number cells are then cheap SUMIFS over that small helper block, not a scan of 35,000 Marks
+// rows. Same results as the COUNTIFS version: the QUERY's third column is the Grade, or "Below Basic"
+// for a mark of Absent / Pending / Leave (the rule decided 2026-10-01); blanks, Migrated, Not Opted are left out.
+// ---------------------------------------------------------------------------------------------
+const FORMULA_TABLE_HELPER_SHEET_ = 'GradeBandHelperF';
+
+function buildGradeBandByClusterFormulasForBlock_(block) {
+  const ss = formulaTableBlockSpreadsheet_(block);
+  const headers = ['Cluster', 'Class', 'Subject', 'Exam Name'].concat(FORMULA_TABLE_BAND_LABELS_).concat(['Total Students']);
+  const keyRows = [];
+  const formulaRows = [];
+  const helperLabels = [], helperFormulas = []; // one cell per helper column (sparse)
+  let helperCols = 0;
+  const H = "'" + FORMULA_TABLE_HELPER_SHEET_ + "'!";
+
+  GRADE_BAND_TABLE_CLASS_LIST_.forEach(function (c) { // ReportsCode.js
+    const sheet = ss.getSheetByName(marksSheetName_(c)); // Markscode.js
+    if (!sheet || sheet.getLastRow() < 2) return;
+    const hdr = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const iCluster = hdr.indexOf('Cluster'), iExam = hdr.indexOf('Exam Name');
+    if (iCluster === -1 || iExam === -1) return;
+
+    const n = sheet.getLastRow() - 1;
+    const clusters = sheet.getRange(2, iCluster + 1, n, 1).getValues();
+    const exams = sheet.getRange(2, iExam + 1, n, 1).getValues();
+    const pairs = {};
+    for (let r = 0; r < n; r++) {
+      const cl = String(clusters[r][0] || '').trim(), ex = String(exams[r][0] || '').trim();
+      if (cl && ex) pairs[cl + '\u0001' + ex] = [cl, ex];
+    }
+    const pairList = Object.keys(pairs).map(function (k) { return pairs[k]; })
+      .sort(function (a, b) { return a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]); });
+
+    const q = "'" + sheet.getName().replace(/'/g, "''") + "'!";
+    const colRange = function (idx0) { const L = marksColLetter_(idx0); return q + '$' + L + '$2:$' + L; }; // Markscode.js
+    const classLabel = gradeBandTableClassLabel_(c); // ReportsCode.js
+
+    for (let i = 2; i < hdr.length; i++) {
+      if (!isGradeColName_(hdr[i]) || !/ - Max Marks$/.test(String(hdr[i - 1] || ''))) continue; // Markscode.js
+      const subject = String(hdr[i - 2]);
+      const g = colRange(i), m = colRange(i - 2);
+      const derived = 'ARRAYFORMULA(IF(' + g + '<>"",' + g + ',IF((' + m + '="Absent")+(' + m + '="Pending")+(' + m + '="Leave")>0,"' + FORMULA_TABLE_BAND_LABELS_[0] + '","")))';
+      const h0 = helperCols; helperCols += 5; // 4 columns used + 1 gap
+      helperLabels[h0] = classLabel + ' | ' + subject;
+      helperFormulas[h0] = '=QUERY({' + colRange(iCluster) + ',' + colRange(iExam) + ',' + derived + '},"select Col1, Col2, Col3, count(Col3) where Col3 <> \'\' group by Col1, Col2, Col3",0)';
+      const rng = function (k) { const L = marksColLetter_(h0 + k); return H + '$' + L + '$2:$' + L; };
+      const hCluster = rng(0), hExam = rng(1), hBand = rng(2), hCount = rng(3);
+      pairList.forEach(function (p) {
+        const row = keyRows.length + 2;
+        keyRows.push([p[0], classLabel, subject, p[1]]);
+        const f = [];
+        for (let b = 0; b < 4; b++) {
+          f.push('=SUMIFS(' + hCount + ',' + hCluster + ',$A' + row + ',' + hExam + ',$D' + row + ',' + hBand + ',' + marksColLetter_(4 + b) + '$1)');
+        }
+        f.push('=SUM(E' + row + ':H' + row + ')');
+        formulaRows.push(f);
+      });
+    }
+  });
+
+  if (!keyRows.length) {
+    Logger.log('[FORMULA TABLE] ' + block + ': NOTHING WRITTEN - no "<Subject> - Grade" columns found in its Marks_ClassN sheets. Run applyMarksSheets for this Block (MarksSheetsMigration.js) first.');
+    return;
+  }
+
+  // 1. helper sheet first
+  let helper = ss.getSheetByName(FORMULA_TABLE_HELPER_SHEET_);
+  if (helper) helper.clear(); else helper = ss.insertSheet(FORMULA_TABLE_HELPER_SHEET_);
+  if (helper.getMaxColumns() < helperCols) helper.insertColumnsAfter(helper.getMaxColumns(), helperCols - helper.getMaxColumns());
+  const labelRow = [], formulaRow = [];
+  for (let k = 0; k < helperCols; k++) { labelRow.push(helperLabels[k] || ''); formulaRow.push(helperFormulas[k] || ''); }
+  helper.getRange(1, 1, 1, helperCols).setValues([labelRow]);
+  helper.getRange(2, 1, 1, helperCols).setFormulas([formulaRow]);
+  SpreadsheetApp.flush();
+
+  // 2. main table: keys, then formulas in chunks so no single call has to finish a huge recalculation
+  let out = ss.getSheetByName(FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_);
+  if (out) out.clear(); else out = ss.insertSheet(FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_);
+  const needRows = keyRows.length + 1;
+  if (out.getMaxRows() < needRows) out.insertRowsAfter(out.getMaxRows(), needRows - out.getMaxRows());
+  out.getRange(1, 1, 1, headers.length).setValues([headers]);
+  out.setFrozenRows(1);
+  out.getRange(2, 1, keyRows.length, 4).setValues(keyRows);
+  const CHUNK = 300;
+  for (let s = 0; s < formulaRows.length; s += CHUNK) {
+    const part = formulaRows.slice(s, s + CHUNK);
+    out.getRange(2 + s, 5, part.length, 5).setFormulas(part);
+    SpreadsheetApp.flush();
+  }
+  Logger.log('[FORMULA TABLE] ' + block + ': "' + FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_ + '" written - ' + keyRows.length + ' row(s), ' + (formulaRows.length * 5) + ' formula(s); helper sheet "' + FORMULA_TABLE_HELPER_SHEET_ + '" has ' + (helperCols / 5) + ' summary block(s).');
+}
