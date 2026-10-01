@@ -136,17 +136,27 @@ function compareGradeBandByClusterFormulasForBlock_(block) {
   };
   const A = read(a), F = read(f);
   let same = 0, differ = 0, onlyScript = 0, onlyFormula = 0, totalScript = 0, totalFormula = 0;
-  const samples = [], sampDiffer = [], sampOnlyScript = [], sampOnlyFormula = [];
+  const samples = [], sampDiffer = [], sampOnlyScript = [], sampOnlyFormula = [], sampUnexplained = [];
+  let explainedByBlanks = 0, unexplained = 0;
   Object.keys(A).forEach(function (k) {
     totalScript += A[k][4];
     if (!F[k]) { onlyScript++; if (sampOnlyScript.length < 10) sampOnlyScript.push('only in SCRIPT table: ' + k + '  script=' + A[k].join('/')); return; }
     totalFormula += F[k][4];
     if (A[k].join(',') === F[k].join(',')) same++;
-    else { differ++; if (sampDiffer.length < 6) sampDiffer.push(k + '  script=' + A[k].join('/') + '  formula=' + F[k].join('/')); }
+    else {
+      differ++;
+      // "Explained": Basic/Proficient/Advanced identical and the script's Below Basic is >= the formula's - i.e. the
+      // gap is only students with a blank mark cell, which the formula table deliberately does not count.
+      const sa = A[k], fo = F[k];
+      if (sa[1] === fo[1] && sa[2] === fo[2] && sa[3] === fo[3] && sa[0] >= fo[0]) explainedByBlanks++;
+      else { unexplained++; if (sampUnexplained.length < 10) sampUnexplained.push('UNEXPLAINED: ' + k + '  script=' + sa.join('/') + '  formula=' + fo.join('/')); }
+      if (sampDiffer.length < 6) sampDiffer.push(k + '  script=' + sa.join('/') + '  formula=' + fo.join('/'));
+    }
   });
   Object.keys(F).forEach(function (k) { if (!A[k]) { onlyFormula++; if (sampOnlyFormula.length < 10) sampOnlyFormula.push('only in FORMULA table: ' + k + '  formula=' + F[k].join('/')); } });
-  sampOnlyScript.concat(sampOnlyFormula).concat(sampDiffer).forEach(function (s) { samples.push(s); });
+  sampUnexplained.concat(sampOnlyScript).concat(sampOnlyFormula).concat(sampDiffer).forEach(function (s) { samples.push(s); });
   Logger.log('[COMPARE] ' + block + ': ' + same + ' row(s) identical, ' + differ + ' differ, ' + onlyScript + ' only in the script table, ' + onlyFormula + ' only in the formula table. Total Students (matching rows): script ' + totalScript + ' vs formula ' + totalFormula + '.');
+  Logger.log('[COMPARE] Of the ' + differ + ' differing row(s): ' + explainedByBlanks + ' are explained by blank cells only (Basic/Proficient/Advanced identical, script Below Basic >= formula), ' + unexplained + ' are NOT explained.');
   samples.forEach(function (s) { Logger.log('[COMPARE]   ' + s); });
 }
 
