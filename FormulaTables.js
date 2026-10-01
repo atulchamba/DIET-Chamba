@@ -133,3 +133,32 @@ function compareGradeBandByClusterFormulasForBlock_(block) {
 
 function buildGradeBandByClusterFormulasPangi()   { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('PANGI'); }
 function compareGradeBandByClusterFormulasPangi() { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('PANGI'); }
+
+/**
+ * Diagnostic for the COMPARE difference: for ONE Class/Subject/Exam in a Block, counts what is in the
+ * marks cells - real numbers vs each status word (Absent/Pending/...) vs blank - so we can see which of
+ * those the script-built table counts as "Below Basic" and the formula table (Grade column) does not.
+ */
+function diagnoseGradeBandDifferenceForBlock_(block, classNum, subject, examName) {
+  const ss = formulaTableBlockSpreadsheet_(block);
+  const sheet = ss.getSheetByName(marksSheetName_(classNum)); // Markscode.js
+  if (!sheet) { Logger.log('[DIAGNOSE] no sheet for class ' + classNum); return; }
+  const values = sheet.getDataRange().getValues();
+  const hdr = values[0];
+  const iSub = hdr.indexOf(subject), iExam = hdr.indexOf('Exam Name'), iMig = hdr.indexOf('Migrated'), iGrade = hdr.indexOf(subject + ' - Grade');
+  if (iSub === -1 || iExam === -1) { Logger.log('[DIAGNOSE] column "' + subject + '" or "Exam Name" not found'); return; }
+  let numeric = 0, blank = 0, migratedRows = 0, gradeFilled = 0;
+  const words = {};
+  values.slice(1).forEach(function (r) {
+    if (String(r[iExam]).trim() !== examName) return;
+    if (iMig !== -1 && String(r[iMig]).trim().toLowerCase() === 'migrated') { migratedRows++; return; }
+    const v = r[iSub];
+    if (iGrade !== -1 && String(r[iGrade]).trim() !== '') gradeFilled++;
+    if (v === '' || v === null) blank++;
+    else if (typeof v === 'number') numeric++;
+    else { const w = String(v).trim(); words[w] = (words[w] || 0) + 1; }
+  });
+  Logger.log('[DIAGNOSE] ' + block + ' Class ' + classNum + ' / ' + subject + ' / ' + examName + ': numeric marks=' + numeric + ', blank=' + blank + ', words=' + JSON.stringify(words) + ', migrated rows skipped=' + migratedRows + ', rows with a Grade=' + gradeFilled + '.');
+}
+
+function diagnoseGradeBandDifferencePangi() { requireEditorContext_(); diagnoseGradeBandDifferenceForBlock_('PANGI', '1', 'English', 'Unit Test 1'); }
