@@ -1,0 +1,135 @@
+/**
+ * ============================================================
+ * FORMULA-DRIVEN CONSOLIDATED TABLES - PILOT (FormulaTables.js) - 2026-10-01
+ * ============================================================
+ * Pilot of replacing the script-built GradeBandByCluster table (ReportsCode.js,
+ * buildGradeBandConsolidatedTablesForBlock_) with a sheet whose NUMBERS are native
+ * Sheets formulas over the per-subject "<Subject> - Grade" columns now in every
+ * Marks_ClassN sheet (Markscode.js, subjectGradeHeaderFormula_). A saved mark changes a
+ * Grade cell and the counts update by themselves - no rebuild job.
+ *
+ * ADDITIVE: writes a NEW sheet "GradeBandByClusterF" in the Block's data spreadsheet and
+ * changes nothing else; the existing "GradeBandByCluster" stays as is, for comparison.
+ *
+ * Same columns as GradeBandByCluster:
+ *   Cluster | Class | Subject | Exam Name | Below Basic (0-40%) | Basic (40-60%) |
+ *   Proficient (60-80%) | Advanced (80-100%) | Total Students
+ * The ROW LIST (which Cluster/Class/Subject/Exam combinations exist) is written by this script
+ * from the Marks sheets; the five number columns on each row are formulas, e.g.
+ *   =COUNTIFS(Marks_Class7!$G$2:$G, $A2, Marks_Class7!$N$2:$N, $D2, Marks_Class7!$Q$2:$Q, E$1)
+ * (the band label in the header cell is the criterion). Run the builder again when a new Exam,
+ * Subject or Cluster appears; the counts themselves never need a re-run.
+ *
+ * KNOWN DIFFERENCE from the script-built table: that one counts a non-numeric mark
+ * (Absent/Pending/blank-with-status) as 0 marks ("Below Basic"); the Grade column is BLANK for
+ * those, so the formula table counts only students with a real numeric mark. Expect the
+ * formula table's totals to be lower by exactly those students - see compare...() below.
+ *
+ * Run order (Pangi pilot):
+ *   1. buildGradeBandByClusterFormulasPangi()    - this file
+ *   2. compareGradeBandByClusterFormulasPangi()  - this file; read the log
+ * ============================================================
+ */
+
+const FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_ = 'GradeBandByClusterF';
+const FORMULA_TABLE_BAND_LABELS_ = ['Below Basic (0-40%)', 'Basic (40-60%)', 'Proficient (60-80%)', 'Advanced (80-100%)'];
+
+function formulaTableBlockSpreadsheet_(block) {
+  const codes = schoolCodesInBlocks_([block]); // ReportsCode.js
+  if (!codes.length) throw new Error('No Schools found for Block ' + block);
+  return getDataSpreadsheetForSchool_(codes[0]); // Markscode.js
+}
+
+function buildGradeBandByClusterFormulasForBlock_(block) {
+  const ss = formulaTableBlockSpreadsheet_(block);
+  const headers = ['Cluster', 'Class', 'Subject', 'Exam Name'].concat(FORMULA_TABLE_BAND_LABELS_).concat(['Total Students']);
+  const keyRows = [];   // [cluster, classLabel, subject, exam]
+  const formulaRows = []; // [E..I formulas]
+
+  GRADE_BAND_TABLE_CLASS_LIST_.forEach(function (c) { // ReportsCode.js
+    const sheet = ss.getSheetByName(marksSheetName_(c)); // Markscode.js
+    if (!sheet || sheet.getLastRow() < 2) return;
+    const lastCol = sheet.getLastColumn();
+    const hdr = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    const iCluster = hdr.indexOf('Cluster'), iExam = hdr.indexOf('Exam Name');
+    if (iCluster === -1 || iExam === -1) return;
+
+    // distinct (Cluster, Exam Name) pairs that really have rows in this class
+    const n = sheet.getLastRow() - 1;
+    const clusters = sheet.getRange(2, iCluster + 1, n, 1).getValues();
+    const exams = sheet.getRange(2, iExam + 1, n, 1).getValues();
+    const pairs = {};
+    for (let r = 0; r < n; r++) {
+      const cl = String(clusters[r][0] || '').trim(), ex = String(exams[r][0] || '').trim();
+      if (cl && ex) pairs[cl + '\u0001' + ex] = [cl, ex];
+    }
+    const pairList = Object.keys(pairs).map(function (k) { return pairs[k]; })
+      .sort(function (a, b) { return a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]); });
+
+    const q = "'" + sheet.getName().replace(/'/g, "''") + "'!";
+    const colRange = function (idx0) { const L = marksColLetter_(idx0); return q + '$' + L + '$2:$' + L; }; // Markscode.js
+    const clusterRange = colRange(iCluster), examRange = colRange(iExam);
+    const classLabel = gradeBandTableClassLabel_(c); // ReportsCode.js
+
+    for (let i = 2; i < hdr.length; i++) {
+      if (!isGradeColName_(hdr[i]) || !/ - Max Marks$/.test(String(hdr[i - 1] || ''))) continue; // Markscode.js
+      const subject = String(hdr[i - 2]);
+      const gradeRange = colRange(i);
+      pairList.forEach(function (p) {
+        const row = keyRows.length + 2; // sheet row this will land on
+        keyRows.push([p[0], classLabel, subject, p[1]]);
+        const f = [];
+        for (let b = 0; b < 4; b++) {
+          const bandHeaderCell = marksColLetter_(4 + b) + '$1'; // E..H row 1 holds the band label
+          f.push('=COUNTIFS(' + clusterRange + ',$A' + row + ',' + examRange + ',$D' + row + ',' + gradeRange + ',' + bandHeaderCell + ')');
+        }
+        f.push('=SUM(E' + row + ':H' + row + ')');
+        formulaRows.push(f);
+      });
+    }
+  });
+
+  let out = ss.getSheetByName(FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_);
+  if (out) out.clear(); else out = ss.insertSheet(FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_);
+  const needRows = keyRows.length + 1;
+  if (out.getMaxRows() < needRows) out.insertRowsAfter(out.getMaxRows(), needRows - out.getMaxRows());
+  out.getRange(1, 1, 1, headers.length).setValues([headers]);
+  out.setFrozenRows(1);
+  if (keyRows.length) {
+    out.getRange(2, 1, keyRows.length, 4).setValues(keyRows);
+    out.getRange(2, 5, formulaRows.length, 5).setFormulas(formulaRows);
+  }
+  SpreadsheetApp.flush();
+  Logger.log('[FORMULA TABLE] ' + block + ': "' + FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_ + '" written - ' + keyRows.length + ' row(s), ' + (formulaRows.length * 5) + ' formula(s).');
+}
+
+/** Compares the formula table against the script-built GradeBandByCluster, row by row. */
+function compareGradeBandByClusterFormulasForBlock_(block) {
+  const ss = formulaTableBlockSpreadsheet_(block);
+  const a = ss.getSheetByName(GRADE_BAND_TABLE_SHEET_NAMES_.cluster); // ReportsCode.js - script-built
+  const f = ss.getSheetByName(FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_);
+  if (!a) { Logger.log('[COMPARE] ' + block + ': no script-built "' + GRADE_BAND_TABLE_SHEET_NAMES_.cluster + '" sheet to compare with yet.'); return; }
+  if (!f) { Logger.log('[COMPARE] ' + block + ': run the builder first - no "' + FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_ + '" sheet.'); return; }
+  SpreadsheetApp.flush();
+  const read = function (sh) {
+    const v = sh.getDataRange().getValues(), m = {};
+    v.slice(1).forEach(function (r) { if (r[0] !== '') m[[r[0], r[1], r[2], r[3]].join('|')] = r.slice(4, 9).map(Number); });
+    return m;
+  };
+  const A = read(a), F = read(f);
+  let same = 0, differ = 0, onlyScript = 0, onlyFormula = 0, totalScript = 0, totalFormula = 0;
+  const samples = [];
+  Object.keys(A).forEach(function (k) {
+    totalScript += A[k][4];
+    if (!F[k]) { onlyScript++; if (samples.length < 12) samples.push('only in script table: ' + k); return; }
+    totalFormula += F[k][4];
+    if (A[k].join(',') === F[k].join(',')) same++;
+    else { differ++; if (samples.length < 12) samples.push(k + '  script=' + A[k].join('/') + '  formula=' + F[k].join('/')); }
+  });
+  Object.keys(F).forEach(function (k) { if (!A[k]) { onlyFormula++; if (samples.length < 12) samples.push('only in formula table: ' + k); } });
+  Logger.log('[COMPARE] ' + block + ': ' + same + ' row(s) identical, ' + differ + ' differ, ' + onlyScript + ' only in the script table, ' + onlyFormula + ' only in the formula table. Total Students (matching rows): script ' + totalScript + ' vs formula ' + totalFormula + '.');
+  samples.forEach(function (s) { Logger.log('[COMPARE]   ' + s); });
+}
+
+function buildGradeBandByClusterFormulasPangi()   { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('PANGI'); }
+function compareGradeBandByClusterFormulasPangi() { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('PANGI'); }
