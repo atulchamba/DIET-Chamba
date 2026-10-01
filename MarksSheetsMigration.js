@@ -23,7 +23,7 @@
  * ============================================================
  */
 
-const MARKS_SHEETS_MIGRATION_TIME_BUDGET_MS_ = 5 * 60 * 1000;
+const MARKS_SHEETS_MIGRATION_TIME_BUDGET_MS_ = 4.5 * 60 * 1000; // 4.5 min (was 5): FormulaRolloutAuto.js may start it up to ~20s into a trigger run
 
 function marksSheetsMigrationForBlock_(block, apply) {
   const label = (apply ? 'APPLY' : 'PREVIEW') + ' Marks sheets, ' + block + ': ';

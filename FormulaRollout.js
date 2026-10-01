@@ -43,15 +43,16 @@ function formulaRolloutForBlock_(block) {
   const finished = step.run(block);
   if (!finished) {
     Logger.log('[ROLLOUT ' + block + '] step ' + (idx + 1) + ' NOT finished yet - run the same function again to continue it.');
-    return;
+    return false;
   }
   if (idx + 1 >= FORMULA_ROLLOUT_STEPS_.length) {
     props.deleteProperty(key);
     Logger.log('[ROLLOUT ' + block + '] ALL STEPS DONE. Read the COMPARE lines above; the Block is ready.');
-    return;
+    return true; // whole Block finished (used by FormulaRolloutAuto.js)
   }
   props.setProperty(key, String(idx + 1));
   Logger.log('[ROLLOUT ' + block + '] step ' + (idx + 1) + ' finished. Run the same function again for step ' + (idx + 2) + ': ' + FORMULA_ROLLOUT_STEPS_[idx + 1].name + '.');
+  return false;
 }
 
 function rolloutFormulaTablesBanikhet()   { requireEditorContext_(); formulaRolloutForBlock_('BANIKHET'); }
