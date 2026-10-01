@@ -167,7 +167,31 @@ function diagnoseGradeBandDifferenceForBlock_(block, classNum, subject, examName
     else if (typeof v === 'number') numeric++;
     else { const w = String(v).trim(); words[w] = (words[w] || 0) + 1; }
   });
+  diagnoseLastBlank_ = blank;
   Logger.log('[DIAGNOSE] ' + block + ' Class ' + classNum + ' / ' + subject + ' / ' + examName + ': numeric marks=' + numeric + ', blank=' + blank + ', words=' + JSON.stringify(words) + ', migrated rows skipped=' + migratedRows + ', rows with a Grade=' + gradeFilled + '.');
 }
 
 function diagnoseGradeBandDifferencePangi() { requireEditorContext_(); diagnoseGradeBandDifferenceForBlock_('PANGI', '1', 'English', 'Unit Test 1'); }
+
+let diagnoseLastBlank_ = 0; // set by diagnoseGradeBandDifferenceForBlock_ for the caller below
+
+/**
+ * Tests the explanation "the whole remaining gap is blank cells" on the 12 Class 1 rows whose
+ * script-vs-formula gap was printed by compareGradeBandByClusterFormulasPangi (script total minus
+ * formula total): each row's blank-cell count should equal its gap.
+ */
+function diagnoseBlankGapsPangi() {
+  requireEditorContext_();
+  const expectedGap = {
+    'English|Unit Test 1': 8, 'Hindi|Unit Test 1': 3, 'Mathematics|Unit Test 1': 1, 'EVS|Unit Test 1': 1,
+    'English|Unit Test 2': 1, 'Hindi|Unit Test 2': 1, 'Mathematics|Unit Test 2': 1, 'EVS|Unit Test 2': 1,
+    'English|Unit Test 3': 3, 'Hindi|Unit Test 3': 7, 'Mathematics|Unit Test 3': 3, 'EVS|Unit Test 3': 7
+  };
+  let ok = 0, bad = 0;
+  Object.keys(expectedGap).forEach(function (k) {
+    const parts = k.split('|');
+    diagnoseGradeBandDifferenceForBlock_('PANGI', '1', parts[0], parts[1]);
+    if (diagnoseLastBlank_ === expectedGap[k]) ok++; else { bad++; Logger.log('[BLANK-GAP] MISMATCH ' + k + ': blank cells=' + diagnoseLastBlank_ + ' but gap=' + expectedGap[k]); }
+  });
+  Logger.log('[BLANK-GAP] ' + ok + ' of ' + (ok + bad) + ' rows: blank-cell count equals the script-vs-formula gap exactly.');
+}
