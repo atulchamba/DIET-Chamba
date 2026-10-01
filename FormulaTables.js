@@ -136,15 +136,16 @@ function compareGradeBandByClusterFormulasForBlock_(block) {
   };
   const A = read(a), F = read(f);
   let same = 0, differ = 0, onlyScript = 0, onlyFormula = 0, totalScript = 0, totalFormula = 0;
-  const samples = [];
+  const samples = [], sampDiffer = [], sampOnlyScript = [], sampOnlyFormula = [];
   Object.keys(A).forEach(function (k) {
     totalScript += A[k][4];
-    if (!F[k]) { onlyScript++; if (samples.length < 12) samples.push('only in script table: ' + k); return; }
+    if (!F[k]) { onlyScript++; if (sampOnlyScript.length < 10) sampOnlyScript.push('only in SCRIPT table: ' + k + '  script=' + A[k].join('/')); return; }
     totalFormula += F[k][4];
     if (A[k].join(',') === F[k].join(',')) same++;
-    else { differ++; if (samples.length < 12) samples.push(k + '  script=' + A[k].join('/') + '  formula=' + F[k].join('/')); }
+    else { differ++; if (sampDiffer.length < 6) sampDiffer.push(k + '  script=' + A[k].join('/') + '  formula=' + F[k].join('/')); }
   });
-  Object.keys(F).forEach(function (k) { if (!A[k]) { onlyFormula++; if (samples.length < 12) samples.push('only in formula table: ' + k); } });
+  Object.keys(F).forEach(function (k) { if (!A[k]) { onlyFormula++; if (sampOnlyFormula.length < 10) sampOnlyFormula.push('only in FORMULA table: ' + k + '  formula=' + F[k].join('/')); } });
+  sampOnlyScript.concat(sampOnlyFormula).concat(sampDiffer).forEach(function (s) { samples.push(s); });
   Logger.log('[COMPARE] ' + block + ': ' + same + ' row(s) identical, ' + differ + ' differ, ' + onlyScript + ' only in the script table, ' + onlyFormula + ' only in the formula table. Total Students (matching rows): script ' + totalScript + ' vs formula ' + totalFormula + '.');
   samples.forEach(function (s) { Logger.log('[COMPARE]   ' + s); });
 }
