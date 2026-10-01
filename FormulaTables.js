@@ -265,19 +265,26 @@ function buildGradeBandByClusterFormulasTissa()      { requireEditorContext_(); 
 function compareGradeBandByClusterFormulasTissa()    { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('TISSA'); }
 
 // ---------------------------------------------------------------------------------------------
-// v2 (2026-10-02): HELPER-SHEET design - scales to the big Blocks.
+// v2 (2026-10-02): HELPER-SHEET design - scales to the big Blocks. (v3, same day: groups by Exam ID.)
 // One QUERY per (Class, Subject) summarises that subject once, into a small long table on a helper
-// sheet "GradeBandHelperF" (Cluster | Exam | Band | Count - a few hundred rows at most). The main
+// sheet "GradeBandHelperF" (Cluster | Exam ID | Band | Count - a few hundred rows at most). The main
 // table's number cells are then cheap SUMIFS over that small helper block, not a scan of 35,000 Marks
-// rows. Same results as the COUNTIFS version: the QUERY's third column is the Grade, or "Below Basic"
-// for a mark of Absent / Pending / Leave (the rule decided 2026-10-01); blanks, Migrated, Not Opted are left out.
+// rows. The QUERY's third column is the Grade, or "Below Basic" for a mark of Absent / Pending / Leave
+// (the rule decided 2026-10-01); blanks, Migrated and Not Opted are left out.
+//
+// v3: rows are keyed by EXAM ID, not by the Exam Name stored on each Marks row (that text goes stale
+// when an exam is renamed - CHAMBA showed "Test 5" next to "Unit Test 5"). The Exam Name column shows
+// the exam's CURRENT name (Exams sheet via getActiveExams, Markscode.js); the Exam ID sits in column J,
+// which the SUMIFS read. An Exam ID that is not an active exam (e.g. a deleted test exam) gets no row,
+// same as the script-built table. If an exam is renamed later, run the builder again.
 // ---------------------------------------------------------------------------------------------
 const FORMULA_TABLE_HELPER_SHEET_ = 'GradeBandHelperF';
 
 function buildGradeBandByClusterFormulasForBlock_(block) {
   const ss = formulaTableBlockSpreadsheet_(block);
-  const headers = ['Cluster', 'Class', 'Subject', 'Exam Name'].concat(FORMULA_TABLE_BAND_LABELS_).concat(['Total Students']);
-  const keyRows = [];
+  const headers = ['Cluster', 'Class', 'Subject', 'Exam Name'].concat(FORMULA_TABLE_BAND_LABELS_).concat(['Total Students', 'Exam ID']);
+  const examName = examNameById_(getActiveExams()); // ReportsCode.js / Markscode.js - { examId: current exam name }
+  const keyRows = [], examIds = [];
   const formulaRows = [];
   const helperLabels = [], helperFormulas = []; // one cell per helper column (sparse)
   let helperCols = 0;
@@ -287,7 +294,7 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
     const sheet = ss.getSheetByName(marksSheetName_(c)); // Markscode.js
     if (!sheet || sheet.getLastRow() < 2) return;
     const hdr = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-    const iCluster = hdr.indexOf('Cluster'), iExam = hdr.indexOf('Exam Name');
+    const iCluster = hdr.indexOf('Cluster'), iExam = hdr.indexOf('Exam ID');
     if (iCluster === -1 || iExam === -1) return;
 
     const n = sheet.getLastRow() - 1;
@@ -296,10 +303,10 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
     const pairs = {};
     for (let r = 0; r < n; r++) {
       const cl = String(clusters[r][0] || '').trim(), ex = String(exams[r][0] || '').trim();
-      if (cl && ex) pairs[cl + '\u0001' + ex] = [cl, ex];
+      if (cl && ex && examName[ex]) pairs[cl + '\u0001' + ex] = [cl, ex];
     }
     const pairList = Object.keys(pairs).map(function (k) { return pairs[k]; })
-      .sort(function (a, b) { return a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]); });
+      .sort(function (a, b) { return a[0].localeCompare(b[0]) || String(examName[a[1]]).localeCompare(String(examName[b[1]])); });
 
     const q = "'" + sheet.getName().replace(/'/g, "''") + "'!";
     const colRange = function (idx0) { const L = marksColLetter_(idx0); return q + '$' + L + '$2:$' + L; }; // Markscode.js
@@ -317,10 +324,11 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
       const hCluster = rng(0), hExam = rng(1), hBand = rng(2), hCount = rng(3);
       pairList.forEach(function (p) {
         const row = keyRows.length + 2;
-        keyRows.push([p[0], classLabel, subject, p[1]]);
+        keyRows.push([p[0], classLabel, subject, examName[p[1]]]);
+        examIds.push([p[1]]);
         const f = [];
         for (let b = 0; b < 4; b++) {
-          f.push('=SUMIFS(' + hCount + ',' + hCluster + ',$A' + row + ',' + hExam + ',$D' + row + ',' + hBand + ',' + marksColLetter_(4 + b) + '$1)');
+          f.push('=SUMIFS(' + hCount + ',' + hCluster + ',$A' + row + ',' + hExam + ',$J' + row + ',' + hBand + ',' + marksColLetter_(4 + b) + '$1)');
         }
         f.push('=SUM(E' + row + ':H' + row + ')');
         formulaRows.push(f);
@@ -343,14 +351,16 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
   helper.getRange(2, 1, 1, helperCols).setFormulas([formulaRow]);
   SpreadsheetApp.flush();
 
-  // 2. main table: keys, then formulas in chunks so no single call has to finish a huge recalculation
+  // 2. main table: keys + Exam ID, then formulas in chunks so no single call has to finish a huge recalculation
   let out = ss.getSheetByName(FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_);
   if (out) out.clear(); else out = ss.insertSheet(FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_);
   const needRows = keyRows.length + 1;
   if (out.getMaxRows() < needRows) out.insertRowsAfter(out.getMaxRows(), needRows - out.getMaxRows());
+  if (out.getMaxColumns() < headers.length) out.insertColumnsAfter(out.getMaxColumns(), headers.length - out.getMaxColumns());
   out.getRange(1, 1, 1, headers.length).setValues([headers]);
   out.setFrozenRows(1);
   out.getRange(2, 1, keyRows.length, 4).setValues(keyRows);
+  out.getRange(2, 10, examIds.length, 1).setNumberFormat('@').setValues(examIds); // text, so an ID like 001 is not turned into a number
   const CHUNK = 300;
   for (let s = 0; s < formulaRows.length; s += CHUNK) {
     const part = formulaRows.slice(s, s + CHUNK);
