@@ -195,3 +195,61 @@ function diagnoseBlankGapsPangi() {
   });
   Logger.log('[BLANK-GAP] ' + ok + ' of ' + (ok + bad) + ' rows: blank-cell count equals the script-vs-formula gap exactly.');
 }
+
+/**
+ * Logs every Block's size (Schools, and Marks rows in each Class sheet, summed) so the biggest Block
+ * can be picked for the formula-table pilot. Read-only. Run from the editor.
+ */
+function logBlockSizesForFormulaPilot() {
+  requireEditorContext_();
+  const out = [];
+  DUMMY_MARKS_BLOCKS_.forEach(function (block) { // GenerateDummyMarks.js
+    try {
+      const codes = schoolCodesInBlocks_([block]); // ReportsCode.js
+      if (!codes.length) { out.push({ block: block, schools: 0, rows: 0, gradeCols: 0 }); return; }
+      const ss = getDataSpreadsheetForSchool_(codes[0]); // Markscode.js
+      let rows = 0, gradeCols = 0;
+      ss.getSheets().forEach(function (sh) {
+        if (sh.getName().indexOf(MARKS_CONFIG.MARKS_SHEET_PREFIX + 'Class') !== 0) return; // Markscode.js
+        rows += Math.max(0, sh.getLastRow() - 1);
+        const hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+        hdr.forEach(function (h) { if (isGradeColName_(h)) gradeCols++; }); // Markscode.js
+      });
+      out.push({ block: block, schools: codes.length, rows: rows, gradeCols: gradeCols });
+    } catch (e) { out.push({ block: block, schools: -1, rows: -1, gradeCols: -1, err: String(e) }); }
+  });
+  out.sort(function (a, b) { return b.rows - a.rows; });
+  out.forEach(function (o) {
+    Logger.log('[BLOCK SIZE] ' + o.block + ': ' + o.schools + ' school(s), ' + o.rows + ' Marks row(s) in total, ' + o.gradeCols + ' Grade column(s) already added' + (o.err ? ' - ERROR ' + o.err : '') + '.');
+  });
+}
+
+// One build + one compare function per Block (the pilot started with Pangi, above).
+function buildGradeBandByClusterFormulasBanikhet()   { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('BANIKHET'); }
+function compareGradeBandByClusterFormulasBanikhet() { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('BANIKHET'); }
+function buildGradeBandByClusterFormulasBharmour()   { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('BHARMOUR'); }
+function compareGradeBandByClusterFormulasBharmour() { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('BHARMOUR'); }
+function buildGradeBandByClusterFormulasChamba()     { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('CHAMBA'); }
+function compareGradeBandByClusterFormulasChamba()   { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('CHAMBA'); }
+function buildGradeBandByClusterFormulasChowari()    { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('CHOWARI'); }
+function compareGradeBandByClusterFormulasChowari()  { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('CHOWARI'); }
+function buildGradeBandByClusterFormulasGarola()     { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('GAROLA'); }
+function compareGradeBandByClusterFormulasGarola()   { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('GAROLA'); }
+function buildGradeBandByClusterFormulasGehra()      { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('GEHRA'); }
+function compareGradeBandByClusterFormulasGehra()    { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('GEHRA'); }
+function buildGradeBandByClusterFormulasHardaspura()   { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('HARDASPURA'); }
+function compareGradeBandByClusterFormulasHardaspura() { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('HARDASPURA'); }
+function buildGradeBandByClusterFormulasKalhel()     { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('KALHEL'); }
+function compareGradeBandByClusterFormulasKalhel()   { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('KALHEL'); }
+function buildGradeBandByClusterFormulasKiani()      { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('KIANI'); }
+function compareGradeBandByClusterFormulasKiani()    { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('KIANI'); }
+function buildGradeBandByClusterFormulasMehla()      { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('MEHLA'); }
+function compareGradeBandByClusterFormulasMehla()    { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('MEHLA'); }
+function buildGradeBandByClusterFormulasSalooni()    { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('SALOONI'); }
+function compareGradeBandByClusterFormulasSalooni()  { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('SALOONI'); }
+function buildGradeBandByClusterFormulasSihunta()    { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('SIHUNTA'); }
+function compareGradeBandByClusterFormulasSihunta()  { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('SIHUNTA'); }
+function buildGradeBandByClusterFormulasSundla()     { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('SUNDLA'); }
+function compareGradeBandByClusterFormulasSundla()   { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('SUNDLA'); }
+function buildGradeBandByClusterFormulasTissa()      { requireEditorContext_(); buildGradeBandByClusterFormulasForBlock_('TISSA'); }
+function compareGradeBandByClusterFormulasTissa()    { requireEditorContext_(); compareGradeBandByClusterFormulasForBlock_('TISSA'); }
