@@ -135,7 +135,7 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
 
   if (!helperCols) {
     Logger.log('[FORMULA TABLES] ' + block + ': NOTHING WRITTEN - no "<Subject> - Grade" columns found. Run applyMarksSheets for this Block (MarksSheetsMigration.js) first.');
-    return;
+    return false;
   }
 
   // Resumable write phase (2026-10-02): Chamba's cluster-scope tables are ~200,000 formulas, far more than one 6-minute run.
@@ -185,7 +185,7 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
     while (st.done < sp.formulas.length) {
       if (overBudget()) {
         Logger.log('[FORMULA TABLES] ' + block + ' (' + scope + '): TIME BUDGET reached in "' + sp.sheet + '" at row ' + st.done + ' of ' + sp.formulas.length + ' - run the same function again to continue.');
-        return;
+        return false;
       }
       const part = sp.formulas.slice(st.done, st.done + CHUNK);
       out.getRange(2 + st.done, nK + 1, part.length, 5).setFormulas(part);
@@ -196,6 +196,7 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
   }
   props.deleteProperty(propKey);
   Logger.log('[FORMULA TABLES] ' + block + ' (' + scope + ' scope): ALL DONE. Helper sheet "' + FORMULA_TABLE_HELPER2_SHEET_ + '" has ' + (helperCols / 7) + ' summary block(s).');
+  return true; // used by FormulaRollout.js
 }
 
 /** Compares each formula table in `scope` with its script-built twin (keys = the leading label columns). */

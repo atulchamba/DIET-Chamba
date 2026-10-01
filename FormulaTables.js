@@ -378,4 +378,5 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
     SpreadsheetApp.flush();
   }
   Logger.log('[FORMULA TABLE] ' + block + ': "' + FORMULA_TABLE_SHEET_GRADEBAND_CLUSTER_ + '" written - ' + keyRows.length + ' row(s), ' + (formulaRows.length * 5) + ' formula(s); helper sheet "' + FORMULA_TABLE_HELPER_SHEET_ + '" has ' + (helperCols / 5) + ' summary block(s).');
+  return true; // used by FormulaRollout.js
 }

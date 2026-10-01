@@ -29,7 +29,7 @@ function marksSheetsMigrationForBlock_(block, apply) {
   const label = (apply ? 'APPLY' : 'PREVIEW') + ' Marks sheets, ' + block + ': ';
   const start = Date.now();
   const codes = schoolCodesInBlocks_([block]); // ReportsCode.js
-  if (!codes.length) { Logger.log(label + 'no Schools in this Block - nothing to do.'); return; }
+  if (!codes.length) { Logger.log(label + 'no Schools in this Block - nothing to do.'); return true; }
   const ss = getDataSpreadsheetForSchool_(codes[0]); // Markscode.js
   const prefix = MARKS_CONFIG.MARKS_SHEET_PREFIX + 'Class';
   const sheets = ss.getSheets().filter(function (s) { return s.getName().indexOf(prefix) === 0; });
@@ -95,6 +95,7 @@ function marksSheetsMigrationForBlock_(block, apply) {
   }
   Logger.log(label + sheetsDone + '/' + sheets.length + ' sheet(s) checked, ' + cellsChanged + ' Section/Gender/Category cell(s) ' + (apply ? 'converted' : 'to convert') + ', ' + gradeColsAdded + ' Grade column(s) ' + (apply ? 'added' : 'to add') + ', ' + gradeHeadersUpgraded + ' Grade header(s) ' + (apply ? 'upgraded' : 'to upgrade') + (stoppedEarly ? ' - STOPPED EARLY, run again.' : '.'));
   if (apply && (cellsChanged || gradeColsAdded || gradeHeadersUpgraded)) { SpreadsheetApp.flush(); clearAllCaches_(); } // Utilities.js
+  return !stoppedEarly; // true = every sheet checked (used by FormulaRollout.js)
 }
 
 // One pair per Block, same names as buildAllConsolidatedTables<Block>() (ReportsTableBuilders.js).
