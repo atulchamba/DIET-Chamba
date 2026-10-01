@@ -17,14 +17,14 @@
 
 
 // ---- DISTRICT ROLLUP BACKFILL - start/stop/reset (ReportsCode.js: startDistrictRollupBackfill's trigger, backfillDistrictRollupOneBlock_, backfillDistrictRollupForBlock_) ----
-/** Run this ONCE from the editor to start: backfills every Block's District-benchmark data, fully automatically (via a time-driven trigger), until done - no need to keep clicking Run. Already-done Blocks are skipped on a re-run - use resetDistrictRollupBackfill() below first if you want a full recompute (e.g. after a marking window closes). */
+/** Run this ONCE from the editor to start: backfills every Block's District-benchmark data, fully automatically (via a time-driven trigger) - no need to keep clicking Run. Since 2026-10-01 the trigger stays installed and redoes any Block whose marks changed (epoch-based "done" flag), so no routine re-run is needed; use stopDistrictRollupBackfill() to pause it. Up-to-date Blocks are skipped - use resetDistrictRollupBackfill() below first for a full recompute. */
 function startDistrictRollupBackfill() { requireEditorContext_(); return startDistrictRollupBackfill_(); } // Utilities.js - editor/menu entry point; code calls startDistrictRollupBackfill_ directly
 function startDistrictRollupBackfill_() {
   ensureDistrictRollupBackfillTrigger_();
   backfillAllDistrictRollupsAutoResume_();
 }
 
-/** Cancels an in-progress backfill (e.g. to stop early) - run this from the editor. Already-backfilled Blocks are unaffected; re-run startDistrictRollupBackfill() later to continue where it left off. */
+/** Removes the trigger - pauses BOTH an in-progress backfill AND the ongoing keep-fresh loop (the District rollup then goes stale as marks change). Already-backfilled Blocks are unaffected; re-run startDistrictRollupBackfill() later to continue. */
 function stopDistrictRollupBackfill() {
   requireEditorContext_();
   removeDistrictRollupBackfillTrigger_();

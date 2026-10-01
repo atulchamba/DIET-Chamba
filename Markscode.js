@@ -1779,7 +1779,50 @@ function subjectMaxMarksColName_(subjectName) {
   return subjectName + ' - Max Marks';
 }
 
-/** Gets or creates the Marks_Class<N> sheet (one per class, holding every exam), adding any missing subject columns (each Subject gets its own marks column PLUS a paired "<Subject> - Max Marks" column right after it - see subjectMaxMarksColName_). Routed to the school's own Block spreadsheet (see getDataSpreadsheetForSchool_) if one is on file, otherwise the central spreadsheet. */
+// Code -> text maps for Marks_ClassN's Section / Gender / Social Category columns (2026-10-01: those
+// sheets now store the TEXT; the Students sheet still holds the codes). Codes confirmed with DIET
+// Chamba 2026-09-01; Section 1-5 = A-E (same map as Reports.html/MarksIndex.html's SECTION_LABELS_).
+const MARKS_SECTION_LABELS_ = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E' };
+const MARKS_GENDER_LABELS_ = { '1': 'Male', '2': 'Female', '3': 'Transgender' };
+const MARKS_SOCIAL_CATEGORY_LABELS_ = { '1': 'SC', '2': 'ST', '3': 'OBC', '4': 'General' };
+/** A code -> its text; text (or anything unrecognized) passes through unchanged, blank stays blank - so it is safe to run on a value that is already converted. */
+function marksCodeToLabel_(map, raw) {
+  const t = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (!t) return '';
+  return map[normalizeCode_(t)] || t;
+}
+
+/**
+ * The "<Subject> - Grade" column that sits right after a Subject's Max Marks column (2026-10-01).
+ * It is ONE header-cell formula that spills the whole column (header text + a grade per row), so no
+ * code ever writes a grade - Sheets recalculates it on every edit. Bands match GRADE_BANDS_
+ * (ReportsCode.gs): <40 / <60 / <80 / else, on marks / max marks. Blank for a non-numeric mark
+ * (Pending/Absent/Migrated/...) or a missing Max Marks. Every writer of whole Marks_ClassN rows must
+ * leave these columns alone - see blankGradeColumns_.
+ */
+function subjectGradeColName_(subjectName) {
+  return subjectName + ' - Grade';
+}
+function marksColLetter_(index0) { // 0-based column index -> A1 letter(s)
+  let n = index0 + 1, s = '';
+  while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+function subjectGradeHeaderFormula_(subjectName, marksIdx0, maxIdx0) {
+  const m = marksColLetter_(marksIdx0) + '2:' + marksColLetter_(marksIdx0);
+  const x = marksColLetter_(maxIdx0) + '2:' + marksColLetter_(maxIdx0);
+  const title = subjectGradeColName_(subjectName).replace(/"/g, '""');
+  return '={"' + title + '"; ARRAYFORMULA(IF(ISNUMBER(' + m + ')*ISNUMBER(' + x + '), IF(' + x + '>0, '
+    + 'IF(' + m + '/' + x + '<0.4, "Below Basic (0-40%)", IF(' + m + '/' + x + '<0.6, "Basic (40-60%)", IF(' + m + '/' + x + '<0.8, "Proficient (60-80%)", "Advanced (80-100%)"))), ""), ""))}';
+}
+/** True for a "<Subject> - Grade" header. Subject columns are matched by exact name elsewhere, so the only code that needs this is anything iterating ALL headers. */
+function isGradeColName_(header) { return / - Grade$/.test(String(header || '')); }
+/** Blanks the Grade columns of an in-memory block of rows (headers = row 1 values) before it is written back with setValues: getValues returned the COMPUTED grades, and writing those back as plain values would break the spill formula. Writing '' into a spilled cell is a no-op. */
+function blankGradeColumns_(block, headers) {
+  headers.forEach((h, ci) => { if (isGradeColName_(h)) block.forEach(row => { row[ci] = ''; }); });
+}
+
+/** Gets or creates the Marks_Class<N> sheet (one per class, holding every exam), adding any missing subject columns (each Subject gets its own marks column PLUS a paired "<Subject> - Max Marks" column and a "<Subject> - Grade" formula column right after it - see subjectMaxMarksColName_/subjectGradeColName_). Routed to the school's own Block spreadsheet (see getDataSpreadsheetForSchool_) if one is on file, otherwise the central spreadsheet. */
 function getOrCreateMarksSheet_(schoolCode, classNum, subjects) {
   const ss = getDataSpreadsheetForSchool_(schoolCode);
   const name = marksSheetName_(classNum);
@@ -1788,23 +1831,29 @@ function getOrCreateMarksSheet_(schoolCode, classNum, subjects) {
   if (!sheet) {
     sheet = ss.insertSheet(name);
     const subjectCols = [];
-    subjects.forEach(s => { subjectCols.push(s.name, subjectMaxMarksColName_(s.name)); });
+    subjects.forEach(s => { subjectCols.push(s.name, subjectMaxMarksColName_(s.name), subjectGradeColName_(s.name)); });
     const header = MARKS_CONFIG.MARKS_META_COLS.concat(MARKS_CONFIG.EXAM_COLS).concat(subjectCols).concat(MARKS_CONFIG.MARKS_TRAILER_COLS);
     sheet.appendRow(header);
+    // Replace each Grade header text with its spilling formula (needs the final column positions).
+    subjects.forEach(s => {
+      const mi = header.indexOf(s.name);
+      sheet.getRange(1, mi + 3).setFormula(subjectGradeHeaderFormula_(s.name, mi, mi + 1));
+    });
     sheet.setFrozenRows(1);
     sheet.setFrozenColumns(2);
   } else {
-    // Add any subject (+ its paired Max Marks) columns that don't exist yet
+    // Add any subject (+ its paired Max Marks and Grade) columns that don't exist yet
     // (e.g. a new subject added later). insertAt is recomputed each
-    // iteration (not hoisted once) since headers.length grows as each pair
+    // iteration (not hoisted once) since headers.length grows as each trio
     // is spliced in.
     const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
     subjects.forEach(s => {
       if (headers.indexOf(s.name) === -1) {
         const insertAt = headers.length - MARKS_CONFIG.MARKS_TRAILER_COLS.length;
-        sheet.insertColumnsBefore(insertAt + 1, 2);
+        sheet.insertColumnsBefore(insertAt + 1, 3);
         sheet.getRange(1, insertAt + 1, 1, 2).setValues([[s.name, subjectMaxMarksColName_(s.name)]]);
-        headers.splice(insertAt, 0, s.name, subjectMaxMarksColName_(s.name));
+        sheet.getRange(1, insertAt + 3).setFormula(subjectGradeHeaderFormula_(s.name, insertAt, insertAt + 1));
+        headers.splice(insertAt, 0, s.name, subjectMaxMarksColName_(s.name), subjectGradeColName_(s.name));
       }
     });
   }
@@ -1859,9 +1908,9 @@ function ensureRosterRows_(sheet, roster, schoolMeta, schoolCode, section, examI
       row[col['School Name']] = schoolMeta.name;
       row[col['Block']] = schoolMeta.block;
       row[col['Cluster']] = schoolMeta.cluster;
-      row[col['Section']] = section;
-      row[col['Gender']] = stu.gender;
-      row[col['Social Category']] = stu.socialCategory || '';
+      row[col['Section']] = marksCodeToLabel_(MARKS_SECTION_LABELS_, section);
+      row[col['Gender']] = marksCodeToLabel_(MARKS_GENDER_LABELS_, stu.gender);
+      row[col['Social Category']] = marksCodeToLabel_(MARKS_SOCIAL_CATEGORY_LABELS_, stu.socialCategory);
       row[col['Status']] = 'Active';
       row[col['Exam ID']] = examId;
       row[col['Exam Name']] = examName;
@@ -2114,6 +2163,7 @@ function saveMarksGrid(email, emailToken, whatsappToken, schoolCode, classNum, s
       const range = sheet.getRange(minRow, 1, maxRow - minRow + 1, numCols);
       const block = range.getValues();
 
+      blankGradeColumns_(block, headers); // the "<Subject> - Grade" columns are spilling formulas - never write their computed values back
       const now = new Date();
       const touchedRows = new Set();
       editsToApply.forEach(e => {

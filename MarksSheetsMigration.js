@@ -1,0 +1,121 @@
+/**
+ * ============================================================
+ * ONE-TIME MARKS SHEETS MIGRATION (MarksSheetsMigration.js) - 2026-10-01
+ * ============================================================
+ * Two changes to every Marks_Class<N> sheet in every Block spreadsheet:
+ *   1. Section / Gender / Social Category: the numeric codes (1,2,3...) become text
+ *      (A-E / Male-Female-Transgender / SC-ST-OBC-General) - maps in Markscode.js
+ *      (MARKS_SECTION_LABELS_ etc.). The Students sheet keeps its codes.
+ *   2. A "<Subject> - Grade" column after every "<Subject> - Max Marks" column: ONE spilling
+ *      header-cell formula per Subject (subjectGradeHeaderFormula_, Markscode.js) that shows
+ *      Below Basic (0-40%) / Basic (40-60%) / Proficient (60-80%) / Advanced (80-100%).
+ * New rows/sheets already get both from the code (ensureRosterRows_, getOrCreateMarksSheet_).
+ *
+ * Same convention as SchoolMergeMigration.js: run by hand from the editor, one Block at a
+ * time; every PREVIEW is read-only. Both steps are IDEMPOTENT (text stays text, an existing
+ * Grade column is skipped), so a run that stops on the time budget is simply run again.
+ *
+ *   previewMarksSheets<Block>()  -> read the log
+ *   applyMarksSheets<Block>()    -> do it for that Block
+ * AFTER ALL 15 BLOCKS: rebuild the MarksRollup (resetMarksRollupBackfill()+startMarksRollupBackfill())
+ * - its stored cells are keyed by the old Section codes - and clearAllCaches_ runs here per Block.
+ * TRY ONE SMALL BLOCK FIRST (e.g. Tissa) and open a Marks_Class sheet to check the Grade column.
+ * ============================================================
+ */
+
+const MARKS_SHEETS_MIGRATION_TIME_BUDGET_MS_ = 5 * 60 * 1000;
+
+function marksSheetsMigrationForBlock_(block, apply) {
+  const label = (apply ? 'APPLY' : 'PREVIEW') + ' Marks sheets, ' + block + ': ';
+  const start = Date.now();
+  const codes = schoolCodesInBlocks_([block]); // ReportsCode.js
+  if (!codes.length) { Logger.log(label + 'no Schools in this Block - nothing to do.'); return; }
+  const ss = getDataSpreadsheetForSchool_(codes[0]); // Markscode.js
+  const prefix = MARKS_CONFIG.MARKS_SHEET_PREFIX + 'Class';
+  const sheets = ss.getSheets().filter(function (s) { return s.getName().indexOf(prefix) === 0; });
+  const labelCols = [
+    { header: 'Section', map: MARKS_SECTION_LABELS_ },
+    { header: 'Gender', map: MARKS_GENDER_LABELS_ },
+    { header: 'Social Category', map: MARKS_SOCIAL_CATEGORY_LABELS_ }
+  ];
+  let cellsChanged = 0, gradeColsAdded = 0, sheetsDone = 0, stoppedEarly = false;
+
+  for (let si = 0; si < sheets.length; si++) {
+    if (Date.now() - start > MARKS_SHEETS_MIGRATION_TIME_BUDGET_MS_) { stoppedEarly = true; Logger.log(label + 'time budget reached before ' + sheets[si].getName() + ' - run this again to continue.'); break; }
+    const sheet = sheets[si];
+    const lastRow = sheet.getLastRow();
+    let headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+
+    // 1. codes -> text
+    labelCols.forEach(function (lc) {
+      const ci = headers.indexOf(lc.header);
+      if (ci === -1 || lastRow < 2) return;
+      const range = sheet.getRange(2, ci + 1, lastRow - 1, 1);
+      const values = range.getValues();
+      let changed = 0;
+      const out = values.map(function (r) {
+        const next = marksCodeToLabel_(lc.map, r[0]);
+        if (next !== String(r[0] === null || r[0] === undefined ? '' : r[0]).trim()) changed++;
+        else return [r[0]]; // already text/blank - leave the cell exactly as it was
+        return [next];
+      });
+      if (changed) {
+        cellsChanged += changed;
+        if (apply) range.setValues(out);
+      }
+    });
+
+    // 2. Grade column after every "<Subject> - Max Marks" (right to left so earlier positions stay valid)
+    const toAdd = [];
+    for (let i = 1; i < headers.length; i++) {
+      const h = String(headers[i] || '');
+      if (!/ - Max Marks$/.test(h)) continue;
+      const subject = h.replace(/ - Max Marks$/, '');
+      if (headers[i - 1] !== subject) continue; // not the usual marks|max pair - leave alone
+      if (headers[i + 1] === subjectGradeColName_(subject)) continue; // already has its Grade column
+      toAdd.push({ subject: subject, maxIdx: i });
+    }
+    toAdd.reverse().forEach(function (t) {
+      gradeColsAdded++;
+      if (!apply) return;
+      sheet.insertColumnsAfter(t.maxIdx + 1, 1);
+      sheet.getRange(1, t.maxIdx + 2).setFormula(subjectGradeHeaderFormula_(t.subject, t.maxIdx - 1, t.maxIdx)); // Markscode.js
+    });
+    sheetsDone++;
+    if (cellsChanged || toAdd.length) Logger.log(label + sheet.getName() + ': ' + toAdd.length + ' Grade column(s) ' + (apply ? 'added' : 'to add') + '.');
+  }
+  Logger.log(label + sheetsDone + '/' + sheets.length + ' sheet(s) checked, ' + cellsChanged + ' Section/Gender/Category cell(s) ' + (apply ? 'converted' : 'to convert') + ', ' + gradeColsAdded + ' Grade column(s) ' + (apply ? 'added' : 'to add') + (stoppedEarly ? ' - STOPPED EARLY, run again.' : '.'));
+  if (apply && (cellsChanged || gradeColsAdded)) { SpreadsheetApp.flush(); clearAllCaches_(); } // Utilities.js
+}
+
+// One pair per Block, same names as buildAllConsolidatedTables<Block>() (ReportsTableBuilders.js).
+function previewMarksSheetsBanikhet()   { requireEditorContext_(); marksSheetsMigrationForBlock_('BANIKHET', false); }
+function applyMarksSheetsBanikhet()     { requireEditorContext_(); marksSheetsMigrationForBlock_('BANIKHET', true); }
+function previewMarksSheetsBharmour()   { requireEditorContext_(); marksSheetsMigrationForBlock_('BHARMOUR', false); }
+function applyMarksSheetsBharmour()     { requireEditorContext_(); marksSheetsMigrationForBlock_('BHARMOUR', true); }
+function previewMarksSheetsChamba()     { requireEditorContext_(); marksSheetsMigrationForBlock_('CHAMBA', false); }
+function applyMarksSheetsChamba()       { requireEditorContext_(); marksSheetsMigrationForBlock_('CHAMBA', true); }
+function previewMarksSheetsChowari()    { requireEditorContext_(); marksSheetsMigrationForBlock_('CHOWARI', false); }
+function applyMarksSheetsChowari()      { requireEditorContext_(); marksSheetsMigrationForBlock_('CHOWARI', true); }
+function previewMarksSheetsGarola()     { requireEditorContext_(); marksSheetsMigrationForBlock_('GAROLA', false); }
+function applyMarksSheetsGarola()       { requireEditorContext_(); marksSheetsMigrationForBlock_('GAROLA', true); }
+function previewMarksSheetsGehra()      { requireEditorContext_(); marksSheetsMigrationForBlock_('GEHRA', false); }
+function applyMarksSheetsGehra()        { requireEditorContext_(); marksSheetsMigrationForBlock_('GEHRA', true); }
+function previewMarksSheetsHardaspura() { requireEditorContext_(); marksSheetsMigrationForBlock_('HARDASPURA', false); }
+function applyMarksSheetsHardaspura()   { requireEditorContext_(); marksSheetsMigrationForBlock_('HARDASPURA', true); }
+function previewMarksSheetsKalhel()     { requireEditorContext_(); marksSheetsMigrationForBlock_('KALHEL', false); }
+function applyMarksSheetsKalhel()       { requireEditorContext_(); marksSheetsMigrationForBlock_('KALHEL', true); }
+function previewMarksSheetsKiani()      { requireEditorContext_(); marksSheetsMigrationForBlock_('KIANI', false); }
+function applyMarksSheetsKiani()        { requireEditorContext_(); marksSheetsMigrationForBlock_('KIANI', true); }
+function previewMarksSheetsMehla()      { requireEditorContext_(); marksSheetsMigrationForBlock_('MEHLA', false); }
+function applyMarksSheetsMehla()        { requireEditorContext_(); marksSheetsMigrationForBlock_('MEHLA', true); }
+function previewMarksSheetsPangi()      { requireEditorContext_(); marksSheetsMigrationForBlock_('PANGI', false); }
+function applyMarksSheetsPangi()        { requireEditorContext_(); marksSheetsMigrationForBlock_('PANGI', true); }
+function previewMarksSheetsSalooni()    { requireEditorContext_(); marksSheetsMigrationForBlock_('SALOONI', false); }
+function applyMarksSheetsSalooni()      { requireEditorContext_(); marksSheetsMigrationForBlock_('SALOONI', true); }
+function previewMarksSheetsSihunta()    { requireEditorContext_(); marksSheetsMigrationForBlock_('SIHUNTA', false); }
+function applyMarksSheetsSihunta()      { requireEditorContext_(); marksSheetsMigrationForBlock_('SIHUNTA', true); }
+function previewMarksSheetsSundla()     { requireEditorContext_(); marksSheetsMigrationForBlock_('SUNDLA', false); }
+function applyMarksSheetsSundla()       { requireEditorContext_(); marksSheetsMigrationForBlock_('SUNDLA', true); }
+function previewMarksSheetsTissa()      { requireEditorContext_(); marksSheetsMigrationForBlock_('TISSA', false); }
+function applyMarksSheetsTissa()        { requireEditorContext_(); marksSheetsMigrationForBlock_('TISSA', true); }

@@ -271,6 +271,7 @@ function getMarksSheetRows_(schoolCode, classNum) {
       const name = String(h || '');
       if (EXCLUDED_MARKS_REPORT_COLS_.indexOf(name) !== -1) return;
       if (/ - Max Marks$/.test(name)) return;
+      if (isGradeColName_(name)) return; // Markscode.gs - the computed "<Subject> - Grade" columns (2026-10-01) aren't marks
       keepIdx.push(i);
     });
     const headers = keepIdx.map(i => rawHeaders[i]);
@@ -665,7 +666,7 @@ function getComparisonAcrossExams(email, emailToken, whatsappToken, schoolCode) 
           studentId: studentId,
           name: String(r[col['Student Name']] || '').trim(),
           rollNumber: rollByStudentId[studentId] || '',
-          section: String(r[col['Section']] || '').trim(),
+          section: marksCodeToLabel_(MARKS_SECTION_LABELS_, r[col['Section']]), // Markscode.gs - code or text (2026-10-01), so a half-migrated sheet still groups consistently
           gender: String(r[col['Gender']] || '').trim(),
           category: String(r[col['Social Category']] || '').trim(),
           marks: marks,
@@ -869,16 +870,14 @@ function isRowMigrated_(r, col) {
 
 /** Maps the Students sheet's "Social Category" code (1=SC, 2=ST, 3=OBC, 4=General - confirmed with DIET Chamba 2026-09-01) to its label. Blank/unrecognized falls back to 'Unspecified' rather than silently dropping the student from every category chart. */
 function socialCategoryLabel_(raw) {
-  const code = normalizeCode_(raw); // Markscode.gs
-  const map = { '1': 'SC', '2': 'ST', '3': 'OBC', '4': 'General' };
-  return map[code] || 'Unspecified';
+  const label = marksCodeToLabel_(MARKS_SOCIAL_CATEGORY_LABELS_, raw); // Markscode.gs - accepts the code OR the text Marks_ClassN now stores (2026-10-01)
+  return Object.keys(MARKS_SOCIAL_CATEGORY_LABELS_).some(function (k) { return MARKS_SOCIAL_CATEGORY_LABELS_[k] === label; }) ? label : 'Unspecified';
 }
 
 /** Maps the Students sheet's "Gender" code (1=Male, 2=Female, 3=Transgender - confirmed with DIET Chamba 2026-09-01) to its label. Blank/unrecognized falls back to 'Unspecified', same convention as socialCategoryLabel_ above. */
 function genderLabel_(raw) {
-  const code = normalizeCode_(raw); // Markscode.gs
-  const map = { '1': 'Male', '2': 'Female', '3': 'Transgender' };
-  return map[code] || 'Unspecified';
+  const label = marksCodeToLabel_(MARKS_GENDER_LABELS_, raw); // Markscode.gs - accepts the code OR the text Marks_ClassN now stores (2026-10-01)
+  return Object.keys(MARKS_GENDER_LABELS_).some(function (k) { return MARKS_GENDER_LABELS_[k] === label; }) ? label : 'Unspecified';
 }
 
 /** Accumulates a {sumMarks, count} pair keyed by group label (Gender/Social Category label) - shared by getGradeDistributionAcrossExams, getSchoolOverviewAcrossExams and getSubjectAveragesAcrossExams below, all three of which need the identical "sum this record's marks into its Gender bucket and its Category bucket" step. */
@@ -1259,6 +1258,9 @@ function refreshMarksRollupForClass_(schoolCode, classNum) {
  * populated ENTIRELY by a slow, periodic background job
  * (startDistrictRollupBackfill), so there's no live write-contention
  * concern the way there would be for a per-save write path.
+ * (2026-10-01: still true - but the job now keeps itself fresh: a Block's
+ * "done" flag is epoch-based, so any marks save in that Block makes the
+ * always-installed trigger redo it on a later firing.)
  *
  * One row per (Level, Key, Subject): Level 'school' (Key = School Code),
  * 'block' (Key = Block name), or 'district' (Key = 'DISTRICT'). Plain
@@ -1946,14 +1948,31 @@ const DISTRICT_ROLLUP_BACKFILL_INTERVAL_MINUTES_ = 10;
 const DISTRICT_ROLLUP_BACKFILL_TIME_BUDGET_MS_ = 4.5 * 60 * 1000; // same voluntary-stop-before-the-~6-minute-hard-kill convention as ROLLUP_BACKFILL_TIME_BUDGET_MS_ above
 
 function districtRollupBackfillDoneKey_(block) { return DISTRICT_ROLLUP_BACKFILL_DONE_PROP_PREFIX_ + String(block || '').trim().toUpperCase(); }
-function isDistrictRollupBackfillDoneForBlock_(block) { return PropertiesService.getScriptProperties().getProperty(districtRollupBackfillDoneKey_(block)) === '1'; }
-function markDistrictRollupBackfillDoneForBlock_(block) { PropertiesService.getScriptProperties().setProperty(districtRollupBackfillDoneKey_(block), '1'); }
+// 2026-10-01: "done" is epoch-based, same idea as isConsolidatedSheetDone_ below -
+// the flag stores the Block's blockMarksEpoch_ (Markscode.gs) as it stood when
+// that Block's pass STARTED ('E' + epoch; the prefix keeps it from ever equalling
+// an old plain '1' flag, so pre-change flags read as stale and get redone once).
+// saveMarksGrid already bumps that epoch on every save, so a Block goes stale
+// here for free, with nothing added to the save path.
+function isDistrictRollupBackfillDoneForBlock_(block) { return PropertiesService.getScriptProperties().getProperty(districtRollupBackfillDoneKey_(block)) === 'E' + blockMarksEpoch_(block); } // Markscode.gs
+function markDistrictRollupBackfillDoneForBlock_(block, epochAtStart) { PropertiesService.getScriptProperties().setProperty(districtRollupBackfillDoneKey_(block), 'E' + (epochAtStart === undefined ? blockMarksEpoch_(block) : epochAtStart)); } // Markscode.gs
 function clearDistrictRollupBackfillDoneForBlock_(block) { PropertiesService.getScriptProperties().deleteProperty(districtRollupBackfillDoneKey_(block)); }
 
 function districtRollupBackfillProgressKey_(block) { return DISTRICT_ROLLUP_BACKFILL_PROGRESS_PROP_PREFIX_ + String(block || '').trim().toUpperCase(); }
+function districtRollupBackfillProgressEpochKey_(block) { return districtRollupBackfillProgressKey_(block) + '_EPOCH'; }
 function getDistrictRollupBackfillProgress_(block) { return Number(PropertiesService.getScriptProperties().getProperty(districtRollupBackfillProgressKey_(block)) || '0'); }
-function setDistrictRollupBackfillProgress_(block, index) { PropertiesService.getScriptProperties().setProperty(districtRollupBackfillProgressKey_(block), String(index)); }
-function clearDistrictRollupBackfillProgress_(block) { PropertiesService.getScriptProperties().deleteProperty(districtRollupBackfillProgressKey_(block)); }
+/** The epoch a half-finished Block pass started under, or null - so a pass resumed on a later firing is still judged against the epoch its EARLIER Schools were computed at, not whatever the epoch has become since. */
+function getDistrictRollupBackfillProgressEpoch_(block) { return PropertiesService.getScriptProperties().getProperty(districtRollupBackfillProgressEpochKey_(block)); }
+function setDistrictRollupBackfillProgress_(block, index, epochAtStart) {
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty(districtRollupBackfillProgressKey_(block), String(index));
+  props.setProperty(districtRollupBackfillProgressEpochKey_(block), String(epochAtStart));
+}
+function clearDistrictRollupBackfillProgress_(block) {
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty(districtRollupBackfillProgressKey_(block));
+  props.deleteProperty(districtRollupBackfillProgressEpochKey_(block));
+}
 
 function ensureDistrictRollupBackfillTrigger_() {
   const already = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === DISTRICT_ROLLUP_BACKFILL_TRIGGER_FN_);
@@ -1985,15 +2004,17 @@ function backfillDistrictRollupOneBlock_(block) {
 /** Backfills one Block's worth of School-level rows, then that Block's own totals - resuming from getDistrictRollupBackfillProgress_(block) rather than always starting over, and voluntarily stopping once startTime is more than DISTRICT_ROLLUP_BACKFILL_TIME_BUDGET_MS_ ago. Returns { finishedBlock } - false means the time budget was hit mid-Block. */
 function backfillDistrictRollupForBlock_(block, startTime, sheet, execIndex) {
   const schoolCodes = schoolCodesInBlocks_([block]); // this file, above
+  // Read BEFORE any School is computed (a save landing mid-pass bumps the epoch, so this pass's flag then reads stale and it's redone), and carried over from the earlier firing when resuming.
+  const startIndex = getDistrictRollupBackfillProgress_(block);
+  const epochAtStart = (startIndex > 0 && getDistrictRollupBackfillProgressEpoch_(block)) || blockMarksEpoch_(block); // Markscode.gs
   if (!schoolCodes.length) {
     Logger.log('District rollup backfill: Block "' + block + '" has no Schools - marking done.');
-    markDistrictRollupBackfillDoneForBlock_(block);
+    markDistrictRollupBackfillDoneForBlock_(block, epochAtStart);
     return { finishedBlock: true };
   }
-  const startIndex = getDistrictRollupBackfillProgress_(block);
   for (let i = startIndex; i < schoolCodes.length; i++) {
     if (Date.now() - startTime > DISTRICT_ROLLUP_BACKFILL_TIME_BUDGET_MS_) {
-      setDistrictRollupBackfillProgress_(block, i);
+      setDistrictRollupBackfillProgress_(block, i, epochAtStart);
       Logger.log('District rollup backfill: Block "' + block + '" - time budget reached at School ' + (i + 1) + '/' + schoolCodes.length + ' - will resume from here next firing.');
       return { finishedBlock: false };
     }
@@ -2011,13 +2032,13 @@ function backfillDistrictRollupForBlock_(block, startTime, sheet, execIndex) {
     });
   }
   finalizeDistrictRollupBlockTotals_(block, sheet, execIndex, schoolCodes);
-  markDistrictRollupBackfillDoneForBlock_(block);
+  markDistrictRollupBackfillDoneForBlock_(block, epochAtStart);
   clearDistrictRollupBackfillProgress_(block);
   Logger.log('District rollup backfill: Block "' + block + '" fully done (' + schoolCodes.length + ' School(s)).');
   return { finishedBlock: true };
 }
 
-/** The trigger's own entry point - also safe to run manually. Does as much work as fits in one execution's time budget across all 15 Blocks, then reschedules itself if anything is left, or finalizes District totals and removes itself once every Block is confirmed done. */
+/** The trigger's own entry point - also safe to run manually. Does as much work as fits in one execution's time budget across all 15 Blocks (only those whose marks changed since they were last done - see isDistrictRollupBackfillDoneForBlock_), then finalizes District totals once every Block is up to date. The trigger keeps idling afterwards (2026-10-01). */
 // Uses tryAcquirePropertyLock_ (Utilities.gs), NOT LockService.getScriptLock()
 // (2026-09-10, "received this message in exam data entry screen" - a live
 // Teacher's marks save failed with "Could not update the roster right now
@@ -2039,6 +2060,7 @@ function backfillAllDistrictRollupsAutoResume_() {
   try {
     const sheet = getOrCreateDistrictRollupSheet_();
     const execIndex = buildDistrictRollupExecIndex_(sheet);
+    let didWork = false;
     for (let i = 0; i < DUMMY_MARKS_BLOCKS_.length; i++) { // GenerateDummyMarks.gs - single source of truth for the 15 Block names
       const block = DUMMY_MARKS_BLOCKS_[i];
       if (isDistrictRollupBackfillDoneForBlock_(block)) continue;
@@ -2046,14 +2068,21 @@ function backfillAllDistrictRollupsAutoResume_() {
         Logger.log('District rollup backfill: time budget reached before starting Block "' + block + '" - will resume next firing.');
         break;
       }
+      didWork = true;
       const result = backfillDistrictRollupForBlock_(block, startTime, sheet, execIndex);
       if (!result.finishedBlock) break; // this Block itself hit the time budget - no point trying the next one this pass
     }
-    if (DUMMY_MARKS_BLOCKS_.every(isDistrictRollupBackfillDoneForBlock_)) {
+    // 2026-10-01: the trigger is no longer removed once every Block is done - "done" is
+    // epoch-based now (see isDistrictRollupBackfillDoneForBlock_), so it keeps idling and
+    // redoes any Block whose marks changed. An idle firing (nothing stale) must NOT
+    // re-finalize the District totals or bump the epoch, or it would flush the
+    // benchmark caches every 10 minutes for no reason.
+    if (!didWork) {
+      Logger.log('District rollup backfill: every Block up to date - nothing to do.');
+    } else if (DUMMY_MARKS_BLOCKS_.every(isDistrictRollupBackfillDoneForBlock_)) {
       finalizeDistrictRollupTotals_(sheet, execIndex);
-      removeDistrictRollupBackfillTrigger_();
       bumpDistrictRollupEpoch_();
-      Logger.log('District rollup backfill: every Block done - COMPLETE (District totals computed). Trigger removed.');
+      Logger.log('District rollup backfill: every Block done - District totals computed. Trigger stays installed to pick up later marks changes.');
     } else {
       bumpDistrictRollupEpoch_();
       Logger.log('District rollup backfill: more work remains - will fire again in ' + DISTRICT_ROLLUP_BACKFILL_INTERVAL_MINUTES_ + ' minute(s).');
@@ -3611,7 +3640,7 @@ function computeSubjectAverageCellsForClass_(schoolCode, classNum) {
         if (!subjects || subjects.length === 0) return;
         if (normalizeCode_(r[col['School Code']]) !== targetSchool) return;
         if (isRowMigrated_(r, col)) return; // this file, above
-        const section = String(r[col['Section']] || '').trim();
+        const section = marksCodeToLabel_(MARKS_SECTION_LABELS_, r[col['Section']]); // Markscode.gs - code or text (2026-10-01)
 
         const studentId = normalizeCode_(r[col['Student ID']]);
         const info = studentInfoById[studentId];
@@ -3758,7 +3787,7 @@ function computeSubjectAverageCellsForSchools_(schoolCodes, classNum) {
       const rowSchool = normalizeCode_(r[col['School Code']]); // Markscode.gs
       if (!blockCodesSet.has(rowSchool)) return;
       if (isRowMigrated_(r, col)) return; // this file, above
-      const section = String(r[col['Section']] || '').trim();
+      const section = marksCodeToLabel_(MARKS_SECTION_LABELS_, r[col['Section']]); // Markscode.gs - code or text (2026-10-01)
 
       const studentId = normalizeCode_(r[col['Student ID']]); // Markscode.gs
       const info = studentInfoById[studentId];
