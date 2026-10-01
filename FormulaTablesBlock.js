@@ -20,6 +20,7 @@
 //   buildGradeBandClusterCrossFormulas<Block>()  then   compareGradeBandClusterCrossFormulas<Block>()
 // =============================================================================================
 const FORMULA_TABLE_HELPER2_SHEET_ = 'GradeBandHelper2F';
+const FORMULA_TABLE_TIME_BUDGET_MS_ = 4.5 * 60 * 1000; // stop voluntarily before Apps Script's 6-minute hard limit
 
 function formulaTableSpecs_(scope) {
   const defs = GRADE_BAND_CROSS_TABLE_DEFS_; // ReportsCode.js
@@ -41,6 +42,7 @@ function formulaTableSpecs_(scope) {
 }
 
 function buildGradeBandFormulaTablesForBlock_(block, scope) {
+  const startedAt = Date.now();
   const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
   const specs = formulaTableSpecs_(scope);
   const examName = examNameById_(getActiveExams()); // ReportsCode.js / Markscode.js
@@ -136,36 +138,64 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
     return;
   }
 
-  let helper = ss.getSheetByName(FORMULA_TABLE_HELPER2_SHEET_);
-  if (helper) helper.clear(); else helper = ss.insertSheet(FORMULA_TABLE_HELPER2_SHEET_);
-  if (helper.getMaxColumns() < helperCols) helper.insertColumnsAfter(helper.getMaxColumns(), helperCols - helper.getMaxColumns());
-  const labelRow = [], formulaRow = [];
-  for (let k = 0; k < helperCols; k++) { labelRow.push(helperLabels[k] || ''); formulaRow.push(helperFormulas[k] || ''); }
-  helper.getRange(1, 1, 1, helperCols).setValues([labelRow]);
-  helper.getRange(2, 1, 1, helperCols).setFormulas([formulaRow]);
-  SpreadsheetApp.flush();
+  // Resumable write phase (2026-10-02): Chamba's cluster-scope tables are ~200,000 formulas, far more than one 6-minute run.
+  // Progress is kept in a Script Property; if the time budget runs out the log says so - just run the same function again.
+  const props = PropertiesService.getScriptProperties();
+  const propKey = 'FT_PROGRESS_' + block + '_' + scope;
+  let prog = null;
+  try { prog = JSON.parse(props.getProperty(propKey) || 'null'); } catch (e) { prog = null; }
+  if (!prog) prog = { helperDone: false, specs: {} };
+  const save = function () { props.setProperty(propKey, JSON.stringify(prog)); };
+  const overBudget = function () { return Date.now() - startedAt > FORMULA_TABLE_TIME_BUDGET_MS_; };
 
-  specs.forEach(function (sp) {
+  let helper = ss.getSheetByName(FORMULA_TABLE_HELPER2_SHEET_);
+  if (!prog.helperDone || !helper) {
+    if (helper) helper.clear(); else helper = ss.insertSheet(FORMULA_TABLE_HELPER2_SHEET_);
+    if (helper.getMaxColumns() < helperCols) helper.insertColumnsAfter(helper.getMaxColumns(), helperCols - helper.getMaxColumns());
+    const labelRow = [], formulaRow = [];
+    for (let k = 0; k < helperCols; k++) { labelRow.push(helperLabels[k] || ''); formulaRow.push(helperFormulas[k] || ''); }
+    helper.getRange(1, 1, 1, helperCols).setValues([labelRow]);
+    helper.getRange(2, 1, 1, helperCols).setFormulas([formulaRow]);
+    SpreadsheetApp.flush();
+    prog.helperDone = true; prog.specs = {};
+    save();
+  }
+
+  for (let si = 0; si < specs.length; si++) {
+    const sp = specs[si];
     const nK = sp.keyCols.length;
     const headers = sp.keyCols.concat(FORMULA_TABLE_BAND_LABELS_).concat(['Total Students', 'Exam ID']);
+    let st = prog.specs[sp.sheet];
     let out = ss.getSheetByName(sp.sheet);
-    if (out) out.clear(); else out = ss.insertSheet(sp.sheet);
-    if (out.getMaxColumns() < headers.length) out.insertColumnsAfter(out.getMaxColumns(), headers.length - out.getMaxColumns());
-    out.getRange(1, 1, 1, headers.length).setValues([headers]);
-    out.setFrozenRows(1);
-    if (!sp.keys.length) { Logger.log('[FORMULA TABLES] ' + block + ': "' + sp.sheet + '" - no rows.'); return; }
-    if (out.getMaxRows() < sp.keys.length + 1) out.insertRowsAfter(out.getMaxRows(), sp.keys.length + 1 - out.getMaxRows());
-    out.getRange(2, 1, sp.keys.length, nK).setValues(sp.keys);
-    out.getRange(2, nK + 6, sp.exams.length, 1).setNumberFormat('@').setValues(sp.exams);
-    const CHUNK = 300;
-    for (let s = 0; s < sp.formulas.length; s += CHUNK) {
-      const part = sp.formulas.slice(s, s + CHUNK);
-      out.getRange(2 + s, nK + 1, part.length, 5).setFormulas(part);
-      SpreadsheetApp.flush();
+    if (!st || st.rows !== sp.keys.length || !out) {
+      // fresh start for this table
+      if (out) out.clear(); else out = ss.insertSheet(sp.sheet);
+      if (out.getMaxColumns() < headers.length) out.insertColumnsAfter(out.getMaxColumns(), headers.length - out.getMaxColumns());
+      out.getRange(1, 1, 1, headers.length).setValues([headers]);
+      out.setFrozenRows(1);
+      st = { rows: sp.keys.length, done: 0 };
+      if (sp.keys.length) {
+        if (out.getMaxRows() < sp.keys.length + 1) out.insertRowsAfter(out.getMaxRows(), sp.keys.length + 1 - out.getMaxRows());
+        out.getRange(2, 1, sp.keys.length, nK).setValues(sp.keys);
+        out.getRange(2, nK + 6, sp.exams.length, 1).setNumberFormat('@').setValues(sp.exams);
+      }
+      prog.specs[sp.sheet] = st; save();
     }
-    Logger.log('[FORMULA TABLES] ' + block + ': "' + sp.sheet + '" written - ' + sp.keys.length + ' row(s), ' + (sp.formulas.length * 5) + ' formula(s).');
-  });
-  Logger.log('[FORMULA TABLES] ' + block + ' (' + scope + ' scope): helper sheet "' + FORMULA_TABLE_HELPER2_SHEET_ + '" has ' + (helperCols / 7) + ' summary block(s).');
+    const CHUNK = 300;
+    while (st.done < sp.formulas.length) {
+      if (overBudget()) {
+        Logger.log('[FORMULA TABLES] ' + block + ' (' + scope + '): TIME BUDGET reached in "' + sp.sheet + '" at row ' + st.done + ' of ' + sp.formulas.length + ' - run the same function again to continue.');
+        return;
+      }
+      const part = sp.formulas.slice(st.done, st.done + CHUNK);
+      out.getRange(2 + st.done, nK + 1, part.length, 5).setFormulas(part);
+      SpreadsheetApp.flush();
+      st.done += part.length; save();
+    }
+    Logger.log('[FORMULA TABLES] ' + block + ': "' + sp.sheet + '" complete - ' + sp.keys.length + ' row(s), ' + (sp.formulas.length * 5) + ' formula(s).');
+  }
+  props.deleteProperty(propKey);
+  Logger.log('[FORMULA TABLES] ' + block + ' (' + scope + ' scope): ALL DONE. Helper sheet "' + FORMULA_TABLE_HELPER2_SHEET_ + '" has ' + (helperCols / 7) + ' summary block(s).');
 }
 
 /** Compares each formula table in `scope` with its script-built twin (keys = the leading label columns). */
