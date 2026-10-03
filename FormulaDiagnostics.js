@@ -226,3 +226,5 @@ function diagnoseStructureSpeed_(block, sheetName) {
 }
 function diagnoseStructureSpeedBanikhetPP2() { requireEditorContext_(); diagnoseStructureSpeed_('BANIKHET', 'Marks_ClassPP2'); }
 function diagnoseStructureSpeedChambaPP2()   { requireEditorContext_(); diagnoseStructureSpeed_('CHAMBA', 'Marks_ClassPP2'); }
+
+function diagnoseBanikhetGenderByClusterFormula() { requireEditorContext_(); inspectSheetFormulas_('BANIKHET', 'GradeBandGenderByCluster'); }
