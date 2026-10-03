@@ -141,3 +141,13 @@ function diagnoseBanikhetFormulaCounts() {
     Logger.log('[FORMULAS] "' + sh.getName() + '": ' + count + ' formula cell(s) in ' + lastRow + ' x ' + lastCol + '.');
   });
 }
+
+/** Lists every trigger of this project (function, event type, source) - to see what is running in the background. Read-only. */
+function showAllProjectTriggers() {
+  requireEditorContext_();
+  const ts = ScriptApp.getProjectTriggers();
+  Logger.log('[TRIGGERS] ' + ts.length + ' trigger(s) in this project.');
+  ts.forEach(function (t) {
+    Logger.log('[TRIGGERS]   ' + t.getHandlerFunction() + ' - ' + t.getEventType() + ' - ' + t.getTriggerSource());
+  });
+}
