@@ -148,6 +148,20 @@ function startFormulaRebuildForBlock_(block) {
   Logger.log('[REBUILD ' + block + '] started - runs by itself every minute until finished.');
   formulaRolloutAutoResume_();
 }
+/** Same as startFormulaRebuildForBlock_ for SEVERAL Blocks, one after the other (still one click, checked every minute). */
+function startFormulaRebuildForBlocks_(blocks) {
+  if (formulaRolloutLoadState_()) {
+    Logger.log('[REBUILD] NOT started: an all-Blocks rollout or another rebuild is still running. Check showFormulaRolloutStatus() or stop it with stopFormulaRolloutAllBlocks() (both in FormulaRolloutAuto.js).');
+    return;
+  }
+  const props = PropertiesService.getScriptProperties();
+  blocks.forEach(function (b) { ['FT_ROLLOUT_' + b, 'FT_PROGRESS_' + b + '_block', 'FT_PROGRESS_' + b + '_cluster'].forEach(function (k) { props.deleteProperty(k); }); });
+  formulaRolloutSaveState_({ order: blocks.slice(), done: {}, failed: {}, fails: {}, pausedLoop: false, intervalMin: 1, startedAt: new Date().toISOString() });
+  Logger.log('[REBUILD] started for ' + blocks.join(', ') + ' - runs by itself every minute until finished.');
+  formulaRolloutAutoResume_();
+}
+/** The three Blocks the all-Blocks rollout did not finish: BANIKHET (was failing until its leftover formula was cleared) plus CHAMBA and PANGI (built before the newer rules and layout). */
+function rebuildFormulaTablesBanikhetChambaPangi() { requireEditorContext_(); startFormulaRebuildForBlocks_(['BANIKHET', 'PANGI', 'CHAMBA']); }
 function rebuildFormulaTablesBanikhet()   { requireEditorContext_(); startFormulaRebuildForBlock_('BANIKHET'); }
 function rebuildFormulaTablesBharmour()   { requireEditorContext_(); startFormulaRebuildForBlock_('BHARMOUR'); }
 function rebuildFormulaTablesChamba()     { requireEditorContext_(); startFormulaRebuildForBlock_('CHAMBA'); }
