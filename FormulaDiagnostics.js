@@ -151,3 +151,35 @@ function showAllProjectTriggers() {
     Logger.log('[TRIGGERS]   ' + t.getHandlerFunction() + ' - ' + t.getEventType() + ' - ' + t.getTriggerSource());
   });
 }
+
+/**
+ * Counts formula cells per sheet in a Block's spreadsheet and flags the VOLATILE ones (INDIRECT, OFFSET, NOW, TODAY, RAND, IMPORTRANGE, ...), which
+ * recalculate on every edit anywhere in the file. Read-only; stops at ~4 minutes.
+ */
+function diagnoseFormulaCountsForBlock_(block) {
+  const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
+  const start = Date.now();
+  const volatileRe = /\b(INDIRECT|OFFSET|NOW|TODAY|RAND|RANDBETWEEN|IMPORTRANGE|IMPORTDATA|IMPORTXML|IMPORTHTML|GOOGLEFINANCE)\s*\(/gi;
+  let totalFormulas = 0, totalVolatile = 0;
+  ss.getSheets().forEach(function (sh) {
+    if (Date.now() - start > 4 * 60 * 1000) { Logger.log('[FORMULAS ' + block + '] time budget reached at "' + sh.getName() + '" - the rest were not counted.'); return; }
+    const lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
+    if (lastRow < 1 || lastCol < 1) return;
+    let count = 0, vol = 0, sample = '';
+    for (let r = 1; r <= lastRow; r += 3000) {
+      const fs = sh.getRange(r, 1, Math.min(3000, lastRow - r + 1), lastCol).getFormulas();
+      fs.forEach(function (row) { row.forEach(function (f) {
+        if (!f) return;
+        count++;
+        if (volatileRe.test(f)) { vol++; if (!sample) sample = f.slice(0, 140); }
+        volatileRe.lastIndex = 0;
+      }); });
+    }
+    totalFormulas += count; totalVolatile += vol;
+    if (count) Logger.log('[FORMULAS ' + block + '] "' + sh.getName() + '": ' + count + ' formula cell(s)' + (vol ? ', ' + vol + ' VOLATILE/import (e.g. ' + sample + ')' : '') + ' in ' + lastRow + ' x ' + lastCol + '.');
+  });
+  Logger.log('[FORMULAS ' + block + '] TOTAL: ' + totalFormulas + ' formula cell(s), ' + totalVolatile + ' volatile/import.');
+}
+function diagnoseFormulaCountsBanikhet() { requireEditorContext_(); diagnoseFormulaCountsForBlock_('BANIKHET'); }
+function diagnoseFormulaCountsChamba()   { requireEditorContext_(); diagnoseFormulaCountsForBlock_('CHAMBA'); }
+function diagnoseFormulaCountsKiani()    { requireEditorContext_(); diagnoseFormulaCountsForBlock_('KIANI'); }
