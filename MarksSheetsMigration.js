@@ -65,39 +65,51 @@ function marksSheetsMigrationForBlock_(block, apply) {
       }
     });
 
-    // 2a. A Grade column added by an earlier run has its title typed in; make it follow the Subject's header cell instead (so a subject rename carries over)
-    const headerFormulas = sheet.getRange(1, 1, 1, headers.length).getFormulas()[0];
-    for (let g = 2; g < headers.length; g++) {
-      if (!isGradeColName_(headers[g]) || !/ - Max Marks$/.test(String(headers[g - 1] || ''))) continue; // Markscode.js
-      if (String(headerFormulas[g]).indexOf('& " - Grade"') !== -1) continue; // already the new form
-      gradeHeadersUpgraded++;
-      if (apply) sheet.getRange(1, g + 1).setFormula(subjectGradeHeaderFormula_(String(headers[g - 2]), g - 2, g - 1)); // Markscode.js
-    }
+    // 2. Grade columns - done with as FEW calls as possible. Each Grade header is an array formula, and writing the headers one at a time made
+    // Sheets recalculate every existing Grade formula of the sheet on each write; on a big Block (BANIKHET, Class 11/12: ~25 columns) one such
+    // write took long enough to time out (2026-10-04). So:
+    //   a) every Max Marks column with no Grade column after it gets a BLANK column inserted (cheap: no formula yet),
+    //   b) then ALL header formulas of the sheet are written together, in ONE call: the Grade formula for each blank column that follows a
+    //      Max Marks column (just inserted here, or by an earlier run that was cut off), and the follow-the-subject formula for any old Grade
+    //      header that still has its title typed in.
+    const fillGradeHeaders = function () {
+      const lc = sheet.getLastColumn();
+      const hv = sheet.getRange(1, 1, 1, lc).getValues()[0];
+      const hf = sheet.getRange(1, 1, 1, lc).getFormulas()[0];
+      const row = hv.map(function (v, i) { return hf[i] ? hf[i] : v; }); // formulas stay formulas, values stay values
+      let filled = 0, upgraded = 0;
+      for (let i = 1; i < hv.length - 1; i++) {
+        if (!/ - Max Marks$/.test(String(hv[i] || ''))) continue;
+        const subj = String(hv[i - 1] || '');
+        if (String(hv[i]).replace(/ - Max Marks$/, '') !== subj) continue; // not the usual marks|max pair - leave alone
+        if (hv[i + 1] === '') { row[i + 1] = subjectGradeHeaderFormula_(subj, i - 1, i); filled++; } // Markscode.js
+        else if (isGradeColName_(hv[i + 1]) && String(hf[i + 1]).indexOf('& " - Grade"') === -1) { row[i + 1] = subjectGradeHeaderFormula_(subj, i - 1, i); upgraded++; }
+      }
+      if ((filled || upgraded) && apply) sheet.getRange(1, 1, 1, lc).setFormulas([row]);
+      return { filled: filled, upgraded: upgraded };
+    };
+    const first = fillGradeHeaders(); // leftovers of a cut-off run, and old typed-in titles
+    gradeHeadersUpgraded += first.upgraded;
+    if (apply) gradeColsAdded += first.filled;
 
-    // 2b. Grade column after every "<Subject> - Max Marks" (right to left so earlier positions stay valid)
     const toAdd = [];
     for (let i = 1; i < headers.length; i++) {
       const h = String(headers[i] || '');
       if (!/ - Max Marks$/.test(h)) continue;
       const subject = h.replace(/ - Max Marks$/, '');
       if (headers[i - 1] !== subject) continue; // not the usual marks|max pair - leave alone
-      if (headers[i + 1] === subjectGradeColName_(subject)) continue; // already has its Grade column
+      if (headers[i + 1] === subjectGradeColName_(subject) || headers[i + 1] === '') continue; // already has its Grade column (or a blank one waiting for its formula)
       toAdd.push({ subject: subject, maxIdx: i });
     }
-    // The time budget is checked after EVERY column, not only between sheets: one big Class 11/12 sheet needs ~25 inserts and each can take
-    // seconds on a large Block, which let BANIKHET's run overshoot Apps Script's 6-minute limit (2026-10-04). Columns not added yet are simply
-    // found again, from the headers, by the next run.
-    toAdd.reverse();
+    toAdd.reverse(); // right to left so earlier positions stay valid
     let addedHere = 0, cutShort = false;
     for (let k = 0; k < toAdd.length; k++) {
-      const t = toAdd[k];
       if (apply && Date.now() - start > MARKS_SHEETS_MIGRATION_TIME_BUDGET_MS_) { cutShort = true; break; }
       gradeColsAdded++; addedHere++;
-      if (!apply) continue;
-      sheet.insertColumnsAfter(t.maxIdx + 1, 1);
-      sheet.getRange(1, t.maxIdx + 2).setFormula(subjectGradeHeaderFormula_(t.subject, t.maxIdx - 1, t.maxIdx)); // Markscode.js
+      if (apply) sheet.insertColumnsAfter(toAdd[k].maxIdx + 1, 1);
     }
-    if (cellsChanged || toAdd.length) Logger.log(label + sheet.getName() + ': ' + addedHere + ' of ' + toAdd.length + ' Grade column(s) ' + (apply ? 'added' : 'to add') + (cutShort ? ' - time budget reached mid-sheet, run again to continue.' : '.'));
+    if (apply && addedHere) fillGradeHeaders(); // the formulas for the columns just inserted - ONE call
+    if (cellsChanged || toAdd.length || first.filled) Logger.log(label + sheet.getName() + ': ' + (addedHere + (apply ? first.filled : 0)) + ' Grade column(s) ' + (apply ? 'added' : 'to add') + (toAdd.length > addedHere ? ' (' + (toAdd.length - addedHere) + ' more waiting)' : '') + (cutShort ? ' - time budget reached mid-sheet, run again to continue.' : '.'));
     if (cutShort) { stoppedEarly = true; break; }
     sheetsDone++;
   }
