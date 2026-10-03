@@ -330,7 +330,7 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
       const h0 = helperCols; helperCols += 5; // 4 columns used + 1 gap
       helperLabels[h0] = classLabel + ' | ' + subject;
       helperFormulas[h0] = '=QUERY({' + colRange(iCluster) + ',' + colRange(iExam) + ',' + derived + '},"select Col1, Col2, Col3, count(Col3) where Col3 <> \'\' group by Col1, Col2, Col3",0)';
-      const rng = function (k) { const L = marksColLetter_(h0 + k); return H + '$' + L + '$2:$' + L; };
+      const rng = function (k) { const L = marksColLetter_(h0 + k); return H + '$' + L + '$3:$' + L; }; // data starts on row 3 (row 1 = block title, row 2 = headings)
       const hCluster = rng(0), hExam = rng(1), hBand = rng(2), hCount = rng(3);
       pairList.forEach(function (p) {
         const row = keyRows.length + 2;
@@ -355,10 +355,14 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
   let helper = ss.getSheetByName(FORMULA_TABLE_HELPER_SHEET_);
   if (helper) helper.clear(); else helper = ss.insertSheet(FORMULA_TABLE_HELPER_SHEET_);
   if (helper.getMaxColumns() < helperCols) helper.insertColumnsAfter(helper.getMaxColumns(), helperCols - helper.getMaxColumns());
-  const labelRow = [], formulaRow = [];
-  for (let k = 0; k < helperCols; k++) { labelRow.push(helperLabels[k] || ''); formulaRow.push(helperFormulas[k] || ''); }
-  helper.getRange(1, 1, 1, helperCols).setValues([labelRow]);
-  helper.getRange(2, 1, 1, helperCols).setFormulas([formulaRow]);
+  const labelRow = [], headRow = [], formulaRow = [];
+  for (let k = 0; k < helperCols; k++) { labelRow.push(helperLabels[k] || ''); headRow.push(''); formulaRow.push(helperFormulas[k] || ''); }
+  const HEADS = ['Cluster', 'Exam ID', 'Band', 'Count'];
+  for (let k = 0; k < helperCols; k++) { if (helperLabels[k]) for (let i = 0; i < HEADS.length; i++) headRow[k + i] = HEADS[i]; }
+  helper.getRange(1, 1, 2, helperCols).setValues([labelRow, headRow]); // row 1 = "Class | Subject" title, row 2 = column headings
+  helper.getRange(3, 1, 1, helperCols).setFormulas([formulaRow]);       // row 3 = the QUERY, results spill from here
+  helper.setFrozenRows(2);
+  helper.getRange(1, 1, 2, helperCols).setFontWeight('bold');
   SpreadsheetApp.flush();
 
   // 2. main table: keys + Exam ID, then formulas in chunks so no single call has to finish a huge recalculation

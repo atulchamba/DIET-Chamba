@@ -103,7 +103,7 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
       const h0 = helperCols; helperCols += 7; // 6 columns used + 1 gap
       helperLabels[h0] = classLabel + ' | ' + subject;
       helperFormulas[h0] = '=QUERY({' + colRange(iCl) + ',' + geCol + ',' + caCol + ',' + colRange(iEx) + ',' + derived + '},"select Col1, Col2, Col3, Col4, Col5, count(Col5) where Col5 <> \'\' group by Col1, Col2, Col3, Col4, Col5",0)';
-      const rng = function (k) { const L = marksColLetter_(h0 + k); return H + '$' + L + '$2:$' + L; };
+      const rng = function (k) { const L = marksColLetter_(h0 + k); return H + '$' + L + '$3:$' + L; }; // data starts on row 3 (row 1 = block title, row 2 = headings)
       const hCol = { cluster: rng(0), gender: rng(1), category: rng(2), exam: rng(3), band: rng(4), count: rng(5) };
 
       specs.forEach(function (sp) {
@@ -144,7 +144,9 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
   const propKey = 'FT_PROGRESS_' + block + '_' + scope;
   let prog = null;
   try { prog = JSON.parse(props.getProperty(propKey) || 'null'); } catch (e) { prog = null; }
-  if (!prog) prog = { helperDone: false, specs: {} };
+  // layout 2 (2026-10-03): helper blocks have a headings row, data starts on row 3. Progress saved by the older layout is discarded so
+  // a half-finished Block is rebuilt consistently (its helper and its table formulas must agree on where the data starts).
+  if (!prog || prog.layout !== 2) prog = { layout: 2, helperDone: false, specs: {} };
   const save = function () { props.setProperty(propKey, JSON.stringify(prog)); };
   const overBudget = function () { return Date.now() - startedAt > FORMULA_TABLE_TIME_BUDGET_MS_; };
 
@@ -152,10 +154,14 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
   if (!prog.helperDone || !helper) {
     if (helper) helper.clear(); else helper = ss.insertSheet(FORMULA_TABLE_HELPER2_SHEET_);
     if (helper.getMaxColumns() < helperCols) helper.insertColumnsAfter(helper.getMaxColumns(), helperCols - helper.getMaxColumns());
-    const labelRow = [], formulaRow = [];
-    for (let k = 0; k < helperCols; k++) { labelRow.push(helperLabels[k] || ''); formulaRow.push(helperFormulas[k] || ''); }
-    helper.getRange(1, 1, 1, helperCols).setValues([labelRow]);
-    helper.getRange(2, 1, 1, helperCols).setFormulas([formulaRow]);
+    const labelRow = [], headRow = [], formulaRow = [];
+    for (let k = 0; k < helperCols; k++) { labelRow.push(helperLabels[k] || ''); headRow.push(''); formulaRow.push(helperFormulas[k] || ''); }
+    const HEADS = ['Cluster', 'Gender', 'Category', 'Exam ID', 'Band', 'Count'];
+    for (let k = 0; k < helperCols; k++) { if (helperLabels[k]) for (let i = 0; i < HEADS.length; i++) headRow[k + i] = HEADS[i]; }
+    helper.getRange(1, 1, 2, helperCols).setValues([labelRow, headRow]); // row 1 = "Class | Subject" title, row 2 = column headings
+    helper.getRange(3, 1, 1, helperCols).setFormulas([formulaRow]);       // row 3 = the QUERY, results spill from here
+    helper.setFrozenRows(2);
+    helper.getRange(1, 1, 2, helperCols).setFontWeight('bold');
     SpreadsheetApp.flush();
     prog.helperDone = true; prog.specs = {};
     save();
