@@ -294,6 +294,7 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
   const ss = formulaTableBlockSpreadsheet_(block);
   syncFormulaReferenceSheetsForBlock_(block); // FormulaRefs.js - local SubjectsRef / ExamsRef that the Subject and Exam Name cells look up
   const info = getFormulaRefInfo_(); // FormulaRefs.js
+  const offering = getFormulaOffering_(); // FormulaRefs.js - which subject/exam combinations the script-built tables report
   const headers = ['Cluster', 'Class', 'Subject', 'Exam Name'].concat(FORMULA_TABLE_BAND_LABELS_).concat(['Total Students', 'Exam ID']);
   const examName = examNameById_(getActiveExams()); // ReportsCode.js / Markscode.js - { examId: current exam name }
   const keyRows = [], examIds = [], subjCodes = [];
@@ -306,7 +307,7 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
     const sheet = ss.getSheetByName(marksSheetName_(c)); // Markscode.js
     if (!sheet || sheet.getLastRow() < 2) return;
     const hdr = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-    const iCluster = hdr.indexOf('Cluster'), iExam = hdr.indexOf('Exam ID');
+    const iCluster = hdr.indexOf('Cluster'), iExam = hdr.indexOf('Exam ID'), iMig = hdr.indexOf('Migrated');
     if (iCluster === -1 || iExam === -1) return;
 
     const n = sheet.getLastRow() - 1;
@@ -328,13 +329,14 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
       if (!isGradeColName_(hdr[i]) || !/ - Max Marks$/.test(String(hdr[i - 1] || ''))) continue; // Markscode.js
       const subject = String(hdr[i - 2]);
       const g = colRange(i), m = colRange(i - 2);
-      const derived = 'ARRAYFORMULA(IF(' + g + '<>"",' + g + ',IF((' + m + '="Absent")+(' + m + '="Pending")+(' + m + '="Leave")>0,"' + FORMULA_TABLE_BAND_LABELS_[0] + '","")))';
+      const derived = formulaDerivedBandExpr_(g, m, colRange(iExam), iMig !== -1 ? colRange(iMig) : '', offering.blanksCountable(c, subject)); // FormulaRefs.js - same rules as the script-built tables
       const h0 = helperCols; helperCols += 5; // 4 columns used + 1 gap
       helperLabels[h0] = classLabel + ' | ' + subject;
       helperFormulas[h0] = '=QUERY({' + colRange(iCluster) + ',' + colRange(iExam) + ',' + derived + '},"select Col1, Col2, Col3, count(Col3) where Col3 <> \'\' group by Col1, Col2, Col3",0)';
       const rng = function (k) { const L = marksColLetter_(h0 + k); return H + '$' + L + '$3:$' + L; }; // data starts on row 3 (row 1 = block title, row 2 = headings)
       const hCluster = rng(0), hExam = rng(1), hBand = rng(2), hCount = rng(3);
       pairList.forEach(function (p) {
+        if (!offering.isOffered(c, subject, p[1])) return; // the exam does not offer this subject for this class (as in the script-built table)
         const row = keyRows.length + 2;
         keyRows.push([p[0], classLabel, subject, examName[p[1]]]);
         examIds.push([p[1]]);

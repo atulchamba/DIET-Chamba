@@ -50,6 +50,7 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
   const unspec = function (labels, raw) { const t = marksCodeToLabel_(labels, raw); return t === '' ? 'Unspecified' : t; }; // Markscode.js
   syncFormulaReferenceSheetsForBlock_(block); // FormulaRefs.js - local SubjectsRef / ExamsRef that the Subject and Exam Name cells look up
   const refInfo = getFormulaRefInfo_(); // FormulaRefs.js
+  const offering = getFormulaOffering_(); // FormulaRefs.js - which subject/exam combinations the script-built tables report
   specs.forEach(function (sp) { sp.keys = []; sp.exams = []; sp.formulas = []; sp.subjCodes = []; });
   const helperLabels = [], helperFormulas = [];
   let helperCols = 0;
@@ -58,7 +59,7 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
     const sheet = ss.getSheetByName(marksSheetName_(c)); // Markscode.js
     if (!sheet || sheet.getLastRow() < 2) return;
     const hdr = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-    const iCl = hdr.indexOf('Cluster'), iGe = hdr.indexOf('Gender'), iCa = hdr.indexOf('Social Category'), iEx = hdr.indexOf('Exam ID');
+    const iCl = hdr.indexOf('Cluster'), iGe = hdr.indexOf('Gender'), iCa = hdr.indexOf('Social Category'), iEx = hdr.indexOf('Exam ID'), iMig = hdr.indexOf('Migrated');
     if (iCl === -1 || iGe === -1 || iCa === -1 || iEx === -1) return;
     const n = sheet.getLastRow() - 1;
     const colVals = function (idx) { return sheet.getRange(2, idx + 1, n, 1).getValues(); };
@@ -99,7 +100,7 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
       if (!isGradeColName_(hdr[i]) || !/ - Max Marks$/.test(String(hdr[i - 1] || ''))) continue; // Markscode.js
       const subject = String(hdr[i - 2]);
       const g = colRange(i), m = colRange(i - 2);
-      const derived = 'ARRAYFORMULA(IF(' + g + '<>"",' + g + ',IF((' + m + '="Absent")+(' + m + '="Pending")+(' + m + '="Leave")>0,"' + FORMULA_TABLE_BAND_LABELS_[0] + '","")))';
+      const derived = formulaDerivedBandExpr_(g, m, colRange(iEx), iMig !== -1 ? colRange(iMig) : '', offering.blanksCountable(c, subject)); // FormulaRefs.js - same rules as the script-built tables
       const geCol = 'ARRAYFORMULA(IF(' + colRange(iGe) + '="","Unspecified",' + colRange(iGe) + '))';
       const caCol = 'ARRAYFORMULA(IF(' + colRange(iCa) + '="","Unspecified",' + colRange(iCa) + '))';
       const h0 = helperCols; helperCols += 7; // 6 columns used + 1 gap
@@ -114,6 +115,7 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
         const iClusterK = sp.keyCols.indexOf('Cluster'), iCrossK = sp.crossLabel ? sp.keyCols.indexOf(sp.crossLabel) : -1;
         const examIdLetter = marksColLetter_(nK + 5);
         sp.tupleList.forEach(function (t) {
+          if (!offering.isOffered(c, subject, t[t.length - 1])) return; // the exam does not offer this subject for this class (as in the script-built tables)
           const row = sp.keys.length + 2;
           const key = new Array(nK);
           key[iClassK] = classLabel; key[iSubjK] = subject; key[iExamK] = examName[t[t.length - 1]];

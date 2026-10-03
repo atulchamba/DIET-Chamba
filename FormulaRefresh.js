@@ -33,7 +33,7 @@ const FORMULA_REFRESH_CONT_FN_ = 'formulaRefreshAutoResume';
 const FORMULA_REFRESH_DAILY_FN_ = 'formulaRefreshDailyStart';
 const FORMULA_REFRESH_LOCK_KEY_ = 'FORMULA_REFRESH_LOCK';
 const FORMULA_SHAPE_PROP_PREFIX_ = 'FT_SHAPE_';
-const FORMULA_SHAPE_VERSION_ = 'layout4'; // bump to force every Block to rebuild once (e.g. after a change to the table layout)
+const FORMULA_SHAPE_VERSION_ = 'layout5'; // bump to force every Block to rebuild once (e.g. after a change to the table layout). layout5: blanks count as Below Basic and rows follow the exams' offered subjects, like the script-built tables
 const FORMULA_REFRESH_MAX_ITERS_ = 60;
 const FORMULA_REFRESH_STEPS_ = [
   { name: 'cluster grade table', run: function (b) { return buildGradeBandByClusterFormulasForBlock_(b); } },       // FormulaTables.js
@@ -46,7 +46,7 @@ function formulaShapeSignature_(block) {
   const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
   const examName = examNameById_(getActiveExams()); // ReportsCode.js / Markscode.js
   const md5 = function (s) { return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, s)); };
-  const parts = [FORMULA_SHAPE_VERSION_, Object.keys(examName).sort().join(',')];
+  const parts = [FORMULA_SHAPE_VERSION_, Object.keys(examName).sort().join(','), getFormulaOffering_().signature()]; // FormulaRefs.js - includes which subjects each exam offers per class
   const unspec = function (labels, raw) { const t = marksCodeToLabel_(labels, raw); return t === '' ? 'Unspecified' : t; }; // Markscode.js
   let gradeCols = 0;
   GRADE_BAND_TABLE_CLASS_LIST_.forEach(function (c) { // ReportsCode.js

@@ -62,6 +62,53 @@ function getFormulaRefInfo_() {
   return formulaRefInfoMemo_;
 }
 
+/**
+ * Which (class, subject, exam) combinations the SCRIPT-built tables report, and for which subjects a blank mark can be counted - so the formula
+ * tables follow the same rules (2026-10-03):
+ *  - isOffered(c, subjectName, examId): the subject is offered in that exam for that class (the Subjects sheet's per-exam Max Marks column, narrowed
+ *    by the exam's own Subjects restriction) - getSubjectsForClassExam_ + filterSubjectsForExam_ (Markscode.js), exactly what the report code uses.
+ *  - blanksCountable(c, subjectName): a blank mark counts as 0 (Below Basic) like numericMarksForAverage_ (ReportsCode.js), UNLESS the subject has a
+ *    Stream-specific row in that class (Class 11/12): which students it applies to depends on the STUDENT's stream, which the Marks row does not carry,
+ *    so for those subjects only the explicit Absent / Pending / Leave words count (a known, small residual difference).
+ *  - signature(): a string describing all of the above, part of the nightly "shape" check (FormulaRefresh.js).
+ */
+function getFormulaOffering_() {
+  const exams = getActiveExams(); // Markscode.js
+  const offered = {}, streamScoped = {};
+  GRADE_BAND_TABLE_CLASS_LIST_.forEach(function (c) { // ReportsCode.js
+    exams.forEach(function (ex) {
+      const subs = filterSubjectsForExam_(getSubjectsForClassExam_(c, ex.examName), ex); // Markscode.js
+      const set = {};
+      subs.forEach(function (s) {
+        const nl = s.name.toLowerCase();
+        set[nl] = true;
+        const st = String(s.stream || '').trim().toLowerCase();
+        if (st && st !== 'all') streamScoped[c + '|' + nl] = true;
+      });
+      offered[c + '|' + ex.examId] = set;
+    });
+  });
+  return {
+    isOffered: function (c, name, examId) { const set = offered[c + '|' + examId]; return !!(set && set[String(name).toLowerCase()]); },
+    blanksCountable: function (c, name) { return !streamScoped[c + '|' + String(name).toLowerCase()]; },
+    signature: function () {
+      return Object.keys(offered).sort().map(function (k) { return k + ':' + Object.keys(offered[k]).sort().join(','); }).join(';') + '#' + Object.keys(streamScoped).sort().join(',');
+    }
+  };
+}
+
+/**
+ * The array expression whose value per Marks row is the band to count: the Grade, or "Below Basic (0-40%)" for an Absent / Pending / Leave mark
+ * and - when countBlanks - for a blank mark; nothing for Migrated / Not Opted, a row-level Migrated row, or a row with no Exam ID.
+ * g, m, ex, mig are the A1 ranges (open-ended, from row 2) of the Grade, marks, Exam ID and row-level Migrated columns (mig may be '').
+ */
+function formulaDerivedBandExpr_(g, m, ex, mig, countBlanks) {
+  const statuses = (countBlanks ? '(' + m + '="")+' : '') + '(' + m + '="Absent")+(' + m + '="Pending")+(' + m + '="Leave")';
+  const core = 'IF((' + statuses + ')>0,"' + FORMULA_TABLE_BAND_LABELS_[0] + '","")';
+  const wrapped = mig ? 'IF(' + mig + '="Migrated","",' + core + ')' : core;
+  return 'ARRAYFORMULA(IF(' + g + '<>"",' + g + ',IF(' + ex + '="","",' + wrapped + ')))';
+}
+
 /** Cell formula showing the Subject Name for a code (looked up in the local SubjectsRef); falls back to plain text when the code is unknown. */
 function formulaSubjectLabel_(code, fallbackText) {
   if (!code) return fallbackText;
