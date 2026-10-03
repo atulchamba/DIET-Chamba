@@ -71,3 +71,28 @@ function rolloutFormulaTablesSundla()     { requireEditorContext_(); formulaRoll
 function rolloutFormulaTablesTissa()      { requireEditorContext_(); formulaRolloutForBlock_('TISSA'); }
 function rolloutFormulaTablesChamba()     { requireEditorContext_(); formulaRolloutForBlock_('CHAMBA'); }
 function rolloutFormulaTablesPangi()      { requireEditorContext_(); formulaRolloutForBlock_('PANGI'); }
+
+/**
+ * Compares EVERY formula table of a Block with its script-built twin (cluster grade table, Block / Gender / Category tables, Cluster Gender /
+ * Category tables) - log only, changes nothing. Needs the formula tables to have been built for that Block (rolloutFormulaTables<Block>()).
+ */
+function compareAllFormulaTablesForBlock_(block) {
+  compareGradeBandByClusterFormulasForBlock_(block);        // FormulaTables.js
+  compareGradeBandFormulaTablesForBlock_(block, 'block');   // FormulaTablesBlock.js
+  compareGradeBandFormulaTablesForBlock_(block, 'cluster'); // FormulaTablesBlock.js
+}
+function compareAllFormulaTablesBanikhet()   { requireEditorContext_(); compareAllFormulaTablesForBlock_('BANIKHET'); }
+function compareAllFormulaTablesBharmour()   { requireEditorContext_(); compareAllFormulaTablesForBlock_('BHARMOUR'); }
+function compareAllFormulaTablesChamba()     { requireEditorContext_(); compareAllFormulaTablesForBlock_('CHAMBA'); }
+function compareAllFormulaTablesChowari()    { requireEditorContext_(); compareAllFormulaTablesForBlock_('CHOWARI'); }
+function compareAllFormulaTablesGarola()     { requireEditorContext_(); compareAllFormulaTablesForBlock_('GAROLA'); }
+function compareAllFormulaTablesGehra()      { requireEditorContext_(); compareAllFormulaTablesForBlock_('GEHRA'); }
+function compareAllFormulaTablesHardaspura() { requireEditorContext_(); compareAllFormulaTablesForBlock_('HARDASPURA'); }
+function compareAllFormulaTablesKalhel()     { requireEditorContext_(); compareAllFormulaTablesForBlock_('KALHEL'); }
+function compareAllFormulaTablesKiani()      { requireEditorContext_(); compareAllFormulaTablesForBlock_('KIANI'); }
+function compareAllFormulaTablesMehla()      { requireEditorContext_(); compareAllFormulaTablesForBlock_('MEHLA'); }
+function compareAllFormulaTablesPangi()      { requireEditorContext_(); compareAllFormulaTablesForBlock_('PANGI'); }
+function compareAllFormulaTablesSalooni()    { requireEditorContext_(); compareAllFormulaTablesForBlock_('SALOONI'); }
+function compareAllFormulaTablesSihunta()    { requireEditorContext_(); compareAllFormulaTablesForBlock_('SIHUNTA'); }
+function compareAllFormulaTablesSundla()     { requireEditorContext_(); compareAllFormulaTablesForBlock_('SUNDLA'); }
+function compareAllFormulaTablesTissa()      { requireEditorContext_(); compareAllFormulaTablesForBlock_('TISSA'); }
