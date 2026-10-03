@@ -84,14 +84,22 @@ function marksSheetsMigrationForBlock_(block, apply) {
       if (headers[i + 1] === subjectGradeColName_(subject)) continue; // already has its Grade column
       toAdd.push({ subject: subject, maxIdx: i });
     }
-    toAdd.reverse().forEach(function (t) {
-      gradeColsAdded++;
-      if (!apply) return;
+    // The time budget is checked after EVERY column, not only between sheets: one big Class 11/12 sheet needs ~25 inserts and each can take
+    // seconds on a large Block, which let BANIKHET's run overshoot Apps Script's 6-minute limit (2026-10-04). Columns not added yet are simply
+    // found again, from the headers, by the next run.
+    toAdd.reverse();
+    let addedHere = 0, cutShort = false;
+    for (let k = 0; k < toAdd.length; k++) {
+      const t = toAdd[k];
+      if (apply && Date.now() - start > MARKS_SHEETS_MIGRATION_TIME_BUDGET_MS_) { cutShort = true; break; }
+      gradeColsAdded++; addedHere++;
+      if (!apply) continue;
       sheet.insertColumnsAfter(t.maxIdx + 1, 1);
       sheet.getRange(1, t.maxIdx + 2).setFormula(subjectGradeHeaderFormula_(t.subject, t.maxIdx - 1, t.maxIdx)); // Markscode.js
-    });
+    }
+    if (cellsChanged || toAdd.length) Logger.log(label + sheet.getName() + ': ' + addedHere + ' of ' + toAdd.length + ' Grade column(s) ' + (apply ? 'added' : 'to add') + (cutShort ? ' - time budget reached mid-sheet, run again to continue.' : '.'));
+    if (cutShort) { stoppedEarly = true; break; }
     sheetsDone++;
-    if (cellsChanged || toAdd.length) Logger.log(label + sheet.getName() + ': ' + toAdd.length + ' Grade column(s) ' + (apply ? 'added' : 'to add') + '.');
   }
   Logger.log(label + sheetsDone + '/' + sheets.length + ' sheet(s) checked, ' + cellsChanged + ' Section/Gender/Category cell(s) ' + (apply ? 'converted' : 'to convert') + ', ' + gradeColsAdded + ' Grade column(s) ' + (apply ? 'added' : 'to add') + ', ' + gradeHeadersUpgraded + ' Grade header(s) ' + (apply ? 'upgraded' : 'to upgrade') + (stoppedEarly ? ' - STOPPED EARLY, run again.' : '.'));
   if (apply && (cellsChanged || gradeColsAdded || gradeHeadersUpgraded)) { SpreadsheetApp.flush(); clearAllCaches_(); } // Utilities.js
