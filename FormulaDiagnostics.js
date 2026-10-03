@@ -183,3 +183,46 @@ function diagnoseFormulaCountsForBlock_(block) {
 function diagnoseFormulaCountsBanikhet() { requireEditorContext_(); diagnoseFormulaCountsForBlock_('BANIKHET'); }
 function diagnoseFormulaCountsChamba()   { requireEditorContext_(); diagnoseFormulaCountsForBlock_('CHAMBA'); }
 function diagnoseFormulaCountsKiani()    { requireEditorContext_(); diagnoseFormulaCountsForBlock_('KIANI'); }
+
+/**
+ * Why are structural changes (insert column, write a formula) slow in this sheet? Measures, for one real sheet and for a scratch sheet of the same
+ * size in the SAME spreadsheet: (1) what the real sheet contains that slows edits down - data-validation rules, distinct number formats and
+ * background colours (fragmentation), banded ranges, filters; (2) how long a column insert takes at the far END of the real sheet (nothing shifts),
+ * near the START (everything shifts), and in the scratch sheet. Every test column is deleted again straight away; nothing else is changed.
+ */
+function diagnoseStructureSpeed_(block, sheetName) {
+  const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
+  const sh = ss.getSheetByName(sheetName);
+  if (!sh) { Logger.log('[STRUCTURE ' + block + '] no sheet "' + sheetName + '".'); return; }
+  const tag = '[STRUCTURE ' + block + ' ' + sheetName + '] ';
+  const rows = Math.max(1, sh.getLastRow()), cols = Math.max(1, sh.getLastColumn());
+  const rng = sh.getRange(1, 1, rows, cols);
+  let t = Date.now();
+  const dv = rng.getDataValidations(); let dvCount = 0; const dvKinds = {};
+  dv.forEach(function (r) { r.forEach(function (d) { if (d) { dvCount++; dvKinds[String(d.getCriteriaType()) + ':' + JSON.stringify(d.getCriteriaValues()).slice(0, 60)] = 1; } }); });
+  Logger.log(tag + rows + ' x ' + cols + ': ' + dvCount + ' cell(s) with data validation (' + Object.keys(dvKinds).length + ' distinct rule(s)) [read ' + (Date.now() - t) + ' ms].');
+  t = Date.now();
+  const distinct = function (grid) { const s = {}; grid.forEach(function (r) { r.forEach(function (v) { s[v] = 1; }); }); return Object.keys(s).length; };
+  Logger.log(tag + 'distinct number formats ' + distinct(rng.getNumberFormats()) + ', background colours ' + distinct(rng.getBackgrounds()) + ', font weights ' + distinct(rng.getFontWeights()) + ', text colours ' + distinct(rng.getFontColors()) + ' [read ' + (Date.now() - t) + ' ms].');
+  let bandings = 0, hasFilter = false; try { bandings = sh.getBandings().length; hasFilter = !!sh.getFilter(); } catch (e) {}
+  Logger.log(tag + 'banded ranges ' + bandings + ', filter ' + hasFilter + ', named ranges in the file ' + ss.getNamedRanges().length + '.');
+
+  const timeOp = function (label, fn) { const t0 = Date.now(); try { fn(); Logger.log(tag + label + ': ' + (Date.now() - t0) + ' ms.'); } catch (e) { Logger.log(tag + label + ': FAILED after ' + (Date.now() - t0) + ' ms - ' + e); } };
+  // real sheet: a column at the very END (nothing shifts), then one near the START (everything shifts); each deleted again at once
+  timeOp('insert a blank column at the END of the real sheet', function () { sh.insertColumnsAfter(sh.getMaxColumns(), 1); });
+  timeOp('delete it again', function () { sh.deleteColumn(sh.getMaxColumns()); });
+  timeOp('insert a blank column near the START of the real sheet', function () { sh.insertColumnsAfter(1, 1); });
+  timeOp('delete it again', function () { sh.deleteColumn(2); });
+  // scratch sheet of the same shape, plain values
+  const tmp = ss.getSheetByName('zz_diag_tmp2') || ss.insertSheet('zz_diag_tmp2');
+  try {
+    const vals = []; for (let r = 0; r < Math.min(rows, 1500); r++) { const row = []; for (let c = 0; c < cols; c++) row.push(r + c); vals.push(row); }
+    if (tmp.getMaxColumns() < cols) tmp.insertColumnsAfter(tmp.getMaxColumns(), cols - tmp.getMaxColumns());
+    if (tmp.getMaxRows() < vals.length) tmp.insertRowsAfter(tmp.getMaxRows(), vals.length - tmp.getMaxRows());
+    tmp.getRange(1, 1, vals.length, cols).setValues(vals);
+    SpreadsheetApp.flush();
+    timeOp('same-size SCRATCH sheet: insert a column near the START', function () { tmp.insertColumnsAfter(1, 1); });
+  } finally { ss.deleteSheet(tmp); }
+}
+function diagnoseStructureSpeedBanikhetPP2() { requireEditorContext_(); diagnoseStructureSpeed_('BANIKHET', 'Marks_ClassPP2'); }
+function diagnoseStructureSpeedChambaPP2()   { requireEditorContext_(); diagnoseStructureSpeed_('CHAMBA', 'Marks_ClassPP2'); }
