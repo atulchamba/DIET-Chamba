@@ -3,7 +3,7 @@
  * FORMULA TABLES - ALL BLOCKS, ONE CLICK, AUTO-RESUME (FormulaRolloutAuto.js) - 2026-10-02
  * ============================================================
  * startFormulaRolloutAllBlocks() - run it ONCE from the editor. It installs a time-driven trigger (every 5 minutes) that
- * works through the 13 Blocks that are not done yet (PANGI and CHAMBA were done by hand), biggest first, using the
+ * works through the 13 Blocks that are not done yet (all 15; PANGI and CHAMBA are redone so they get the newer layout), biggest first, using the
  * per-Block step logic of FormulaRollout.js (formulaRolloutForBlock_: migration, cluster grade table, Block/Gender/
  * Category tables, Cluster Gender/Category tables, comparison). Each trigger run does one step (a quick step may be
  * followed by the next one in the same run); when every Block is done - or has failed 3 times in a row and been
@@ -20,7 +20,7 @@
  * ============================================================
  */
 
-const FORMULA_ROLLOUT_ORDER_ = ['SALOONI', 'TISSA', 'KALHEL', 'HARDASPURA', 'SUNDLA', 'CHOWARI', 'BANIKHET', 'SIHUNTA', 'KIANI', 'MEHLA', 'GEHRA', 'BHARMOUR', 'GAROLA'];
+const FORMULA_ROLLOUT_ORDER_ = ['CHAMBA', 'SALOONI', 'TISSA', 'KALHEL', 'HARDASPURA', 'SUNDLA', 'CHOWARI', 'BANIKHET', 'SIHUNTA', 'KIANI', 'MEHLA', 'GEHRA', 'BHARMOUR', 'GAROLA', 'PANGI']; // all 15 (CHAMBA and PANGI were built by hand in the pilot; they are redone here so they get the lookup labels and helper headings too)
 const FORMULA_ROLLOUT_STATE_PROP_ = 'FT_ROLLOUT_ALL_STATE';
 const FORMULA_ROLLOUT_TRIGGER_FN_ = 'formulaRolloutAutoResume';
 const FORMULA_ROLLOUT_LOCK_KEY_ = 'FORMULA_ROLLOUT_LOCK';
@@ -59,7 +59,10 @@ function startFormulaRolloutAllBlocks() {
     formulaRolloutSaveState_(state);
     Logger.log('[ROLLOUT] started for ' + state.order.length + ' Block(s): ' + state.order.join(', ') + (loopWasOn ? ' (the script-built tables\' rebuild loop is paused until the end).' : '.'));
   } else {
-    Logger.log('[ROLLOUT] already in progress - resuming.');
+    // a rollout saved before the list changed: append any Block that is missing, keep all progress
+    const added = FORMULA_ROLLOUT_ORDER_.filter(function (b) { return state.order.indexOf(b) === -1; });
+    if (added.length) { state.order = state.order.concat(added); formulaRolloutSaveState_(state); }
+    Logger.log('[ROLLOUT] already in progress - resuming' + (added.length ? ' (added to the list: ' + added.join(', ') + ')' : '') + '.');
   }
   formulaRolloutEnsureTrigger_();
   formulaRolloutAutoResume_();

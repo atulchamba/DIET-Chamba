@@ -69,3 +69,5 @@ function rolloutFormulaTablesSalooni()    { requireEditorContext_(); formulaRoll
 function rolloutFormulaTablesSihunta()    { requireEditorContext_(); formulaRolloutForBlock_('SIHUNTA'); }
 function rolloutFormulaTablesSundla()     { requireEditorContext_(); formulaRolloutForBlock_('SUNDLA'); }
 function rolloutFormulaTablesTissa()      { requireEditorContext_(); formulaRolloutForBlock_('TISSA'); }
+function rolloutFormulaTablesChamba()     { requireEditorContext_(); formulaRolloutForBlock_('CHAMBA'); }
+function rolloutFormulaTablesPangi()      { requireEditorContext_(); formulaRolloutForBlock_('PANGI'); }
