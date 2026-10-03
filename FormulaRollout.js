@@ -29,6 +29,7 @@ const FORMULA_ROLLOUT_STEPS_ = [
       compareGradeBandByClusterFormulasForBlock_(b); // FormulaTables.js
       compareGradeBandFormulaTablesForBlock_(b, 'block'); // FormulaTablesBlock.js
       compareGradeBandFormulaTablesForBlock_(b, 'cluster');
+      formulaShapeStore_(b); // FormulaRefresh.js - remember this structure so the nightly refresh does not rebuild the Block needlessly
       return true;
     } }
 ];

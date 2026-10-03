@@ -292,9 +292,11 @@ const FORMULA_TABLE_HELPER_SHEET_ = 'GradeBandHelperF';
 
 function buildGradeBandByClusterFormulasForBlock_(block) {
   const ss = formulaTableBlockSpreadsheet_(block);
+  syncFormulaReferenceSheetsForBlock_(block); // FormulaRefs.js - local SubjectsRef / ExamsRef that the Subject and Exam Name cells look up
+  const info = getFormulaRefInfo_(); // FormulaRefs.js
   const headers = ['Cluster', 'Class', 'Subject', 'Exam Name'].concat(FORMULA_TABLE_BAND_LABELS_).concat(['Total Students', 'Exam ID']);
   const examName = examNameById_(getActiveExams()); // ReportsCode.js / Markscode.js - { examId: current exam name }
-  const keyRows = [], examIds = [];
+  const keyRows = [], examIds = [], subjCodes = [];
   const formulaRows = [];
   const helperLabels = [], helperFormulas = []; // one cell per helper column (sparse)
   let helperCols = 0;
@@ -336,6 +338,7 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
         const row = keyRows.length + 2;
         keyRows.push([p[0], classLabel, subject, examName[p[1]]]);
         examIds.push([p[1]]);
+        subjCodes.push(info.codeFor(c, subject)); // FormulaRefs.js
         const f = [];
         for (let b = 0; b < 4; b++) {
           f.push('=SUMIFS(' + hCount + ',' + hCluster + ',$A' + row + ',' + hExam + ',$J' + row + ',' + hBand + ',' + marksColLetter_(4 + b) + '$1)');
@@ -375,6 +378,9 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
   out.setFrozenRows(1);
   out.getRange(2, 1, keyRows.length, 4).setValues(keyRows);
   out.getRange(2, 10, examIds.length, 1).setNumberFormat('@').setValues(examIds); // text, so an ID like 001 is not turned into a number
+  // Subject and Exam Name are LOOKUPS (by Subject Code / Exam ID) in the local reference sheets, so a rename elsewhere shows up here by itself
+  out.getRange(2, 3, keyRows.length, 1).setFormulas(keyRows.map(function (k, i) { return [formulaSubjectLabel_(subjCodes[i], k[2])]; })); // FormulaRefs.js
+  out.getRange(2, 4, keyRows.length, 1).setFormulas(keyRows.map(function (k, i) { return [formulaExamLabel_('$J' + (i + 2), k[3])]; }));
   const CHUNK = 300;
   for (let s = 0; s < formulaRows.length; s += CHUNK) {
     const part = formulaRows.slice(s, s + CHUNK);

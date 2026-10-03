@@ -48,7 +48,9 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
   const examName = examNameById_(getActiveExams()); // ReportsCode.js / Markscode.js
   const H = "'" + FORMULA_TABLE_HELPER2_SHEET_ + "'!";
   const unspec = function (labels, raw) { const t = marksCodeToLabel_(labels, raw); return t === '' ? 'Unspecified' : t; }; // Markscode.js
-  specs.forEach(function (sp) { sp.keys = []; sp.exams = []; sp.formulas = []; });
+  syncFormulaReferenceSheetsForBlock_(block); // FormulaRefs.js - local SubjectsRef / ExamsRef that the Subject and Exam Name cells look up
+  const refInfo = getFormulaRefInfo_(); // FormulaRefs.js
+  specs.forEach(function (sp) { sp.keys = []; sp.exams = []; sp.formulas = []; sp.subjCodes = []; });
   const helperLabels = [], helperFormulas = [];
   let helperCols = 0;
 
@@ -122,6 +124,7 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
           });
           sp.keys.push(key);
           sp.exams.push([t[t.length - 1]]);
+          sp.subjCodes.push(refInfo.codeFor(c, subject)); // FormulaRefs.js
           const f = [];
           for (let b = 0; b < 4; b++) {
             f.push('=SUMIFS(' + hCol.count + ',' + hCol.exam + ',$' + examIdLetter + row + ',' + hCol.band + ',' + marksColLetter_(nK + b) + '$1' + dimCriteria + ')');
@@ -195,6 +198,11 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
       }
       const part = sp.formulas.slice(st.done, st.done + CHUNK);
       out.getRange(2 + st.done, nK + 1, part.length, 5).setFormulas(part);
+      // Subject and Exam Name as lookups (FormulaRefs.js): a rename in the Subjects / Exams sheet shows up after the next reference sync
+      const lo = st.done, hi = st.done + part.length;
+      const iSubjK = sp.keyCols.indexOf('Subject'), iExamK = sp.keyCols.indexOf('Exam Name'), examIdL = marksColLetter_(nK + 5);
+      out.getRange(2 + lo, iSubjK + 1, part.length, 1).setFormulas(sp.keys.slice(lo, hi).map(function (k, i) { return [formulaSubjectLabel_(sp.subjCodes[lo + i], k[iSubjK])]; }));
+      out.getRange(2 + lo, iExamK + 1, part.length, 1).setFormulas(sp.keys.slice(lo, hi).map(function (k, i) { return [formulaExamLabel_('$' + examIdL + (2 + lo + i), k[iExamK])]; }));
       SpreadsheetApp.flush();
       st.done += part.length; save();
     }
