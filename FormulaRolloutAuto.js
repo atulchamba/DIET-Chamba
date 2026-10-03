@@ -37,13 +37,14 @@ function formulaRolloutSaveState_(state) { PropertiesService.getScriptProperties
 // 8-minute one-shot chain) is replaced on the next run.
 const FORMULA_ROLLOUT_INTERVAL_MIN_ = 10;
 const FORMULA_ROLLOUT_TRIGGER_MODE_PROP_ = 'FT_ROLLOUT_TRIGGER_MODE';
-function formulaRolloutEnsureTrigger_() {
+function formulaRolloutEnsureTrigger_(minutes) {
+  const every = minutes || FORMULA_ROLLOUT_INTERVAL_MIN_; // 10 for the all-Blocks rollout, 1 for a single-Block rebuild (state.intervalMin)
   const props = PropertiesService.getScriptProperties();
-  const mode = 'every' + FORMULA_ROLLOUT_INTERVAL_MIN_ + 'min';
+  const mode = 'every' + every + 'min';
   const exists = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === FORMULA_ROLLOUT_TRIGGER_FN_; });
   if (exists && props.getProperty(FORMULA_ROLLOUT_TRIGGER_MODE_PROP_) === mode) return;
   formulaRolloutRemoveTrigger_();
-  ScriptApp.newTrigger(FORMULA_ROLLOUT_TRIGGER_FN_).timeBased().everyMinutes(FORMULA_ROLLOUT_INTERVAL_MIN_).create();
+  ScriptApp.newTrigger(FORMULA_ROLLOUT_TRIGGER_FN_).timeBased().everyMinutes(every).create();
   props.setProperty(FORMULA_ROLLOUT_TRIGGER_MODE_PROP_, mode);
 }
 function formulaRolloutRemoveTrigger_() {
@@ -83,7 +84,8 @@ function startFormulaRolloutAllBlocks() {
 function formulaRolloutAutoResume(e) { requireTriggerOrEditor_(e); return formulaRolloutAutoResume_(); } // Utilities.js - trigger handler; code calls formulaRolloutAutoResume_ directly
 
 function formulaRolloutAutoResume_() {
-  formulaRolloutEnsureTrigger_(); // also converts a trigger left over from an earlier version to the current 10-minute one
+  const state0 = formulaRolloutLoadState_();
+  formulaRolloutEnsureTrigger_(state0 && state0.intervalMin ? state0.intervalMin : 0); // also converts a trigger left over from an earlier version to the current interval
   if (!tryAcquirePropertyLock_(FORMULA_ROLLOUT_LOCK_KEY_, 7 * 60 * 1000)) { // Utilities.js
     Logger.log('[ROLLOUT] another run is still in progress - skipping this firing.');
     return;
@@ -122,12 +124,45 @@ function formulaRolloutAutoResume_() {
       const failedList = Object.keys(state.failed);
       Logger.log('[ROLLOUT] ALL BLOCKS PROCESSED. Done: ' + Object.keys(state.done).join(', ') + '. ' + (failedList.length ? 'FAILED (re-run by hand): ' + failedList.map(function (b) { return b + ' (' + state.failed[b] + ')'; }).join('; ') + '.' : 'No failures.') + ' Trigger removed.');
     } else {
-      Logger.log('[ROLLOUT] ' + Object.keys(state.done).length + ' of ' + state.order.length + ' Block(s) done; next: ' + remaining[0] + '. The next run follows in ' + FORMULA_ROLLOUT_INTERVAL_MIN_ + ' minutes.');
+      Logger.log('[ROLLOUT] ' + Object.keys(state.done).length + ' of ' + state.order.length + ' Block(s) done; next: ' + remaining[0] + '. The next run follows in ' + (state.intervalMin || FORMULA_ROLLOUT_INTERVAL_MIN_) + ' minute(s).');
     }
   } finally {
     releasePropertyLock_(FORMULA_ROLLOUT_LOCK_KEY_); // Utilities.js
   }
 }
+
+/**
+ * ONE CLICK, ONE BLOCK: rebuilds all formula tables of a single Block from scratch, in the right order (migration check, cluster grade table,
+ * Block/Gender/Category tables, Cluster Gender/Category tables, comparison) with the same resumable machinery as the all-Blocks rollout, but
+ * checking every MINUTE (a single Block, so no need to wait 10). Refuses to start while an all-Blocks rollout or another single-Block rebuild
+ * is running (stopFormulaRolloutAllBlocks() first). Watch the log lines "[ROLLOUT <BLOCK>]"; it ends with "ALL BLOCKS PROCESSED".
+ */
+function startFormulaRebuildForBlock_(block) {
+  if (formulaRolloutLoadState_()) {
+    Logger.log('[REBUILD ' + block + '] NOT started: an all-Blocks rollout or another rebuild is still running. Check showFormulaRolloutStatus() or stop it with stopFormulaRolloutAllBlocks() (both in FormulaRolloutAuto.js).');
+    return;
+  }
+  const props = PropertiesService.getScriptProperties();
+  ['FT_ROLLOUT_' + block, 'FT_PROGRESS_' + block + '_block', 'FT_PROGRESS_' + block + '_cluster'].forEach(function (k) { props.deleteProperty(k); }); // a fresh start, not a leftover resume point
+  formulaRolloutSaveState_({ order: [block], done: {}, failed: {}, fails: {}, pausedLoop: false, intervalMin: 1, startedAt: new Date().toISOString() });
+  Logger.log('[REBUILD ' + block + '] started - runs by itself every minute until finished.');
+  formulaRolloutAutoResume_();
+}
+function rebuildFormulaTablesBanikhet()   { requireEditorContext_(); startFormulaRebuildForBlock_('BANIKHET'); }
+function rebuildFormulaTablesBharmour()   { requireEditorContext_(); startFormulaRebuildForBlock_('BHARMOUR'); }
+function rebuildFormulaTablesChamba()     { requireEditorContext_(); startFormulaRebuildForBlock_('CHAMBA'); }
+function rebuildFormulaTablesChowari()    { requireEditorContext_(); startFormulaRebuildForBlock_('CHOWARI'); }
+function rebuildFormulaTablesGarola()     { requireEditorContext_(); startFormulaRebuildForBlock_('GAROLA'); }
+function rebuildFormulaTablesGehra()      { requireEditorContext_(); startFormulaRebuildForBlock_('GEHRA'); }
+function rebuildFormulaTablesHardaspura() { requireEditorContext_(); startFormulaRebuildForBlock_('HARDASPURA'); }
+function rebuildFormulaTablesKalhel()     { requireEditorContext_(); startFormulaRebuildForBlock_('KALHEL'); }
+function rebuildFormulaTablesKiani()      { requireEditorContext_(); startFormulaRebuildForBlock_('KIANI'); }
+function rebuildFormulaTablesMehla()      { requireEditorContext_(); startFormulaRebuildForBlock_('MEHLA'); }
+function rebuildFormulaTablesPangi()      { requireEditorContext_(); startFormulaRebuildForBlock_('PANGI'); }
+function rebuildFormulaTablesSalooni()    { requireEditorContext_(); startFormulaRebuildForBlock_('SALOONI'); }
+function rebuildFormulaTablesSihunta()    { requireEditorContext_(); startFormulaRebuildForBlock_('SIHUNTA'); }
+function rebuildFormulaTablesSundla()     { requireEditorContext_(); startFormulaRebuildForBlock_('SUNDLA'); }
+function rebuildFormulaTablesTissa()      { requireEditorContext_(); startFormulaRebuildForBlock_('TISSA'); }
 
 /** Logs what is done, in progress and failed. Read-only. */
 function showFormulaRolloutStatus() {
