@@ -2,7 +2,7 @@
  * ============================================================
  * FORMULA TABLES - ALL BLOCKS, ONE CLICK, AUTO-RESUME (FormulaRolloutAuto.js) - 2026-10-02
  * ============================================================
- * startFormulaRolloutAllBlocks() - run it ONCE from the editor. It installs a time-driven trigger (every 5 minutes) that
+ * startFormulaRolloutAllBlocks() - run it ONCE from the editor. It schedules a one-shot trigger 8 minutes ahead on every run (effectively every 8 minutes) that
  * works through the 13 Blocks that are not done yet (all 15; PANGI and CHAMBA are redone so they get the newer layout), biggest first, using the
  * per-Block step logic of FormulaRollout.js (formulaRolloutForBlock_: migration, cluster grade table, Block/Gender/
  * Category tables, Cluster Gender/Category tables, comparison). Each trigger run does one step (a quick step may be
@@ -32,10 +32,15 @@ function formulaRolloutLoadState_() {
 }
 function formulaRolloutSaveState_(state) { PropertiesService.getScriptProperties().setProperty(FORMULA_ROLLOUT_STATE_PROP_, JSON.stringify(state)); }
 
-function formulaRolloutEnsureTrigger_() {
-  const already = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === FORMULA_ROLLOUT_TRIGGER_FN_; });
-  if (!already) ScriptApp.newTrigger(FORMULA_ROLLOUT_TRIGGER_FN_).timeBased().everyMinutes(5).create();
+// Apps Script's everyMinutes() only accepts 1, 5, 10, 15 or 30, so an 8-minute rhythm is done with ONE-SHOT triggers: every run first
+// deletes the rollout's triggers and schedules the next run 8 minutes ahead (before doing any work, so the chain survives a run that
+// errors out or is cut off by the time limit). The lock below still stops two runs from overlapping.
+const FORMULA_ROLLOUT_INTERVAL_MS_ = 8 * 60 * 1000;
+function formulaRolloutScheduleNext_() {
+  formulaRolloutRemoveTrigger_();
+  ScriptApp.newTrigger(FORMULA_ROLLOUT_TRIGGER_FN_).timeBased().after(FORMULA_ROLLOUT_INTERVAL_MS_).create();
 }
+function formulaRolloutEnsureTrigger_() { formulaRolloutScheduleNext_(); }
 function formulaRolloutRemoveTrigger_() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === FORMULA_ROLLOUT_TRIGGER_FN_) ScriptApp.deleteTrigger(t); });
 }
@@ -72,6 +77,7 @@ function startFormulaRolloutAllBlocks() {
 function formulaRolloutAutoResume(e) { requireTriggerOrEditor_(e); return formulaRolloutAutoResume_(); } // Utilities.js - trigger handler; code calls formulaRolloutAutoResume_ directly
 
 function formulaRolloutAutoResume_() {
+  formulaRolloutScheduleNext_(); // keep the chain alive first; removed again below once the rollout is finished
   if (!tryAcquirePropertyLock_(FORMULA_ROLLOUT_LOCK_KEY_, 7 * 60 * 1000)) { // Utilities.js
     Logger.log('[ROLLOUT] another run is still in progress - skipping this firing.');
     return;
@@ -110,7 +116,7 @@ function formulaRolloutAutoResume_() {
       const failedList = Object.keys(state.failed);
       Logger.log('[ROLLOUT] ALL BLOCKS PROCESSED. Done: ' + Object.keys(state.done).join(', ') + '. ' + (failedList.length ? 'FAILED (re-run by hand): ' + failedList.map(function (b) { return b + ' (' + state.failed[b] + ')'; }).join('; ') + '.' : 'No failures.') + ' Trigger removed.');
     } else {
-      Logger.log('[ROLLOUT] ' + Object.keys(state.done).length + ' of ' + state.order.length + ' Block(s) done; next: ' + remaining[0] + '. This run\'s trigger will fire again in 5 minutes.');
+      Logger.log('[ROLLOUT] ' + Object.keys(state.done).length + ' of ' + state.order.length + ' Block(s) done; next: ' + remaining[0] + '. The next run is scheduled in 8 minutes.');
     }
   } finally {
     releasePropertyLock_(FORMULA_ROLLOUT_LOCK_KEY_); // Utilities.js
