@@ -87,3 +87,57 @@ function diagnoseAllBlockSpreadsheets() {
     Logger.log('[DIAG] ' + r.block + ': ' + (r.sheetCount !== undefined ? r.sheetCount + ' sheets, ' + r.totalCells + ' cells, ' + r.totalCf + ' cond. rules, ' + r.protections + ' protections; open ' + r.openMs + ' ms, create ' + r.insertMs + ' ms, write ' + r.writeMs + ' ms, delete ' + r.deleteMs + ' ms' : 'could not read') + (r.error ? ' - ERROR ' + r.error : ''));
   });
 }
+
+/**
+ * Looks inside one sheet of a Block's spreadsheet: reserved size, how many cells hold data and how many hold FORMULAS, and the first few formulas
+ * (with the sheets they reference). A sheet full of formulas that read the Marks sheets makes every column insert there slow (the spreadsheet
+ * must re-point and recalculate them all). Read-only.
+ */
+function inspectSheetFormulas_(block, sheetName) {
+  const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
+  const sh = ss.getSheetByName(sheetName);
+  if (!sh) { Logger.log('[INSPECT ' + block + '] no sheet named "' + sheetName + '".'); return; }
+  const lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
+  Logger.log('[INSPECT ' + block + '] "' + sheetName + '": ' + sh.getMaxRows() + ' x ' + sh.getMaxColumns() + ' reserved, data in ' + lastRow + ' x ' + lastCol + '.');
+  if (lastRow < 1 || lastCol < 1) return;
+  Logger.log('[INSPECT ' + block + '] header row: ' + JSON.stringify(sh.getRange(1, 1, 1, Math.min(lastCol, 40)).getValues()[0]));
+  const rowsPerChunk = 2000;
+  let formulaCells = 0, valueCells = 0;
+  const refs = {}, samples = [];
+  for (let r = 1; r <= lastRow; r += rowsPerChunk) {
+    const n = Math.min(rowsPerChunk, lastRow - r + 1);
+    const fs = sh.getRange(r, 1, n, lastCol).getFormulas();
+    const vs = sh.getRange(r, 1, n, lastCol).getValues();
+    for (let i = 0; i < n; i++) for (let j = 0; j < lastCol; j++) {
+      if (fs[i][j]) {
+        formulaCells++;
+        if (samples.length < 6) samples.push('R' + (r + i) + 'C' + (j + 1) + ': ' + fs[i][j].slice(0, 160));
+        (fs[i][j].match(/'?[A-Za-z_][A-Za-z0-9_ ]*'?!/g) || []).forEach(function (m) { refs[m.replace(/'/g, '').replace(/!$/, '')] = (refs[m.replace(/'/g, '').replace(/!$/, '')] || 0) + 1; });
+      } else if (vs[i][j] !== '' && vs[i][j] !== null) valueCells++;
+    }
+  }
+  Logger.log('[INSPECT ' + block + '] "' + sheetName + '": ' + formulaCells + ' formula cell(s), ' + valueCells + ' plain value cell(s).');
+  const refList = Object.keys(refs).sort(function (a, b) { return refs[b] - refs[a]; }).slice(0, 10);
+  if (refList.length) Logger.log('[INSPECT ' + block + '] sheets referenced by those formulas: ' + refList.map(function (k) { return k + ' (' + refs[k] + ')'; }).join(', '));
+  samples.forEach(function (s) { Logger.log('[INSPECT ' + block + ']   ' + s); });
+}
+
+function diagnoseBanikhetCopyValues() { requireEditorContext_(); inspectSheetFormulas_('BANIKHET', 'CopyValues'); }
+
+/** For every sheet of BANIKHET: how many formula cells it holds (skips the huge ones' details). Read-only; stops at ~4 minutes. */
+function diagnoseBanikhetFormulaCounts() {
+  requireEditorContext_();
+  const ss = formulaTableBlockSpreadsheet_('BANIKHET'); // FormulaTables.js
+  const start = Date.now();
+  ss.getSheets().forEach(function (sh) {
+    if (Date.now() - start > 4 * 60 * 1000) { Logger.log('[FORMULAS] time budget reached at "' + sh.getName() + '" - the rest were not counted.'); return; }
+    const lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
+    if (lastRow < 1 || lastCol < 1) { Logger.log('[FORMULAS] "' + sh.getName() + '": empty.'); return; }
+    let count = 0;
+    for (let r = 1; r <= lastRow; r += 3000) {
+      const fs = sh.getRange(r, 1, Math.min(3000, lastRow - r + 1), lastCol).getFormulas();
+      fs.forEach(function (row) { row.forEach(function (f) { if (f) count++; }); });
+    }
+    Logger.log('[FORMULAS] "' + sh.getName() + '": ' + count + ' formula cell(s) in ' + lastRow + ' x ' + lastCol + '.');
+  });
+}
