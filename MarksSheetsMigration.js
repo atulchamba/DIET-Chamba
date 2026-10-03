@@ -46,6 +46,7 @@ function marksSheetsMigrationForBlock_(block, apply) {
     const lastRow = sheet.getLastRow();
     let headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
 
+    const ts0 = Date.now(); // timing of each phase of this sheet is logged at its end (BANIKHET was slow and we need to see which call)
     // 1. codes -> text
     labelCols.forEach(function (lc) {
       const ci = headers.indexOf(lc.header);
@@ -65,6 +66,7 @@ function marksSheetsMigrationForBlock_(block, apply) {
       }
     });
 
+    const tLabels = Date.now() - ts0;
     // 2. Grade columns - done with as FEW calls as possible. Each Grade header is an array formula, and writing the headers one at a time made
     // Sheets recalculate every existing Grade formula of the sheet on each write; on a big Block (BANIKHET, Class 11/12: ~25 columns) one such
     // write took long enough to time out (2026-10-04). So:
@@ -88,7 +90,9 @@ function marksSheetsMigrationForBlock_(block, apply) {
       if ((filled || upgraded) && apply) sheet.getRange(1, 1, 1, lc).setFormulas([row]);
       return { filled: filled, upgraded: upgraded };
     };
+    const tf1 = Date.now();
     const first = fillGradeHeaders(); // leftovers of a cut-off run, and old typed-in titles
+    const tFill1 = Date.now() - tf1;
     gradeHeadersUpgraded += first.upgraded;
     if (apply) gradeColsAdded += first.filled;
 
@@ -102,13 +106,18 @@ function marksSheetsMigrationForBlock_(block, apply) {
       toAdd.push({ subject: subject, maxIdx: i });
     }
     toAdd.reverse(); // right to left so earlier positions stay valid
+    const ti0 = Date.now();
     let addedHere = 0, cutShort = false;
     for (let k = 0; k < toAdd.length; k++) {
       if (apply && Date.now() - start > MARKS_SHEETS_MIGRATION_TIME_BUDGET_MS_) { cutShort = true; break; }
       gradeColsAdded++; addedHere++;
       if (apply) sheet.insertColumnsAfter(toAdd[k].maxIdx + 1, 1);
     }
+    const tIns = Date.now() - ti0;
+    const tf2 = Date.now();
     if (apply && addedHere) fillGradeHeaders(); // the formulas for the columns just inserted - ONE call
+    const tFill2 = Date.now() - tf2;
+    Logger.log(label + sheet.getName() + ' timing: read/convert labels ' + tLabels + ' ms; header check/fix ' + tFill1 + ' ms; ' + addedHere + ' column insert(s) ' + tIns + ' ms; header formulas ' + tFill2 + ' ms; sheet ' + sheet.getMaxRows() + ' x ' + sheet.getMaxColumns() + '.');
     if (cellsChanged || toAdd.length || first.filled) Logger.log(label + sheet.getName() + ': ' + (addedHere + (apply ? first.filled : 0)) + ' Grade column(s) ' + (apply ? 'added' : 'to add') + (toAdd.length > addedHere ? ' (' + (toAdd.length - addedHere) + ' more waiting)' : '') + (cutShort ? ' - time budget reached mid-sheet, run again to continue.' : '.'));
     if (cutShort) { stoppedEarly = true; break; }
     sheetsDone++;
