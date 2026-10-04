@@ -228,3 +228,44 @@ function diagnoseStructureSpeedBanikhetPP2() { requireEditorContext_(); diagnose
 function diagnoseStructureSpeedChambaPP2()   { requireEditorContext_(); diagnoseStructureSpeed_('CHAMBA', 'Marks_ClassPP2'); }
 
 function diagnoseBanikhetGenderByClusterFormula() { requireEditorContext_(); inspectSheetFormulas_('BANIKHET', 'GradeBandGenderByCluster'); }
+
+/**
+ * Why does the formula-table builder see no Grade columns / no rows in a Block? For a few Marks sheets: the header texts (are the Grade headers
+ * showing "<Subject> - Grade" or an error / blank?), the formula in the first Grade header and what its first result cell shows, how many Marks rows
+ * have a Cluster, and how many have an Exam ID that is an ACTIVE exam. Read-only.
+ */
+function diagnoseGradeColumnsForBlock_(block, classes) {
+  const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
+  const examName = examNameById_(getActiveExams()); // ReportsCode.js / Markscode.js
+  Logger.log('[GRADECOLS ' + block + '] active exam ids: ' + Object.keys(examName).join(', '));
+  classes.forEach(function (c) {
+    const sh = ss.getSheetByName(marksSheetName_(c)); // Markscode.js
+    const tag = '[GRADECOLS ' + block + ' ' + c + '] ';
+    if (!sh) { Logger.log(tag + 'no sheet.'); return; }
+    const lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
+    const hv = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+    const hf = sh.getRange(1, 1, 1, lastCol).getFormulas()[0];
+    const gradeNamed = hv.filter(function (h) { return isGradeColName_(h); }).length; // Markscode.js
+    const formulaCols = hf.map(function (f, i) { return f ? i : -1; }).filter(function (i) { return i >= 0; });
+    Logger.log(tag + lastRow + ' x ' + lastCol + '; headers that read "<x> - Grade": ' + gradeNamed + '; header cells holding a formula: ' + formulaCols.length + '.');
+    Logger.log(tag + 'headers: ' + JSON.stringify(hv.slice(0, 40)));
+    if (formulaCols.length) {
+      const i = formulaCols[0];
+      Logger.log(tag + 'first formula header is column ' + (i + 1) + ' showing ' + JSON.stringify(hv[i]) + ': ' + hf[i].slice(0, 150));
+      const below = lastRow >= 3 ? sh.getRange(2, i + 1, 3, 1).getValues().map(function (r) { return r[0]; }) : [];
+      Logger.log(tag + 'cells under it (rows 2-4): ' + JSON.stringify(below));
+    }
+    const iCl = hv.indexOf('Cluster'), iEx = hv.indexOf('Exam ID');
+    if (iCl !== -1 && iEx !== -1 && lastRow >= 2) {
+      const cl = sh.getRange(2, iCl + 1, lastRow - 1, 1).getValues(), ex = sh.getRange(2, iEx + 1, lastRow - 1, 1).getValues();
+      let withCluster = 0, activeExam = 0, both = 0;
+      for (let r = 0; r < cl.length; r++) {
+        const hasC = String(cl[r][0] || '').trim() !== '', hasE = !!examName[String(ex[r][0] || '').trim()];
+        if (hasC) withCluster++; if (hasE) activeExam++; if (hasC && hasE) both++;
+      }
+      Logger.log(tag + (lastRow - 1) + ' row(s): ' + withCluster + ' with a Cluster, ' + activeExam + ' with an active Exam ID, ' + both + ' with both.');
+    }
+  });
+}
+function diagnoseGradeColumnsBanikhet() { requireEditorContext_(); diagnoseGradeColumnsForBlock_('BANIKHET', ['PP2', '5', '11']); }
+function diagnoseGradeColumnsChamba()   { requireEditorContext_(); diagnoseGradeColumnsForBlock_('CHAMBA', ['5']); }
