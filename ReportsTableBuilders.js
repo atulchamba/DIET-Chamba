@@ -376,3 +376,6 @@ function backfillRollupSalooni()    { requireEditorContext_(); backfillMarksRoll
 function backfillRollupSihunta()    { requireEditorContext_(); backfillMarksRollupForBlock_('SIHUNTA', Date.now()); }
 function backfillRollupSundla()     { requireEditorContext_(); backfillMarksRollupForBlock_('SUNDLA', Date.now()); }
 function backfillRollupTissa()      { requireEditorContext_(); backfillMarksRollupForBlock_('TISSA', Date.now()); }
+
+/** Clears every "already done" flag of the consolidated tables for BANIKHET (2026-10-04) so the next buildGradeBandTablesBanikhet() / buildGradeBandCrossTablesBanikhet() rebuilds every table from scratch instead of skipping the ones flagged done. Needed after fixing the Marks column layout, which does not change the marks epoch. */
+function resetConsolidatedTablesBuildBanikhet() { requireEditorContext_(); resetConsolidatedTablesBuildForBlock_('BANIKHET'); }
