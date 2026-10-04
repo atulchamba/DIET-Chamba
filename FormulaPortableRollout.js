@@ -182,3 +182,20 @@ function rolloutPortableTablesSalooni()    { requireEditorContext_(); startPorta
 function rolloutPortableTablesSihunta()    { requireEditorContext_(); startPortableRollout_(['SIHUNTA']); }
 function rolloutPortableTablesSundla()     { requireEditorContext_(); startPortableRollout_(['SUNDLA']); }
 function rolloutPortableTablesTissa()      { requireEditorContext_(); startPortableRollout_(['TISSA']); }
+
+/**
+ * Clears the leftover state of the OLD formula rollout (FormulaRolloutAuto.js) and of an unfinished nightly refresh run (FormulaRefresh.js), which
+ * stay saved after "stop" and make startPortableRolloutAllBlocks() refuse to start. Safe: both only record progress of work this rollout replaces.
+ */
+function clearOldFormulaRolloutState() {
+  requireEditorContext_();
+  const props = PropertiesService.getScriptProperties();
+  const had = [];
+  if (props.getProperty(FORMULA_ROLLOUT_STATE_PROP_)) had.push('old formula rollout'); // FormulaRolloutAuto.js
+  if (props.getProperty(FORMULA_REFRESH_STATE_PROP_)) had.push('nightly refresh run'); // FormulaRefresh.js
+  formulaRolloutRemoveTrigger_(); // FormulaRolloutAuto.js
+  formulaRefreshRemoveContinuation_(); // FormulaRefresh.js
+  props.deleteProperty(FORMULA_ROLLOUT_STATE_PROP_);
+  props.deleteProperty(FORMULA_REFRESH_STATE_PROP_);
+  Logger.log('[PORTABLE ROLLOUT] cleared: ' + (had.join(' and ') || 'nothing was saved') + '. Now run startPortableRolloutAllBlocks() or rolloutPortableTablesBanikhet().');
+}
