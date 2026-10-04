@@ -74,7 +74,7 @@ function getFormulaRefInfo_() {
  */
 function getFormulaOffering_() {
   const exams = getActiveExams(); // Markscode.js
-  const offered = {}, streamScoped = {}, namesByClass = {};
+  const offered = {}, streamScoped = {}, namesByClass = {}, streamInfo = {}; // streamInfo[c|name] = { all: some row applies to every stream, set: {stream (lower case): true} } - used by blankStreams
   GRADE_BAND_TABLE_CLASS_LIST_.forEach(function (c) { // ReportsCode.js
     exams.forEach(function (ex) {
       const subs = filterSubjectsForExam_(getSubjectsForClassExam_(c, ex.examName), ex); // Markscode.js
@@ -84,7 +84,10 @@ function getFormulaOffering_() {
         set[nl] = true;
         (namesByClass[c] = namesByClass[c] || {})[nl] = s.name;
         const st = String(s.stream || '').trim().toLowerCase();
-        if (st && st !== 'all') streamScoped[c + '|' + nl] = true;
+        const sk = c + '|' + nl;
+        const si = streamInfo[sk] = streamInfo[sk] || { all: false, set: {} };
+        if (!st || st === 'all') si.all = true; else si.set[st] = true;
+        if (st && st !== 'all') streamScoped[sk] = true;
       });
       offered[c + '|' + ex.examId] = set;
     });
@@ -92,6 +95,8 @@ function getFormulaOffering_() {
   return {
     isOffered: function (c, name, examId) { const set = offered[c + '|' + examId]; return !!(set && set[String(name).toLowerCase()]); },
     subjectNames: function (c) { const m = namesByClass[c] || {}; return Object.keys(m).map(function (k) { return m[k]; }).sort(); }, // every subject name any active exam offers in class c, sorted - the same list in every Block
+    /** null = a blank mark counts for every student; otherwise the (lower-case) Stream names whose students take this subject - a blank mark counts only for a Marks row whose Stream is one of them (the script's subjectStreamMatches_ rule, 2026-10-04). */
+    blankStreams: function (c, name) { const i = streamInfo[c + '|' + String(name).toLowerCase()]; if (!i || i.all) return null; const k = Object.keys(i.set).sort(); return k.length ? k : null; },
     blanksCountable: function (c, name) { return !streamScoped[c + '|' + String(name).toLowerCase()]; },
     signature: function () {
       return Object.keys(offered).sort().map(function (k) { return k + ':' + Object.keys(offered[k]).sort().join(','); }).join(';') + '#' + Object.keys(streamScoped).sort().join(',');

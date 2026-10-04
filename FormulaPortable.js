@@ -83,12 +83,17 @@ function trashTestCopyOfBlock_(block) {
 // ---------------------------------------------------------------- 2. the portable formulas
 
 /** The helper formula for ONE (class, subject): every Marks column is found by header name. Shows nothing (not an error) if the Block lacks the sheet or the subject. */
-function portableHelperFormula_(c, subject, countBlanks) {
+function portableHelperFormula_(c, subject, countBlanks, streams) {
   const q = "'" + marksSheetName_(c).replace(/'/g, "''") + "'!"; // Markscode.js
   const col = function (name) { return 'INDEX(' + q + '$A$2:$ZZ,0,MATCH("' + String(name).replace(/[~*?]/g, '~$&').replace(/"/g, '""') + '",' + q + '$1:$1,0))'; };
-  const blankPart = countBlanks ? '(marksV="")+' : '';
+  let blankPart = countBlanks ? '(marksV="")+' : '';
+  let streamVar = '';
+  if (!countBlanks && streams && streams.length) { // a blank mark counts only for a row whose Stream takes this subject
+    streamVar = ',streamV,' + col('Stream');
+    blankPart = '((marksV="")*(' + streams.map(function (s) { return '(LOWER(TRIM(streamV))="' + String(s).replace(/"/g, '""') + '")'; }).join('+') + '))+';
+  }
   return '=IFERROR(LET(clusterV,' + col('Cluster') + ',genderV,' + col('Gender') + ',categoryV,' + col('Social Category') + ',examV,' + col('Exam ID') + ',migV,' + col('Migrated')
-    + ',marksV,' + col(subject) + ',gradeV,' + col(subject + ' - Grade') + ','
+    + ',marksV,' + col(subject) + ',gradeV,' + col(subject + ' - Grade') + streamVar + ','
     + 'QUERY({clusterV,ARRAYFORMULA(IF(genderV="","Unspecified",genderV)),ARRAYFORMULA(IF(categoryV="","Unspecified",categoryV)),examV,'
     + 'ARRAYFORMULA(IF(gradeV<>"",gradeV,IF(examV="","",IF(migV="Migrated","",IF((' + blankPart + '(marksV="Absent")+(marksV="Pending")+(marksV="Leave"))>0,"' + FORMULA_TABLE_BAND_LABELS_[0] + '","")))))},'
     + '"select Col1, Col2, Col3, Col4, Col5, count(Col5) where Col5 <> \'\' group by Col1, Col2, Col3, Col4, Col5",0)),"")';
@@ -114,7 +119,7 @@ function ensurePortableHelperAndReadRows_(ss, block, layout, helperCols, offerin
     layout.forEach(function (b) {
       titleRow[b.h0] = gradeBandTableClassLabel_(b.c) + ' | ' + b.subject;
       HEADS.forEach(function (h, i) { headRow[b.h0 + i] = h; });
-      formulaRow[b.h0] = portableHelperFormula_(b.c, b.subject, offering.blanksCountable(b.c, b.subject));
+      formulaRow[b.h0] = portableHelperFormula_(b.c, b.subject, offering.blankStreams(b.c, b.subject) === null, offering.blankStreams(b.c, b.subject));
     });
     helper.getRange(1, 1, 3, helperCols).setValues([titleRow, headRow, formulaRow]); // setValues: text stays text, "=..." strings become formulas
     helper.setFrozenRows(2);
