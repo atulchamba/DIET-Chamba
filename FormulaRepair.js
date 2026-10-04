@@ -65,3 +65,67 @@ function repairMarksHeadersAllBlocks_(apply) {
 }
 function previewRepairMarksHeadersAllBlocks() { requireEditorContext_(); repairMarksHeadersAllBlocks_(false); }
 function applyRepairMarksHeadersAllBlocks()   { requireEditorContext_(); repairMarksHeadersAllBlocks_(true); }
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// STRAY EMPTY COLUMNS (2026-10-04): failed Marks-migration runs on BANIKHET left blank columns (no header, no data) between the subject
+// columns - one run inserted a column for a Grade formula, was cut off, and the next run inserted another. This removes ONLY columns that are
+// completely empty (blank header, no value, no formula in any row) and that are not a placeholder right after a "- Max Marks" column (those wait
+// for their Grade formula, which applyMarksSheets<Block>() writes). Safe to repeat.
+//   previewRemoveStrayEmptyColumnsBanikhet() / applyRemoveStrayEmptyColumnsBanikhet()   - FormulaRepair.js
+//   previewRemoveStrayEmptyColumnsAllBlocks()                                           - read-only scan of every Block
+// ---------------------------------------------------------------------------------------------------------------------------
+function removeStrayEmptyColumnsForBlock_(block, apply) {
+  const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
+  const label = (apply ? 'APPLY' : 'PREVIEW') + ' stray empty columns, ' + block + ': ';
+  const start = Date.now();
+  let sheetsAffected = 0, found = 0, removed = 0, stopped = false;
+  const sheets = ss.getSheets().filter(function (sh) { return sh.getName().indexOf(MARKS_CONFIG.MARKS_SHEET_PREFIX + 'Class') === 0; }); // Markscode.js
+  for (let si = 0; si < sheets.length; si++) {
+    if (apply && Date.now() - start > 4 * 60 * 1000) { stopped = true; break; }
+    const sh = sheets[si];
+    const lc = sh.getLastColumn(), lastRow = sh.getLastRow();
+    if (lc < 2) continue;
+    const hv = sh.getRange(1, 1, 1, lc).getValues()[0];
+    const hf = sh.getRange(1, 1, 1, lc).getFormulas()[0];
+    const candidates = [];
+    for (let i = 1; i < lc; i++) {
+      if (String(hv[i] === null ? '' : hv[i]).trim() !== '' || hf[i]) continue;
+      if (/ - Max Marks$/.test(String(hv[i - 1] || ''))) continue; // a placeholder waiting for its Grade formula
+      candidates.push(i);
+    }
+    if (!candidates.length) continue;
+    // keep only the columns that are empty in EVERY row (value and formula)
+    const empty = [];
+    if (lastRow < 2) candidates.forEach(function (i) { empty.push(i); });
+    else {
+      const vals = sh.getRange(2, 1, lastRow - 1, lc).getValues();
+      candidates.forEach(function (i) {
+        for (let r = 0; r < vals.length; r++) if (vals[r][i] !== '' && vals[r][i] !== null) return;
+        const fs = sh.getRange(2, i + 1, lastRow - 1, 1).getFormulas();
+        for (let r = 0; r < fs.length; r++) if (fs[r][0]) return;
+        empty.push(i);
+      });
+    }
+    if (!empty.length) { Logger.log(label + sh.getName() + ': ' + candidates.length + ' blank-header column(s) hold data - left alone.'); continue; }
+    sheetsAffected++; found += empty.length;
+    Logger.log(label + sh.getName() + ': ' + empty.length + ' empty column(s) at ' + empty.map(function (i) { return marksColLetter_(i); }).join(', ') + (apply ? ' - removing' : ' (preview)') + '.'); // Markscode.js
+    if (apply) {
+      for (let k = empty.length - 1; k >= 0; k--) { // right to left so earlier positions stay valid
+        if (Date.now() - start > 4 * 60 * 1000) { stopped = true; break; }
+        sh.deleteColumn(empty[k] + 1); removed++;
+      }
+      if (stopped) break;
+    }
+  }
+  Logger.log(label + sheets.length + ' Marks sheet(s) scanned, ' + sheetsAffected + ' with stray empty columns, ' + found + ' empty column(s) ' + (apply ? 'found, ' + removed + ' removed' : 'found (preview - nothing changed)') + (stopped ? ' - STOPPED EARLY, run again.' : '.'));
+  if (apply && removed) { SpreadsheetApp.flush(); clearAllCaches_(); } // Utilities.js
+  return found;
+}
+function previewRemoveStrayEmptyColumnsBanikhet() { requireEditorContext_(); removeStrayEmptyColumnsForBlock_('BANIKHET', false); }
+function applyRemoveStrayEmptyColumnsBanikhet()   { requireEditorContext_(); removeStrayEmptyColumnsForBlock_('BANIKHET', true); }
+function previewRemoveStrayEmptyColumnsAllBlocks() {
+  requireEditorContext_();
+  let total = 0;
+  DUMMY_MARKS_BLOCKS_.forEach(function (b) { try { total += removeStrayEmptyColumnsForBlock_(b, false); } catch (e) { Logger.log('[STRAY] ' + b + ': ERROR ' + e); } }); // GenerateDummyMarks.js
+  Logger.log('[STRAY] scan finished: ' + total + ' empty column(s) in all Blocks together.');
+}
