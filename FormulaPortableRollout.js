@@ -8,7 +8,7 @@
  * and then removes the old column-letter formula sheets (GradeBand…F, GradeBandHelperF, GradeBandHelper2F). SubjectsRef / ExamsRef stay (the new
  * tables use them for their Subject / Exam labels).
  *
- *   startPortableRolloutAllBlocks()   - run ONCE (this file). Builds Block after Block, by itself, every 5 minutes, until all 15 are done; pauses the
+ *   startPortableRolloutAllBlocks()   - run ONCE (this file). Builds Block after Block, by itself, every 10 minutes, until all 15 are done; pauses the
  *                                       script-built tables' rebuild loop meanwhile and switches it back on at the end. Run it again to resume.
  *   rolloutPortableTablesBanikhet() / ...Chamba() / ...  - one Block only (same machinery)
  *   showPortableRolloutStatus()       - what is done / in progress / failed
@@ -27,6 +27,8 @@ const PORTABLE_ROLLOUT_STATE_PROP_ = 'FT_PORTABLE_ROLLOUT';
 const PORTABLE_ROLLOUT_TRIGGER_FN_ = 'portableRolloutAutoResume';
 const PORTABLE_ROLLOUT_LOCK_KEY_ = 'PORTABLE_ROLLOUT_LOCK';
 const PORTABLE_ROLLOUT_MAX_FAILS_ = 3;
+const PORTABLE_ROLLOUT_INTERVAL_MIN_ = 10;
+const PORTABLE_ROLLOUT_TRIGGER_MODE_PROP_ = 'FT_PORTABLE_ROLLOUT_TRIGGER_MIN';
 const PORTABLE_ROLLOUT_ORDER_ = ['CHAMBA', 'SALOONI', 'TISSA', 'KALHEL', 'HARDASPURA', 'SUNDLA', 'CHOWARI', 'BANIKHET', 'SIHUNTA', 'KIANI', 'MEHLA', 'GEHRA', 'BHARMOUR', 'GAROLA', 'PANGI'];
 const PORTABLE_OLD_FORMULA_SHEETS_ = ['GradeBandByClusterF', 'GradeBandByBlockF', 'GradeBandGenderByBlockF', 'GradeBandCategoryByBlockF', 'GradeBandGenderByClusterF', 'GradeBandCategoryByClusterF',
   'GradeBandHelperF', 'GradeBandHelper2F'];
@@ -71,13 +73,18 @@ function portableRolloutLoadState_() {
   try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(PORTABLE_ROLLOUT_STATE_PROP_) || 'null'); } catch (e) { return null; }
 }
 function portableRolloutSaveState_(s) { PropertiesService.getScriptProperties().setProperty(PORTABLE_ROLLOUT_STATE_PROP_, JSON.stringify(s)); }
+// the mode property records the interval the CURRENT trigger was created with, so a trigger left over from an earlier interval is replaced
 function portableRolloutEnsureTrigger_() {
-  if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === PORTABLE_ROLLOUT_TRIGGER_FN_; })) {
-    ScriptApp.newTrigger(PORTABLE_ROLLOUT_TRIGGER_FN_).timeBased().everyMinutes(5).create();
-  }
+  const props = PropertiesService.getScriptProperties();
+  const exists = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === PORTABLE_ROLLOUT_TRIGGER_FN_; });
+  if (exists && props.getProperty(PORTABLE_ROLLOUT_TRIGGER_MODE_PROP_) === String(PORTABLE_ROLLOUT_INTERVAL_MIN_)) return;
+  portableRolloutRemoveTrigger_();
+  ScriptApp.newTrigger(PORTABLE_ROLLOUT_TRIGGER_FN_).timeBased().everyMinutes(PORTABLE_ROLLOUT_INTERVAL_MIN_).create();
+  props.setProperty(PORTABLE_ROLLOUT_TRIGGER_MODE_PROP_, String(PORTABLE_ROLLOUT_INTERVAL_MIN_));
 }
 function portableRolloutRemoveTrigger_() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === PORTABLE_ROLLOUT_TRIGGER_FN_) ScriptApp.deleteTrigger(t); });
+  PropertiesService.getScriptProperties().deleteProperty(PORTABLE_ROLLOUT_TRIGGER_MODE_PROP_);
 }
 
 function startPortableRollout_(blocks) {
@@ -108,6 +115,7 @@ function portableRolloutAutoResume_() {
   try {
     const state = portableRolloutLoadState_();
     if (!state) { portableRolloutRemoveTrigger_(); return; }
+    portableRolloutEnsureTrigger_(); // converts a trigger left over from an earlier interval to the current one
     const t0 = Date.now();
     for (let guard = 0; guard < 4; guard++) {
       const block = state.order.filter(function (b) { return !state.done[b] && !state.failed[b]; })[0];
@@ -142,7 +150,7 @@ function portableRolloutAutoResume_() {
       const failed = Object.keys(state.failed);
       Logger.log('[PORTABLE ROLLOUT] ALL BLOCKS PROCESSED. Done: ' + Object.keys(state.done).join(', ') + '. ' + (failed.length ? 'FAILED: ' + failed.map(function (b) { return b + ' (' + state.failed[b] + ')'; }).join('; ') + ' - fix and run startPortableRolloutAllBlocks() again.' : 'No failures.'));
     } else {
-      Logger.log('[PORTABLE ROLLOUT] ' + Object.keys(state.done).length + ' of ' + state.order.length + ' Block(s) done; next: ' + remaining[0] + (state.built[remaining[0]] ? ' (finishing)' : ' (building)') + '. The next run follows in 5 minutes.');
+      Logger.log('[PORTABLE ROLLOUT] ' + Object.keys(state.done).length + ' of ' + state.order.length + ' Block(s) done; next: ' + remaining[0] + (state.built[remaining[0]] ? ' (finishing)' : ' (building)') + '. The next run follows in ' + PORTABLE_ROLLOUT_INTERVAL_MIN_ + ' minutes.');
     }
   } finally {
     releasePropertyLock_(PORTABLE_ROLLOUT_LOCK_KEY_); // Utilities.js
