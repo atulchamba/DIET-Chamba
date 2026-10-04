@@ -87,7 +87,7 @@ function marksSheetsMigrationForBlock_(block, apply) {
         if (hv[i + 1] === '') { row[i + 1] = subjectGradeHeaderFormula_(subj, i - 1, i); filled++; } // Markscode.js
         else if (isGradeColName_(hv[i + 1]) && String(hf[i + 1]).indexOf('& " - Grade"') === -1) { row[i + 1] = subjectGradeHeaderFormula_(subj, i - 1, i); upgraded++; }
       }
-      if ((filled || upgraded) && apply) sheet.getRange(1, 1, 1, lc).setFormulas([row]);
+      if ((filled || upgraded) && apply) sheet.getRange(1, 1, 1, lc).setValues([row]); // setValues, NOT setFormulas: setFormulas turns plain header text into formulas ("=Student ID") - that corrupted BANIKHET (2026-10-04); setValues keeps text as text and still makes "=..." strings formulas
       return { filled: filled, upgraded: upgraded };
     };
     const tf1 = Date.now();

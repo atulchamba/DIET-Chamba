@@ -203,8 +203,8 @@ function buildGradeBandFormulaTablesForBlock_(block, scope) {
       // Subject and Exam Name as lookups (FormulaRefs.js): a rename in the Subjects / Exams sheet shows up after the next reference sync
       const lo = st.done, hi = st.done + part.length;
       const iSubjK = sp.keyCols.indexOf('Subject'), iExamK = sp.keyCols.indexOf('Exam Name'), examIdL = marksColLetter_(nK + 5);
-      out.getRange(2 + lo, iSubjK + 1, part.length, 1).setFormulas(sp.keys.slice(lo, hi).map(function (k, i) { return [formulaSubjectLabel_(sp.subjCodes[lo + i], k[iSubjK])]; }));
-      out.getRange(2 + lo, iExamK + 1, part.length, 1).setFormulas(sp.keys.slice(lo, hi).map(function (k, i) { return [formulaExamLabel_('$' + examIdL + (2 + lo + i), k[iExamK])]; }));
+      out.getRange(2 + lo, iSubjK + 1, part.length, 1).setValues(sp.keys.slice(lo, hi).map(function (k, i) { return [formulaSubjectLabel_(sp.subjCodes[lo + i], k[iSubjK])]; }));
+      out.getRange(2 + lo, iExamK + 1, part.length, 1).setValues(sp.keys.slice(lo, hi).map(function (k, i) { return [formulaExamLabel_('$' + examIdL + (2 + lo + i), k[iExamK])]; }));
       SpreadsheetApp.flush();
       st.done += part.length; save();
     }

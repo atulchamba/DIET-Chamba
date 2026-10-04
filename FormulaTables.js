@@ -381,8 +381,8 @@ function buildGradeBandByClusterFormulasForBlock_(block) {
   out.getRange(2, 1, keyRows.length, 4).setValues(keyRows);
   out.getRange(2, 10, examIds.length, 1).setNumberFormat('@').setValues(examIds); // text, so an ID like 001 is not turned into a number
   // Subject and Exam Name are LOOKUPS (by Subject Code / Exam ID) in the local reference sheets, so a rename elsewhere shows up here by itself
-  out.getRange(2, 3, keyRows.length, 1).setFormulas(keyRows.map(function (k, i) { return [formulaSubjectLabel_(subjCodes[i], k[2])]; })); // FormulaRefs.js
-  out.getRange(2, 4, keyRows.length, 1).setFormulas(keyRows.map(function (k, i) { return [formulaExamLabel_('$J' + (i + 2), k[3])]; }));
+  out.getRange(2, 3, keyRows.length, 1).setValues(keyRows.map(function (k, i) { return [formulaSubjectLabel_(subjCodes[i], k[2])]; })); // FormulaRefs.js
+  out.getRange(2, 4, keyRows.length, 1).setValues(keyRows.map(function (k, i) { return [formulaExamLabel_('$J' + (i + 2), k[3])]; }));
   const CHUNK = 300;
   for (let s = 0; s < formulaRows.length; s += CHUNK) {
     const part = formulaRows.slice(s, s + CHUNK);
