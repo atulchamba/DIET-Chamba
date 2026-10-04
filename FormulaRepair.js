@@ -129,3 +129,16 @@ function previewRemoveStrayEmptyColumnsAllBlocks() {
   DUMMY_MARKS_BLOCKS_.forEach(function (b) { try { total += removeStrayEmptyColumnsForBlock_(b, false); } catch (e) { Logger.log('[STRAY] ' + b + ': ERROR ' + e); } }); // GenerateDummyMarks.js
   Logger.log('[STRAY] scan finished: ' + total + ' empty column(s) in all Blocks together.');
 }
+
+/** Removes the stray empty columns from every Block that has them (BANIKHET and GAROLA at the time of writing). Time-budgeted; run again if it says it stopped early. Safe to repeat. */
+function applyRemoveStrayEmptyColumnsAllBlocks() {
+  requireEditorContext_();
+  const start = Date.now();
+  let total = 0, stopped = false;
+  for (let i = 0; i < DUMMY_MARKS_BLOCKS_.length; i++) { // GenerateDummyMarks.js
+    if (Date.now() - start > 3.5 * 60 * 1000) { stopped = true; break; }
+    try { total += removeStrayEmptyColumnsForBlock_(DUMMY_MARKS_BLOCKS_[i], true); } catch (e) { Logger.log('[STRAY] ' + DUMMY_MARKS_BLOCKS_[i] + ': ERROR ' + e); }
+  }
+  Logger.log('[STRAY] ' + total + ' empty column(s) found and removed' + (stopped ? ' - time budget reached, run again to finish the remaining Blocks.' : ' - ALL DONE.'));
+}
+function applyRemoveStrayEmptyColumnsGarola() { requireEditorContext_(); removeStrayEmptyColumnsForBlock_('GAROLA', true); }
