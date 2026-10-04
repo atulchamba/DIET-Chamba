@@ -95,6 +95,73 @@ function portableHelperFormula_(c, subject, countBlanks) {
 }
 
 /**
+ * Writes the helper sheet if it is not written yet (progress flag in the same Script Property the table build uses), waits for it to calculate, and
+ * returns pos[class|subject][table sheet][tuple key] = true for every combination that has at least one counted student (2026-10-04).
+ */
+function ensurePortableHelperAndReadRows_(ss, block, layout, helperCols, offering, specs) {
+  const props = PropertiesService.getScriptProperties();
+  const propKey = 'FT_PORTABLE_' + ss.getId();
+  let prog = null;
+  try { prog = JSON.parse(props.getProperty(propKey) || 'null'); } catch (e) { prog = null; }
+  if (!prog) prog = { helperDone: false, specs: {} };
+  let helper = ss.getSheetByName(PORTABLE_HELPER_SHEET_);
+  if (!prog.helperDone || !helper) {
+    if (helper) helper.clear(); else helper = ss.insertSheet(PORTABLE_HELPER_SHEET_);
+    if (helper.getMaxColumns() < helperCols) helper.insertColumnsAfter(helper.getMaxColumns(), helperCols - helper.getMaxColumns());
+    const HEADS = ['Cluster', 'Gender', 'Category', 'Exam ID', 'Band', 'Count'];
+    const titleRow = [], headRow = [], formulaRow = [];
+    for (let k = 0; k < helperCols; k++) { titleRow.push(''); headRow.push(''); formulaRow.push(''); }
+    layout.forEach(function (b) {
+      titleRow[b.h0] = gradeBandTableClassLabel_(b.c) + ' | ' + b.subject;
+      HEADS.forEach(function (h, i) { headRow[b.h0 + i] = h; });
+      formulaRow[b.h0] = portableHelperFormula_(b.c, b.subject, offering.blanksCountable(b.c, b.subject));
+    });
+    helper.getRange(1, 1, 3, helperCols).setValues([titleRow, headRow, formulaRow]); // setValues: text stays text, "=..." strings become formulas
+    helper.setFrozenRows(2);
+    helper.getRange(1, 1, 2, helperCols).setFontWeight('bold');
+    SpreadsheetApp.flush();
+    prog.helperDone = true; prog.specs = {}; props.setProperty(propKey, JSON.stringify(prog));
+    const row3 = helper.getRange(3, 1, 1, helperCols).getValues()[0];
+    let errs = 0, sample = '';
+    layout.forEach(function (b) { const v = row3[b.h0]; if (typeof v === 'string' && v.charAt(0) === '#') { errs++; if (!sample) sample = b.c + '/' + b.subject + ' = ' + v; } });
+    Logger.log('[PORTABLE ' + block + '] helper written (' + layout.length + ' blocks); first-row check: ' + errs + ' block(s) show an error' + (sample ? ' (e.g. ' + sample + ')' : '') + '.');
+  }
+
+  // read the grouped rows; wait while Sheets still shows 'Loading...'
+  let vals = null;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    SpreadsheetApp.flush();
+    const lr = Math.max(helper.getLastRow(), 3);
+    vals = helper.getRange(3, 1, lr - 2, helperCols).getValues();
+    let loading = false;
+    for (let r = 0; r < vals.length && !loading; r++) for (let k = 0; k < helperCols; k++) if (vals[r][k] === 'Loading...') { loading = true; break; }
+    if (!loading) break;
+    Utilities.sleep(4000);
+  }
+  const pos = {};
+  let kept = 0;
+  layout.forEach(function (b) {
+    const m = {};
+    specs.forEach(function (sp) { m[sp.sheet] = {}; });
+    for (let r = 0; r < vals.length; r++) {
+      const ex = String(vals[r][b.h0 + 3] === null ? '' : vals[r][b.h0 + 3]).trim();
+      if (!ex) continue;
+      const cl = String(vals[r][b.h0] === null ? '' : vals[r][b.h0]).trim(), ge = String(vals[r][b.h0 + 1]).trim(), ca = String(vals[r][b.h0 + 2]).trim();
+      specs.forEach(function (sp) {
+        const t = []; let skip = false;
+        sp.dims.forEach(function (d) { if (d === 'cluster') { if (!cl) skip = true; t.push(cl); } else if (d === 'gender') t.push(ge); else t.push(ca); });
+        if (skip) return;
+        t.push(ex);
+        m[sp.sheet][t.join('')] = true; kept++;
+      });
+    }
+    pos[b.c + '|' + b.subject.toLowerCase()] = m;
+  });
+  Logger.log('[PORTABLE ' + block + '] helper read: ' + vals.length + ' row(s); ' + kept + ' counted combination(s) across the six tables.');
+  return pos;
+}
+
+/**
  * Builds (or continues) the helper + six tables in `ss`. Returns true when everything is written. Progress is kept in a Script Property keyed by the
  * spreadsheet id; the time budget stops it before Apps Script's hard limit - run the same function again.
  */
@@ -119,6 +186,10 @@ function buildPortableTablesInSpreadsheet_(ss, block) {
       helperCols += 7; // 6 columns used + 1 gap
     });
   });
+
+  // 1b. the helper first (resumable): its grouped output tells which (subject, cluster, gender, category, exam) combinations have at least one
+  // COUNTED student, so a table gets exactly the rows the script-built table has - no all-zero rows (2026-10-04)
+  const pos = ensurePortableHelperAndReadRows_(ss, block, layout, helperCols, offering, specs);
 
   // 2. the row lists - from THIS Block's data
   GRADE_BAND_TABLE_CLASS_LIST_.forEach(function (c) {
@@ -163,6 +234,8 @@ function buildPortableTablesInSpreadsheet_(ss, block) {
         const examIdLetter = marksColLetter_(nK + 5);
         sp.tupleList.forEach(function (t) {
           if (!offering.isOffered(c, subject, t[t.length - 1])) return;
+          const pm = pos[c + '|' + subject.toLowerCase()];
+          if (!pm || !pm[sp.sheet][t.join('\u0001')]) return; // no counted student for this combination - the script table has no such row either
           const row = sp.keys.length + 2;
           const key = new Array(nK);
           key[iClassK] = classLabel; key[iSubjK] = subject; key[iExamK] = examName[t[t.length - 1]];
@@ -191,28 +264,7 @@ function buildPortableTablesInSpreadsheet_(ss, block) {
   const save = function () { props.setProperty(propKey, JSON.stringify(prog)); };
   const overBudget = function () { return Date.now() - startedAt > PORTABLE_TIME_BUDGET_MS_; };
 
-  let helper = ss.getSheetByName(PORTABLE_HELPER_SHEET_);
-  if (!prog.helperDone || !helper) {
-    if (helper) helper.clear(); else helper = ss.insertSheet(PORTABLE_HELPER_SHEET_);
-    if (helper.getMaxColumns() < helperCols) helper.insertColumnsAfter(helper.getMaxColumns(), helperCols - helper.getMaxColumns());
-    const HEADS = ['Cluster', 'Gender', 'Category', 'Exam ID', 'Band', 'Count'];
-    const titleRow = [], headRow = [], formulaRow = [];
-    for (let k = 0; k < helperCols; k++) { titleRow.push(''); headRow.push(''); formulaRow.push(''); }
-    layout.forEach(function (b) {
-      titleRow[b.h0] = gradeBandTableClassLabel_(b.c) + ' | ' + b.subject;
-      HEADS.forEach(function (h, i) { headRow[b.h0 + i] = h; });
-      formulaRow[b.h0] = portableHelperFormula_(b.c, b.subject, offering.blanksCountable(b.c, b.subject));
-    });
-    helper.getRange(1, 1, 3, helperCols).setValues([titleRow, headRow, formulaRow]); // setValues: text stays text, "=..." strings become formulas
-    helper.setFrozenRows(2);
-    helper.getRange(1, 1, 2, helperCols).setFontWeight('bold');
-    SpreadsheetApp.flush();
-    prog.helperDone = true; prog.specs = {}; save();
-    const row3 = helper.getRange(3, 1, 1, helperCols).getValues()[0];
-    let errs = 0, sample = '';
-    layout.forEach(function (b) { const v = row3[b.h0]; if (typeof v === 'string' && v.charAt(0) === '#') { errs++; if (!sample) sample = b.c + '/' + b.subject + ' = ' + v; } });
-    Logger.log('[PORTABLE ' + block + '] helper written (' + layout.length + ' blocks); first-row check: ' + errs + ' block(s) show an error' + (sample ? ' (e.g. ' + sample + ')' : '') + '.');
-  }
+  // (the helper sheet was already written/refreshed by ensurePortableHelperAndReadRows_ above)
 
   for (let si = 0; si < specs.length; si++) {
     const sp = specs[si];
