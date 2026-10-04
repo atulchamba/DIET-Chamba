@@ -2610,7 +2610,7 @@ const consolidatedComputeMemo_ = {};
 function computeSubjectAverageCellsForSchoolsMemo_(schoolCodes, classNum) {
   const key = classNum + '|' + schoolCodes.slice().sort().join(',');
   if (consolidatedComputeMemo_.hasOwnProperty(key)) return consolidatedComputeMemo_[key];
-  const result = computeSubjectAverageCellsForSchools_(schoolCodes, classNum); // this file, above
+  const result = computeSubjectAverageCellsForSchools_(schoolCodes, classNum, true); // this file, above - skipBlanks
   consolidatedComputeMemo_[key] = result;
   return result;
 }
@@ -3729,7 +3729,7 @@ function computeSubjectAverageCellsForClass_(schoolCode, classNum) {
  * counts-only table (Reports.html, performerCountsTableHtml_) when showing
  * individual names would span more than one School.
  */
-function computeSubjectAverageCellsForSchools_(schoolCodes, classNum) {
+function computeSubjectAverageCellsForSchools_(schoolCodes, classNum, skipBlanks) { // skipBlanks (2026-10-04, consolidated tables only): a cell with no mark entered is not a student in that subject/exam at all - the portable formula tables (FormulaPortable.js) cannot tell who takes a stream-scoped Class 11/12 subject, so both sides now count only entered marks / Absent / Pending / Leave
   const tFn0 = Date.now();
   const targetClassNorm = normalizeCode_(classNum); // Markscode.gs
   const targetCodes = Array.from(new Set(schoolCodes.map(normalizeCode_))); // Markscode.gs
@@ -3807,6 +3807,7 @@ function computeSubjectAverageCellsForSchools_(schoolCodes, classNum) {
         const ci = col[s.name];
         if (ci === undefined) return;
         const raw = r[ci];
+        if (skipBlanks && (raw === '' || raw === null || raw === undefined || String(raw).trim() === '')) return; // no mark entered
         const trueNumeric = numericMarksOrNull_(raw); // this file, above
         const marks = numericMarksForAverage_(raw); // this file, above
         if (marks === null) return; // Migrated
