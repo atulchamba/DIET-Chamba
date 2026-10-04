@@ -119,7 +119,7 @@ function ensurePortableHelperAndReadRows_(ss, block, layout, helperCols, offerin
     layout.forEach(function (b) {
       titleRow[b.h0] = gradeBandTableClassLabel_(b.c) + ' | ' + b.subject;
       HEADS.forEach(function (h, i) { headRow[b.h0 + i] = h; });
-      formulaRow[b.h0] = portableHelperFormula_(b.c, b.subject, offering.blankStreams(b.c, b.subject) === null, offering.blankStreams(b.c, b.subject));
+      formulaRow[b.h0] = portableHelperFormula_(b.c, b.subject, true, null) /* 2026-10-04: a blank mark counts as Below Basic for every subject, stream-scoped ones too (owner decision) */;
     });
     helper.getRange(1, 1, 3, helperCols).setValues([titleRow, headRow, formulaRow]); // setValues: text stays text, "=..." strings become formulas
     helper.setFrozenRows(2);
