@@ -33,12 +33,10 @@ const FORMULA_REFRESH_CONT_FN_ = 'formulaRefreshAutoResume';
 const FORMULA_REFRESH_DAILY_FN_ = 'formulaRefreshDailyStart';
 const FORMULA_REFRESH_LOCK_KEY_ = 'FORMULA_REFRESH_LOCK';
 const FORMULA_SHAPE_PROP_PREFIX_ = 'FT_SHAPE_';
-const FORMULA_SHAPE_VERSION_ = 'layout5'; // bump to force every Block to rebuild once (e.g. after a change to the table layout). layout5: blanks count as Below Basic and rows follow the exams' offered subjects, like the script-built tables
+const FORMULA_SHAPE_VERSION_ = 'layout6'; // bump to force every Block to rebuild once (e.g. after a change to the table layout). layout5: blanks count as Below Basic and rows follow the exams' offered subjects, like the script-built tables
 const FORMULA_REFRESH_MAX_ITERS_ = 60;
-const FORMULA_REFRESH_STEPS_ = [
-  { name: 'cluster grade table', run: function (b) { return buildGradeBandByClusterFormulasForBlock_(b); } },       // FormulaTables.js
-  { name: 'Block, Gender and Category tables', run: function (b) { return buildGradeBandFormulaTablesForBlock_(b, 'block'); } },   // FormulaTablesBlock.js
-  { name: 'Cluster Gender and Category tables', run: function (b) { return buildGradeBandFormulaTablesForBlock_(b, 'cluster'); } }
+const FORMULA_REFRESH_STEPS_ = [ // 2026-10-04: the portable Grade tables (FormulaPortable.js / FormulaPortableRollout.js) replace the old column-letter formula tables
+  { name: 'Grade tables (portable)', run: function (b, reuse) { const done = portableBuildStepForBlock_(b, { reuseHelper: !!reuse }); if (done) retireOldFormulaSheetsForBlock_(b); return done; } } // FormulaPortableRollout.js
 ];
 
 /** { sig, gradeCols }: gradeCols = how many "<Subject> - Grade" columns the Block has (0 = not migrated yet); sig = hash of the Block's structure. */
@@ -97,13 +95,13 @@ function formulaRefreshRemoveContinuation_() {
 }
 
 function formulaRefreshBegin_() {
-  if (PropertiesService.getScriptProperties().getProperty(FORMULA_ROLLOUT_STATE_PROP_)) { // FormulaRolloutAuto.js
+  if (PropertiesService.getScriptProperties().getProperty(FORMULA_ROLLOUT_STATE_PROP_) || PropertiesService.getScriptProperties().getProperty(PORTABLE_ROLLOUT_STATE_PROP_)) { // FormulaRolloutAuto.js / FormulaPortableRollout.js
     Logger.log('[REFRESH] the all-Blocks rollout is still running - skipping this refresh.');
     return false;
   }
   if (formulaRefreshLoadState_()) { Logger.log('[REFRESH] a refresh run is already in progress - continuing it.'); }
   else {
-    formulaRefreshSaveState_({ order: DUMMY_MARKS_BLOCKS_.slice(), done: {}, rebuilt: [], skipped: [], failed: {}, fails: {}, pending: {}, sig: {}, step: {}, iters: {}, startedAt: new Date().toISOString() }); // GenerateDummyMarks.js
+    formulaRefreshSaveState_({ order: DUMMY_MARKS_BLOCKS_.slice(), done: {}, rebuilt: [], skipped: [], failed: {}, fails: {}, pending: {}, chk: {}, reuse: {}, sig: {}, step: {}, iters: {}, startedAt: new Date().toISOString() }); // GenerateDummyMarks.js
     Logger.log('[REFRESH] started for ' + DUMMY_MARKS_BLOCKS_.length + ' Block(s).');
   }
   formulaRefreshEnsureContinuation_();
@@ -131,14 +129,21 @@ function formulaRefreshAutoResume_() {
       if (!block) break;
       const elapsed = Date.now() - t0;
       try {
-        if (!state.pending[block]) {
+        state.chk = state.chk || {}; state.reuse = state.reuse || {};
+        if (state.chk[block]) {
+          // 1b. same structure: does every portable table still have exactly the rows the data calls for? (a mark entered for a new combination needs a new row)
+          if (elapsed > 120 * 1000) break;
+          delete state.chk[block];
+          if (portableRowsUpToDate_(block)) { state.done[block] = true; Logger.log('[REFRESH ' + block + '] structure and rows unchanged - nothing to do.'); } // FormulaPortableRollout.js
+          else { state.pending[block] = true; state.reuse[block] = true; state.step[block] = 0; state.iters[block] = 0; Logger.log('[REFRESH ' + block + '] the tables need other rows - rebuilding them (the helper is kept).'); }
+        } else if (!state.pending[block]) {
           // 1. is this Block's structure the same as at its last build?
           if (elapsed > 150 * 1000) break; // a signature takes up to ~1 min on a big Block - leave it to the next firing
           syncFormulaReferenceSheetsForBlock_(block); // FormulaRefs.js
           const shape = formulaShapeSignature_(block);
           if (!shape.gradeCols) { state.done[block] = true; state.skipped.push(block); Logger.log('[REFRESH ' + block + '] no Grade columns yet (not migrated) - skipped.'); }
-          else if (props.getProperty(FORMULA_SHAPE_PROP_PREFIX_ + block) === shape.sig) { state.done[block] = true; Logger.log('[REFRESH ' + block + '] structure unchanged - nothing to do.'); }
-          else { state.pending[block] = true; state.sig[block] = shape.sig; state.step[block] = 0; state.iters[block] = 0; Logger.log('[REFRESH ' + block + '] structure changed (or never built) - rebuilding the formula tables.'); }
+          else if (props.getProperty(FORMULA_SHAPE_PROP_PREFIX_ + block) === shape.sig) { state.chk[block] = true; state.sig[block] = shape.sig; Logger.log('[REFRESH ' + block + '] structure unchanged - checking the table rows next.'); }
+          else { portableResetProgressForBlock_(block); state.pending[block] = true; state.reuse[block] = false; state.sig[block] = shape.sig; state.step[block] = 0; state.iters[block] = 0; Logger.log('[REFRESH ' + block + '] structure changed (or never built) - rebuilding the formula tables.'); } // FormulaPortableRollout.js
         } else {
           // 2. rebuild: one step at a time (each step has its own 4.5-minute budget)
           if (elapsed > 20 * 1000) break;
@@ -146,7 +151,7 @@ function formulaRefreshAutoResume_() {
           state.iters[block] = (state.iters[block] || 0) + 1;
           if (state.iters[block] > FORMULA_REFRESH_MAX_ITERS_) throw new Error('rebuild did not finish after ' + FORMULA_REFRESH_MAX_ITERS_ + ' runs');
           Logger.log('[REFRESH ' + block + '] step ' + (si + 1) + ' of ' + FORMULA_REFRESH_STEPS_.length + ': ' + FORMULA_REFRESH_STEPS_[si].name + ' ...');
-          if (FORMULA_REFRESH_STEPS_[si].run(block)) {
+          if (FORMULA_REFRESH_STEPS_[si].run(block, state.reuse[block])) {
             if (si + 1 >= FORMULA_REFRESH_STEPS_.length) {
               props.setProperty(FORMULA_SHAPE_PROP_PREFIX_ + block, state.sig[block]);
               state.done[block] = true; state.rebuilt.push(block); delete state.pending[block];

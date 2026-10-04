@@ -24,12 +24,15 @@
  * ============================================================
  */
 
-const PORTABLE_HELPER_SHEET_ = 'GradeBandHelperP';
+const PORTABLE_HELPER_SHEET_ = 'GradeHelper';
+/** The portable table's name for a script-built table's name: GradeBandByCluster -> GradeByCluster (the old column-letter formula tables ended in F, the first portable trial in P). */
+function portableTableName_(scriptSheetName) { return String(scriptSheetName).replace(/^GradeBand/, 'Grade'); }
 const PORTABLE_TIME_BUDGET_MS_ = 4.5 * 60 * 1000;
 const PORTABLE_TEST_COPY_PROP_PREFIX_ = 'FT_TEST_COPY_';
 const PORTABLE_REMOVE_SHEETS_ = ['GradeBandByClusterF', 'GradeBandByBlockF', 'GradeBandGenderByBlockF', 'GradeBandCategoryByBlockF', 'GradeBandGenderByClusterF', 'GradeBandCategoryByClusterF',
   'GradeBandHelperF', 'GradeBandHelper2F', 'SubjectsRef', 'ExamsRef', 'zz_diag_tmp', 'zz_diag_tmp2',
-  'GradeBandByClusterP', 'GradeBandByBlockP', 'GradeBandGenderByBlockP', 'GradeBandCategoryByBlockP', 'GradeBandGenderByClusterP', 'GradeBandCategoryByClusterP', 'GradeBandHelperP'];
+  'GradeBandByClusterP', 'GradeBandByBlockP', 'GradeBandGenderByBlockP', 'GradeBandCategoryByBlockP', 'GradeBandGenderByClusterP', 'GradeBandCategoryByClusterP', 'GradeBandHelperP',
+  'GradeByCluster', 'GradeByBlock', 'GradeGenderByBlock', 'GradeCategoryByBlock', 'GradeGenderByCluster', 'GradeCategoryByCluster', 'GradeHelper'];
 
 function portableTestCopySpreadsheet_(block) {
   const id = PropertiesService.getScriptProperties().getProperty(PORTABLE_TEST_COPY_PROP_PREFIX_ + block);
@@ -41,13 +44,13 @@ function portableSpecs_() {
   const defs = GRADE_BAND_CROSS_TABLE_DEFS_; // ReportsCode.js
   const cross = function (crossKey, scopeKey) {
     const d = defs[crossKey], withCluster = scopeKey === 'cluster';
-    return { sheet: d.sheetNames[scopeKey] + 'P', scriptSheet: d.sheetNames[scopeKey],
+    return { sheet: portableTableName_(d.sheetNames[scopeKey]), scriptSheet: d.sheetNames[scopeKey],
       keyCols: (withCluster ? ['Cluster'] : []).concat(['Class', d.crossColLabel, 'Subject', 'Exam Name']),
       dims: (withCluster ? ['cluster'] : []).concat([crossKey]), crossLabel: d.crossColLabel };
   };
   return [
-    { sheet: GRADE_BAND_TABLE_SHEET_NAMES_.cluster + 'P', scriptSheet: GRADE_BAND_TABLE_SHEET_NAMES_.cluster, keyCols: ['Cluster', 'Class', 'Subject', 'Exam Name'], dims: ['cluster'], crossLabel: '' },
-    { sheet: GRADE_BAND_TABLE_SHEET_NAMES_.block + 'P', scriptSheet: GRADE_BAND_TABLE_SHEET_NAMES_.block, keyCols: ['Class', 'Subject', 'Exam Name'], dims: [], crossLabel: '' },
+    { sheet: portableTableName_(GRADE_BAND_TABLE_SHEET_NAMES_.cluster), scriptSheet: GRADE_BAND_TABLE_SHEET_NAMES_.cluster, keyCols: ['Cluster', 'Class', 'Subject', 'Exam Name'], dims: ['cluster'], crossLabel: '' },
+    { sheet: portableTableName_(GRADE_BAND_TABLE_SHEET_NAMES_.block), scriptSheet: GRADE_BAND_TABLE_SHEET_NAMES_.block, keyCols: ['Class', 'Subject', 'Exam Name'], dims: [], crossLabel: '' },
     cross('gender', 'block'), cross('category', 'block'), cross('gender', 'cluster'), cross('category', 'cluster')
   ];
 }
@@ -103,13 +106,14 @@ function portableHelperFormula_(c, subject, countBlanks, streams) {
  * Writes the helper sheet if it is not written yet (progress flag in the same Script Property the table build uses), waits for it to calculate, and
  * returns pos[class|subject][table sheet][tuple key] = true for every combination that has at least one counted student (2026-10-04).
  */
-function ensurePortableHelperAndReadRows_(ss, block, layout, helperCols, offering, specs) {
+function ensurePortableHelperAndReadRows_(ss, block, layout, helperCols, offering, specs, reuseHelper) {
   const props = PropertiesService.getScriptProperties();
   const propKey = 'FT_PORTABLE_' + ss.getId();
   let prog = null;
   try { prog = JSON.parse(props.getProperty(propKey) || 'null'); } catch (e) { prog = null; }
   if (!prog) prog = { helperDone: false, specs: {} };
   let helper = ss.getSheetByName(PORTABLE_HELPER_SHEET_);
+  if (reuseHelper && helper && helper.getLastRow() >= 3) prog.helperDone = true; // a check/rebuild of the rows only: the helper's formulas are live and already current
   if (!prog.helperDone || !helper) {
     if (helper) helper.clear(); else helper = ss.insertSheet(PORTABLE_HELPER_SHEET_);
     if (helper.getMaxColumns() < helperCols) helper.insertColumnsAfter(helper.getMaxColumns(), helperCols - helper.getMaxColumns());
@@ -170,7 +174,8 @@ function ensurePortableHelperAndReadRows_(ss, block, layout, helperCols, offerin
  * Builds (or continues) the helper + six tables in `ss`. Returns true when everything is written. Progress is kept in a Script Property keyed by the
  * spreadsheet id; the time budget stops it before Apps Script's hard limit - run the same function again.
  */
-function buildPortableTablesInSpreadsheet_(ss, block) {
+function buildPortableTablesInSpreadsheet_(ss, block, opts) {
+  opts = opts || {}; // planOnly: return [{sheet, rows}] without writing the tables; reuseHelper: keep the existing helper sheet (FormulaPortableRollout.js, nightly row check)
   const startedAt = Date.now();
   syncFormulaReferenceSheetsForBlock_(block, ss); // FormulaRefs.js - SubjectsRef / ExamsRef inside THIS spreadsheet
   const refInfo = getFormulaRefInfo_();
@@ -194,7 +199,7 @@ function buildPortableTablesInSpreadsheet_(ss, block) {
 
   // 1b. the helper first (resumable): its grouped output tells which (subject, cluster, gender, category, exam) combinations have at least one
   // COUNTED student, so a table gets exactly the rows the script-built table has - no all-zero rows (2026-10-04)
-  const pos = ensurePortableHelperAndReadRows_(ss, block, layout, helperCols, offering, specs);
+  const pos = ensurePortableHelperAndReadRows_(ss, block, layout, helperCols, offering, specs, opts.reuseHelper);
 
   // 2. the row lists - from THIS Block's data
   GRADE_BAND_TABLE_CLASS_LIST_.forEach(function (c) {
@@ -259,6 +264,8 @@ function buildPortableTablesInSpreadsheet_(ss, block) {
     });
   });
   Logger.log('[PORTABLE ' + block + '] plan ready in ' + Math.round((Date.now() - startedAt) / 1000) + ' s: helper ' + layout.length + ' block(s) x 7 columns; rows: ' + specs.map(function (sp) { return sp.sheet + ' ' + sp.keys.length; }).join(', ') + '.');
+
+  if (opts.planOnly) return specs.map(function (sp) { return { sheet: sp.sheet, rows: sp.keys.length }; });
 
   // 3. write - resumable
   const props = PropertiesService.getScriptProperties();
