@@ -85,7 +85,7 @@ function trashTestCopyOfBlock_(block) {
 /** The helper formula for ONE (class, subject): every Marks column is found by header name. Shows nothing (not an error) if the Block lacks the sheet or the subject. */
 function portableHelperFormula_(c, subject, countBlanks) {
   const q = "'" + marksSheetName_(c).replace(/'/g, "''") + "'!"; // Markscode.js
-  const col = function (name) { return 'INDEX(' + q + '$A$2:$ZZ,0,MATCH("' + String(name).replace(/"/g, '""') + '",' + q + '$1:$1,0))'; };
+  const col = function (name) { return 'INDEX(' + q + '$A$2:$ZZ,0,MATCH("' + String(name).replace(/[~*?]/g, '~$&').replace(/"/g, '""') + '",' + q + '$1:$1,0))'; };
   const blankPart = countBlanks ? '(marksV="")+' : '';
   return '=IFERROR(LET(clusterV,' + col('Cluster') + ',genderV,' + col('Gender') + ',categoryV,' + col('Social Category') + ',examV,' + col('Exam ID') + ',migV,' + col('Migrated')
     + ',marksV,' + col(subject) + ',gradeV,' + col(subject + ' - Grade') + ','
