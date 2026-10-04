@@ -74,7 +74,7 @@ function getFormulaRefInfo_() {
  */
 function getFormulaOffering_() {
   const exams = getActiveExams(); // Markscode.js
-  const offered = {}, streamScoped = {};
+  const offered = {}, streamScoped = {}, namesByClass = {};
   GRADE_BAND_TABLE_CLASS_LIST_.forEach(function (c) { // ReportsCode.js
     exams.forEach(function (ex) {
       const subs = filterSubjectsForExam_(getSubjectsForClassExam_(c, ex.examName), ex); // Markscode.js
@@ -82,6 +82,7 @@ function getFormulaOffering_() {
       subs.forEach(function (s) {
         const nl = s.name.toLowerCase();
         set[nl] = true;
+        (namesByClass[c] = namesByClass[c] || {})[nl] = s.name;
         const st = String(s.stream || '').trim().toLowerCase();
         if (st && st !== 'all') streamScoped[c + '|' + nl] = true;
       });
@@ -90,6 +91,7 @@ function getFormulaOffering_() {
   });
   return {
     isOffered: function (c, name, examId) { const set = offered[c + '|' + examId]; return !!(set && set[String(name).toLowerCase()]); },
+    subjectNames: function (c) { const m = namesByClass[c] || {}; return Object.keys(m).map(function (k) { return m[k]; }).sort(); }, // every subject name any active exam offers in class c, sorted - the same list in every Block
     blanksCountable: function (c, name) { return !streamScoped[c + '|' + String(name).toLowerCase()]; },
     signature: function () {
       return Object.keys(offered).sort().map(function (k) { return k + ':' + Object.keys(offered[k]).sort().join(','); }).join(';') + '#' + Object.keys(streamScoped).sort().join(',');
@@ -125,8 +127,8 @@ function formulaExamLabel_(idCellRef, fallbackText) {
 }
 
 /** Copies the CENTRAL Subjects and Exams sheets (values only) into this Block's spreadsheet as hidden SubjectsRef / ExamsRef. Cheap; safe to repeat. */
-function syncFormulaReferenceSheetsForBlock_(block) {
-  const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
+function syncFormulaReferenceSheetsForBlock_(block, ssOverride) {
+  const ss = ssOverride || formulaTableBlockSpreadsheet_(block); // FormulaTables.js - ssOverride: a test copy of the Block's spreadsheet (FormulaPortable.js)
   const info = getFormulaRefInfo_();
   const put = function (name, values, textCols) {
     let sh = ss.getSheetByName(name);
