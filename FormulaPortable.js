@@ -362,7 +362,7 @@ function diagnoseClassExamCounts_(block, classNum, examNameWanted, subject) {
   const stu = {};
   s.slice(1).forEach(function (r) { stu[norm(r[sId])] = { cls: norm(r[sCl]), status: norm(r[sSt]), school: norm(r[sSc]) }; });
   const t = { rows: 0, graded: 0, migrated: 0, notInStudents: 0, inactive: 0, otherClass: 0, wouldCount: 0, dupRows: 0, schoolMismatch: 0 };
-  const seen = {}, statusVals = {}, classVals = {}, marksStatus = {};
+  const pairs = {}, seen = {}, statusVals = {}, classVals = {}, marksStatus = {};
   m.slice(1).forEach(function (r) {
     if (String(r[iEx]).trim() !== String(exam.examId).trim()) return;
     t.rows++;
@@ -377,10 +377,11 @@ function diagnoseClassExamCounts_(block, classNum, examNameWanted, subject) {
     classVals[st.cls] = (classVals[st.cls] || 0) + 1;
     if (st.status !== 'ACTIVE') { t.inactive++; return; }
     if (st.cls !== norm(classNum)) { t.otherClass++; return; }
-    if (iSc !== -1 && st.school !== norm(r[iSc])) t.schoolMismatch++;
+    if (iSc !== -1 && st.school !== norm(r[iSc])) { t.schoolMismatch++; const pk = 'Marks:' + norm(r[iSc]) + ' -> Students:' + st.school + ' [Marks cluster: ' + String(r[mh.indexOf('Cluster')] || '') + ']'; pairs[pk] = (pairs[pk] || 0) + 1; }
     t.wouldCount++;
   });
   Logger.log('[DIAG ' + block + ' Class ' + classNum + ' ' + examNameWanted + '] ' + JSON.stringify(t));
   Logger.log('[DIAG] Students-sheet Status of these Marks rows: ' + JSON.stringify(statusVals) + '; Students-sheet Class: ' + JSON.stringify(classVals) + '; Marks Status column: ' + JSON.stringify(marksStatus));
+  Logger.log('[DIAG] school-code mismatches (Marks row vs Students sheet), top 12: ' + JSON.stringify(Object.keys(pairs).sort(function (a, b) { return pairs[b] - pairs[a]; }).slice(0, 12).map(function (k) { return k + ' x' + pairs[k]; })));
   Logger.log('[DIAG] wouldCount = Active and in Class ' + classNum + ' - compare with the script\'s Total Students (210 for English). The portable table counts "rows" with a grade/absent word (' + t.rows + ' rows here).');
 }
