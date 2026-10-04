@@ -342,3 +342,45 @@ function createBanikhetTestCopy()                    { requireEditorContext_(); 
 function buildPortableTablesInBanikhetTestCopy()     { requireEditorContext_(); buildPortableTablesInSpreadsheet_(portableTestCopySpreadsheet_('BANIKHET'), 'BANIKHET'); }
 function comparePortableTablesInBanikhetTestCopy()   { requireEditorContext_(); comparePortableTablesInSpreadsheet_(portableTestCopySpreadsheet_('BANIKHET'), 'BANIKHET'); }
 function deleteBanikhetTestCopy()                    { requireEditorContext_(); trashTestCopyOfBlock_('BANIKHET'); }
+
+// ---------------------------------------------------------------- 3. diagnostic: why do the script and portable counts differ for one class + exam?
+/**
+ * diagnoseBanikhetClass5UnitTest1() - read-only. For Banikhet's Marks_Class5 and the exam "Unit Test 1" it counts the Marks rows and shows how many
+ * of them the SCRIPT would ignore: students that are not Active in the Students sheet, whose Students-sheet Class is not 5, or that are missing from
+ * the Students sheet, plus duplicate Student IDs. The portable formulas count every Marks row of the exam. (2026-10-04)
+ */
+function diagnoseBanikhetClass5UnitTest1() { requireEditorContext_(); diagnoseClassExamCounts_('BANIKHET', '5', 'Unit Test 1', 'English'); }
+function diagnoseClassExamCounts_(block, classNum, examNameWanted, subject) {
+  const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
+  const exam = getActiveExams().filter(function (e) { return e.examName === examNameWanted; })[0]; // Markscode.js
+  if (!exam) { Logger.log('[DIAG] exam "' + examNameWanted + '" not found among the active exams.'); return; }
+  const norm = function (v) { return String(v === null || v === undefined ? '' : v).trim().toUpperCase(); };
+  const m = ss.getSheetByName(marksSheetName_(classNum)).getDataRange().getValues();
+  const mh = m[0].map(String), iId = mh.indexOf('Student ID'), iEx = mh.indexOf('Exam ID'), iSub = mh.indexOf(subject), iGr = mh.indexOf(subject + ' - Grade'), iMig = mh.indexOf('Migrated'), iSt = mh.indexOf('Status'), iSc = mh.indexOf('School Code');
+  const s = ss.getSheetByName(MARKS_CONFIG.STUDENTS_SHEET).getDataRange().getValues();
+  const sh = s[0].map(String), sId = sh.indexOf('Student ID'), sCl = sh.indexOf('Class'), sSt = sh.indexOf('Status'), sSc = sh.indexOf('School Code');
+  const stu = {};
+  s.slice(1).forEach(function (r) { stu[norm(r[sId])] = { cls: norm(r[sCl]), status: norm(r[sSt]), school: norm(r[sSc]) }; });
+  const t = { rows: 0, graded: 0, migrated: 0, notInStudents: 0, inactive: 0, otherClass: 0, wouldCount: 0, dupRows: 0, schoolMismatch: 0 };
+  const seen = {}, statusVals = {}, classVals = {}, marksStatus = {};
+  m.slice(1).forEach(function (r) {
+    if (String(r[iEx]).trim() !== String(exam.examId).trim()) return;
+    t.rows++;
+    if (String(r[iGr] || '') !== '') t.graded++;
+    if (iMig !== -1 && String(r[iMig]) === 'Migrated') t.migrated++;
+    if (iSt !== -1) marksStatus[norm(r[iSt])] = (marksStatus[norm(r[iSt])] || 0) + 1;
+    const id = norm(r[iId]);
+    if (seen[id]) t.dupRows++; seen[id] = true;
+    const st = stu[id];
+    if (!st) { t.notInStudents++; return; }
+    statusVals[st.status] = (statusVals[st.status] || 0) + 1;
+    classVals[st.cls] = (classVals[st.cls] || 0) + 1;
+    if (st.status !== 'ACTIVE') { t.inactive++; return; }
+    if (st.cls !== norm(classNum)) { t.otherClass++; return; }
+    if (iSc !== -1 && st.school !== norm(r[iSc])) t.schoolMismatch++;
+    t.wouldCount++;
+  });
+  Logger.log('[DIAG ' + block + ' Class ' + classNum + ' ' + examNameWanted + '] ' + JSON.stringify(t));
+  Logger.log('[DIAG] Students-sheet Status of these Marks rows: ' + JSON.stringify(statusVals) + '; Students-sheet Class: ' + JSON.stringify(classVals) + '; Marks Status column: ' + JSON.stringify(marksStatus));
+  Logger.log('[DIAG] wouldCount = Active and in Class ' + classNum + ' - compare with the script\'s Total Students (210 for English). The portable table counts "rows" with a grade/absent word (' + t.rows + ' rows here).');
+}
