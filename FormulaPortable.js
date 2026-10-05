@@ -397,3 +397,47 @@ function diagnoseClassExamCounts_(block, classNum, examNameWanted, subject) {
   Logger.log('[DIAG] school-code mismatches (Marks row vs Students sheet), top 12: ' + JSON.stringify(Object.keys(pairs).sort(function (a, b) { return pairs[b] - pairs[a]; }).slice(0, 12).map(function (k) { return k + ' x' + pairs[k]; })));
   Logger.log('[DIAG] wouldCount = Active and in Class ' + classNum + ' - compare with the script\'s Total Students (210 for English). The portable table counts "rows" with a grade/absent word (' + t.rows + ' rows here).');
 }
+
+// ---------------------------------------------------------------- diagnostic: do the pre-primary classes (PP1-PP3) have any marks? (2026-10-05)
+/**
+ * diagnosePrePrimaryMarksAllBlocks() - read-only. For every Block and each of PP1, PP2, PP3 it logs: whether the Marks_Class sheet exists, how many
+ * rows it has, how many marks cells in its subject columns are filled, and how many Students-sheet rows are in that class. It also logs, once, which
+ * subjects the active exams offer for each PP class (the Subjects sheet's per-exam Max Marks) - if that is 0, no Marks column is ever created for PP.
+ * Stops at ~4 minutes; run again if it says so (it starts from the first Block each time).
+ */
+function diagnosePrePrimaryMarksAllBlocks() {
+  requireEditorContext_();
+  const start = Date.now();
+  const offering = getFormulaOffering_(); // FormulaRefs.js
+  ['PP1', 'PP2', 'PP3'].forEach(function (c) {
+    Logger.log('[PP] ' + c + ': the active exams offer ' + offering.subjectNames(c).length + ' subject(s)' + (offering.subjectNames(c).length ? ': ' + offering.subjectNames(c).join(', ') : '') + '.');
+  });
+  for (let i = 0; i < DUMMY_MARKS_BLOCKS_.length; i++) { // GenerateDummyMarks.js
+    if (Date.now() - start > 4 * 60 * 1000) { Logger.log('[PP] time budget reached before ' + DUMMY_MARKS_BLOCKS_[i] + ' - run again for the rest.'); return; }
+    const block = DUMMY_MARKS_BLOCKS_[i];
+    try {
+      const ss = formulaTableBlockSpreadsheet_(block); // FormulaTables.js
+      const stu = ss.getSheetByName(MARKS_CONFIG.STUDENTS_SHEET);
+      const sv = stu && stu.getLastRow() >= 2 ? stu.getDataRange().getValues() : [];
+      const iCls = sv.length ? sv[0].map(String).indexOf('Class') : -1;
+      const parts = ['PP1', 'PP2', 'PP3'].map(function (c) {
+        const sh = ss.getSheetByName(marksSheetName_(c)); // Markscode.js
+        let students = 0;
+        if (iCls !== -1) sv.slice(1).forEach(function (r) { if (formulaClassKey_(r[iCls]) === c) students++; }); // FormulaRefs.js
+        if (!sh) return c + ': no sheet, ' + students + ' student(s)';
+        const rows = Math.max(sh.getLastRow() - 1, 0);
+        if (!rows) return c + ': sheet empty, ' + students + ' student(s)';
+        const v = sh.getDataRange().getValues(), h = v[0].map(String);
+        let filled = 0, subjectCols = 0;
+        for (let k = 0; k + 1 < h.length; k++) {
+          if (!/ - Max Marks$/.test(h[k + 1])) continue;
+          subjectCols++;
+          for (let r = 1; r < v.length; r++) if (v[r][k] !== '' && v[r][k] !== null) filled++;
+        }
+        return c + ': ' + rows + ' row(s), ' + subjectCols + ' subject column(s), ' + filled + ' filled mark cell(s), ' + students + ' student(s)';
+      });
+      Logger.log('[PP] ' + block + ' | ' + parts.join(' | '));
+    } catch (e) { Logger.log('[PP] ' + block + ': ERROR ' + e); }
+  }
+  Logger.log('[PP] finished.');
+}
