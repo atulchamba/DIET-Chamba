@@ -3929,11 +3929,13 @@ function getSubjectAveragesAcrossExams(email, emailToken, whatsappToken, schoolC
   // getSchoolBlockDistrictBenchmark's "isn't available yet" already makes
   // for the same rollup family).
   const viaRichRollup = pooled && distinctBlocks.length > 1;
-  const cacheKeyParts = viaRichRollup
+  const viaFacts = useFactsForReports_(); // ReportsFacts.js - off by default; reads the GradeFacts formula sheet instead of the rollups
+  const cacheKeyPartsBase = viaRichRollup
     ? ['avgxRollup', shortHash_(targetCodes.slice().sort().join(',')), richRollupEpoch_()] // this file, above
     : pooled
       ? ['avgxPooled', shortHash_(targetCodes.slice().sort().join(',') + '|' + distinctBlocks.map(b => b + ':' + blockMarksEpoch_(b)).join(','))] // this file, above; Markscode.gs
       : ['avgx', targetCodes[0], classRestrictionKey_(classRestriction)];
+  const cacheKeyParts = viaFacts ? cacheKeyPartsBase.concat(['facts']) : cacheKeyPartsBase;
   const cacheBlockParam = pooled ? '' : distinctBlocks[0];
 
   return getCachedReportResult_(cacheKeyParts, cacheBlockParam, function () {
@@ -3979,7 +3981,9 @@ function getSubjectAveragesAcrossExams(email, emailToken, whatsappToken, schoolC
   // above) - a true district-wide live scan across ~1,800 Schools is
   // exactly the slowness this rollup exists to avoid.
   classNums.forEach(classNum => {
-    const classResult = viaRichRollup
+    const factsResult = viaFacts ? factsResultForSchools_(targetCodes, classNum) : null; // ReportsFacts.js - null (Block without GradeFacts / read error) falls back to the old route below
+    const fromFacts = !!factsResult;
+    const classResult = factsResult ? factsResult : viaRichRollup
       ? getRichRollupCellsForClass_(classNum) // this file, above
       : pooled
         ? computeSubjectAverageCellsForSchools_(targetCodes, classNum) // this file, above
@@ -3997,7 +4001,7 @@ function getSubjectAveragesAcrossExams(email, emailToken, whatsappToken, schoolC
     // every available Section selected, so the pooled total lands
     // somewhere it'll actually be found, rather than silently rendering as
     // "no data".
-    if (viaRichRollup) {
+    if (viaRichRollup && !fromFacts) {
       const sections = classSections[classNum];
       const realKey = (sections && sections.length) ? sections[0] : '';
       if (realKey !== '') {

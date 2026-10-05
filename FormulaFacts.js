@@ -308,3 +308,27 @@ function diagnoseFactsClass11InBanikhetTestCopy() {
     Logger.log('[FACTS DIAG11] Class ' + c + ' configured subject rows for exam ' + ex.examName + ': ' + JSON.stringify(subs.slice(0, 8).map(function (s) { return { name: s.name, stream: s.stream, max: s.maxMarks }; })));
   });
 }
+
+// ---------------------------------------------------------------- live Blocks: write GradeFacts into the real Block spreadsheets (one-click, resumable)
+const FACTS_LIVE_NEXT_PROP_ = 'FT_FACTS_LIVE_NEXT';
+
+/**
+ * buildGradeFactsAllBlocks() - writes (or refreshes) the "GradeFacts" formula sheet in every Block's spreadsheet. Each Block takes about a minute (mostly waiting
+ * for Sheets to calculate). Time-budgeted: if it says it stopped early, run it again - it continues with the next Block. Safe to repeat. The nightly refresh
+ * (FormulaRefresh.js) keeps GradeFacts current afterwards when the subjects / exams configuration changes.
+ */
+function buildGradeFactsAllBlocks() {
+  requireEditorContext_();
+  const props = PropertiesService.getScriptProperties();
+  const start = Date.now();
+  let i = Number(props.getProperty(FACTS_LIVE_NEXT_PROP_) || '0');
+  for (; i < DUMMY_MARKS_BLOCKS_.length; i++) { // GenerateDummyMarks.js
+    if (Date.now() - start > 3.5 * 60 * 1000) { props.setProperty(FACTS_LIVE_NEXT_PROP_, String(i)); Logger.log('[FACTS LIVE] time budget reached before ' + DUMMY_MARKS_BLOCKS_[i] + ' - run buildGradeFactsAllBlocks() again.'); return; }
+    const block = DUMMY_MARKS_BLOCKS_[i];
+    try { buildFactsInSpreadsheet_(formulaTableBlockSpreadsheet_(block), block); } // FormulaTables.js
+    catch (e) { Logger.log('[FACTS LIVE] ' + block + ': ERROR ' + e); }
+  }
+  props.deleteProperty(FACTS_LIVE_NEXT_PROP_);
+  Logger.log('[FACTS LIVE] ALL DONE - GradeFacts written in ' + DUMMY_MARKS_BLOCKS_.length + ' Block(s).');
+}
+function buildGradeFactsBanikhet() { requireEditorContext_(); buildFactsInSpreadsheet_(formulaTableBlockSpreadsheet_('BANIKHET'), 'BANIKHET'); } // FormulaTables.js

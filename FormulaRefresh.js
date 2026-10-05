@@ -33,10 +33,11 @@ const FORMULA_REFRESH_CONT_FN_ = 'formulaRefreshAutoResume';
 const FORMULA_REFRESH_DAILY_FN_ = 'formulaRefreshDailyStart';
 const FORMULA_REFRESH_LOCK_KEY_ = 'FORMULA_REFRESH_LOCK';
 const FORMULA_SHAPE_PROP_PREFIX_ = 'FT_SHAPE_';
-const FORMULA_SHAPE_VERSION_ = 'layout6'; // bump to force every Block to rebuild once (e.g. after a change to the table layout). layout5: blanks count as Below Basic and rows follow the exams' offered subjects, like the script-built tables
+const FORMULA_SHAPE_VERSION_ = 'layout7'; // bump to force every Block to rebuild once (e.g. after a change to the table layout). layout5: blanks count as Below Basic and rows follow the exams' offered subjects, like the script-built tables
 const FORMULA_REFRESH_MAX_ITERS_ = 60;
 const FORMULA_REFRESH_STEPS_ = [ // 2026-10-04: the portable Grade tables (FormulaPortable.js / FormulaPortableRollout.js) replace the old column-letter formula tables
-  { name: 'Grade tables (portable)', run: function (b, reuse) { const done = portableBuildStepForBlock_(b, { reuseHelper: !!reuse }); if (done) retireOldFormulaSheetsForBlock_(b); return done; } } // FormulaPortableRollout.js
+  { name: 'Grade tables (portable)', run: function (b, reuse) { const done = portableBuildStepForBlock_(b, { reuseHelper: !!reuse }); if (done) retireOldFormulaSheetsForBlock_(b); return done; } }, // FormulaPortableRollout.js
+  { name: 'GradeFacts (report source)', run: function (b, reuse) { if (reuse) return true; buildFactsInSpreadsheet_(formulaTableBlockSpreadsheet_(b), b); return true; } } // FormulaFacts.js - rewritten only when the structure changed; new rows need nothing
 ];
 
 /** { sig, gradeCols }: gradeCols = how many "<Subject> - Grade" columns the Block has (0 = not migrated yet); sig = hash of the Block's structure. */
