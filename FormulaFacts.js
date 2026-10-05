@@ -47,10 +47,16 @@ function factsLayout_(offering) {
 /** The spill formula of ONE (class, subject) block. Shows nothing (not an error) if the Block lacks the sheet or the subject. */
 function factsFormula_(c, subject) {
   const q = "'" + marksSheetName_(c).replace(/'/g, "''") + "'!"; // Markscode.js
-  const col = function (name) { return 'INDEX(' + q + '$A$2:$ZZ,0,MATCH("' + String(name).replace(/[~*?]/g, '~$&').replace(/"/g, '""') + '",' + q + '$1:$1,0))'; };
+  const colIn = function (qq, name) { return 'INDEX(' + qq + '$A$2:$ZZ,0,MATCH("' + String(name).replace(/[~*?]/g, '~$&').replace(/"/g, '""') + '",' + qq + '$1:$1,0))'; };
+  const col = function (name) { return colIn(q, name); };
+  // Class 11/12: the Marks rows carry no Stream, so (like the script, which takes it from the active roster) the student's Stream is looked up in the Students sheet - only for an Active student.
+  const qs = "'" + MARKS_CONFIG.STUDENTS_SHEET.replace(/'/g, "''") + "'!"; // Markscode.js
+  const streamExpr = (c === '11' || c === '12')
+    ? 'ARRAYFORMULA(IFERROR(XLOOKUP(' + col('Student ID') + '&"",' + colIn(qs, 'Student ID') + '&"",IF(LOWER(TRIM(' + colIn(qs, 'Status') + '&""))="active",' + colIn(qs, 'Stream') + '&"",""),""),""))'
+    : 'IFERROR(' + col('Stream') + ',ARRAYFORMULA(LEFT(schoolV&"",0)))';
   const lab = function (x) { return 'ARRAYFORMULA(IF(' + x + '&""="","(blank)",' + x + '&""))'; };
   return '=IFERROR(LET(schoolV,' + col('School Code') + ',sectionV,' + col('Section') + ',genderV,' + col('Gender') + ',categoryV,' + col('Social Category')
-    + ',streamV,IFERROR(' + col('Stream') + ',ARRAYFORMULA(LEFT(schoolV&"",0))),examV,' + col('Exam ID') + ',migV,' + col('Migrated')
+    + ',streamV,' + streamExpr + ',examV,' + col('Exam ID') + ',migV,' + col('Migrated')
     + ',marksV,' + col(subject) + ',maxV,' + col(subject + ' - Max Marks') + ','
     + 'valV,ARRAYFORMULA(IF(examV="","",IF(migV="Migrated","",IF(ISNUMBER(marksV),marksV,IF((marksV="Absent")+(marksV="Pending")+(marksV="Leave")>0,0,""))))),'
     + 'pctV,ARRAYFORMULA(IF(valV="","",IFERROR(valV/maxV*100,""))),'
