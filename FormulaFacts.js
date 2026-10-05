@@ -269,3 +269,36 @@ function diagnoseFactsInBanikhetTestCopy() {
   Logger.log('[FACTS DIAG] probe formula starts: ' + f.slice(0, 300));
   ss.deleteSheet(probe);
 }
+
+/**
+ * diagnoseFactsClass11InBanikhetTestCopy() - read-only. Why does the facts side find nothing for Class 11 / 12? Logs, for Class 11 and 12: the first
+ * facts block's rows (so you can see whether the formula produced anything), the distinct Stream values found in the facts, and the Stream / maxMarks of the
+ * configured subject rows (what subjectStreamMatches_ compares against).
+ */
+function diagnoseFactsClass11InBanikhetTestCopy() {
+  requireEditorContext_();
+  const ss = portableTestCopySpreadsheet_('BANIKHET'); // FormulaPortable.js
+  const sh = ss.getSheetByName(FACTS_SHEET_);
+  if (!sh) { Logger.log('[FACTS DIAG11] no GradeFacts sheet in the test copy.'); return; }
+  const offering = getFormulaOffering_(); // FormulaRefs.js
+  const L = factsLayout_(offering);
+  const exams = getActiveExams(); // Markscode.js
+  ['11', '12'].forEach(function (c) {
+    const blocks = L.layout.filter(function (b) { return b.c === c; });
+    Logger.log('[FACTS DIAG11] Class ' + c + ': ' + blocks.length + ' subject block(s): ' + blocks.map(function (b) { return b.subject; }).join(', '));
+    const lr = sh.getLastRow();
+    let shown = 0;
+    blocks.forEach(function (b) {
+      if (shown >= 2) return;
+      const data = sh.getRange(3, b.h0 + 1, Math.max(lr - 2, 1), 10).getValues();
+      const streams = {};
+      let rows = 0;
+      for (let r = 1; r < data.length; r++) { if (data[r][0] === '') break; rows++; streams[data[r][4]] = (streams[data[r][4]] || 0) + 1; }
+      Logger.log('[FACTS DIAG11] Class ' + c + ' "' + b.subject + '": ' + rows + ' fact row(s); Stream values in facts: ' + JSON.stringify(streams) + '; first rows: ' + JSON.stringify(data.slice(0, 3)));
+      shown++;
+    });
+    const ex = exams[0];
+    const subs = filterSubjectsForExam_(getSubjectsForClassExam_(c, ex.examName), ex); // Markscode.js
+    Logger.log('[FACTS DIAG11] Class ' + c + ' configured subject rows for exam ' + ex.examName + ': ' + JSON.stringify(subs.slice(0, 8).map(function (s) { return { name: s.name, stream: s.stream, max: s.maxMarks }; })));
+  });
+}
