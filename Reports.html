@@ -456,7 +456,7 @@
     }
   
     /* Response-time stopwatch (2026-10-05): from the user's last selection until the report has finished updating */
-    .report-timer { position: sticky; top: 0; z-index: 50; display: none; align-items: center; gap: 12px; background: #0f172a; color: #e2e8f0; padding: 7px 20px; font-size: 13px; }
+    .report-timer { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; background: #0f172a; color: #e2e8f0; padding: 7px 20px; font-size: 13px; }
     .report-timer .rt-value { font-family: Consolas, 'Courier New', monospace; font-size: 18px; font-weight: 700; color: #fbbf24; min-width: 96px; }
     .report-timer.done .rt-value { color: #4ade80; }
     .report-timer.timeout .rt-value { color: #f87171; }
@@ -583,6 +583,7 @@
   var labEl = document.getElementById('reportTimerLabel');
   if (!bar || !valEl || !labEl) return;
   var T = { running: false, start: 0, last: 0, pending: 0, label: '', iv: null };
+  labEl.textContent = 'Change a selection (Block / Cluster / School / a filter) or click a report button to start the stopwatch';
 
   function fmt(ms) { var m = Math.max(0, Math.round(ms)); var ms3 = ('00' + (m % 1000)).slice(-3); return Math.floor(m / 1000) + '.' + ms3 + ' s'; }
   function activity() { if (T.running) T.last = performance.now(); }
