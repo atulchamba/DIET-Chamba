@@ -235,3 +235,37 @@ function compareFactsInSpreadsheet_(ss, block) {
 
 function buildFactsInBanikhetTestCopy()   { requireEditorContext_(); buildFactsInSpreadsheet_(portableTestCopySpreadsheet_('BANIKHET'), 'BANIKHET'); } // portableTestCopySpreadsheet_: FormulaPortable.js
 function compareFactsInBanikhetTestCopy() { requireEditorContext_(); compareFactsInSpreadsheet_(portableTestCopySpreadsheet_('BANIKHET'), 'BANIKHET'); }
+
+// ---------------------------------------------------------------- diagnostic: why is GradeFacts empty? (shows the real error the IFERROR hides)
+/**
+ * diagnoseFactsInBanikhetTestCopy() - read-only for the data; uses a scratch sheet "zz_facts_probe" in the TEST COPY only. It logs the state of GradeFacts
+ * (rows, how many blocks produced output) and evaluates ONE block's formula (Class 5 English) WITHOUT the outer IFERROR, so the actual Sheets error shows.
+ */
+function diagnoseFactsInBanikhetTestCopy() {
+  requireEditorContext_();
+  const ss = portableTestCopySpreadsheet_('BANIKHET'); // FormulaPortable.js
+  const facts = ss.getSheetByName(FACTS_SHEET_);
+  if (!facts) Logger.log('[FACTS DIAG] there is no "' + FACTS_SHEET_ + '" sheet in the test copy - run buildFactsInBanikhetTestCopy() first.');
+  else {
+    const lr = facts.getLastRow(), lc = facts.getLastColumn();
+    const row3 = lr >= 3 ? facts.getRange(3, 1, 1, lc).getValues()[0] : [];
+    let withOutput = 0, errs = 0, loading = 0; const sample = [];
+    for (let k = 0; k < row3.length; k += FACTS_BLOCK_WIDTH_) {
+      const v = row3[k];
+      if (v !== '' && v !== null) withOutput++;
+      if (typeof v === 'string' && v.charAt(0) === '#') { errs++; if (sample.length < 3) sample.push(v); }
+      if (v === 'Loading...') loading++;
+    }
+    Logger.log('[FACTS DIAG] GradeFacts: ' + lr + ' row(s), ' + lc + ' column(s); ' + withOutput + ' block(s) show output in row 3, ' + errs + ' error(s) ' + JSON.stringify(sample) + ', ' + loading + ' still loading.');
+  }
+  let probe = ss.getSheetByName('zz_facts_probe');
+  if (probe) probe.clear(); else probe = ss.insertSheet('zz_facts_probe');
+  const f = factsFormula_('5', 'English').replace(/^=IFERROR\(/, '=').replace(/,""\)$/, '');
+  probe.getRange(1, 1).setFormula(f);
+  SpreadsheetApp.flush();
+  for (let i = 0; i < 6; i++) { if (probe.getRange(1, 1).getValue() !== 'Loading...') break; Utilities.sleep(4000); SpreadsheetApp.flush(); }
+  const out = probe.getRange(1, 1, Math.min(Math.max(probe.getLastRow(), 1), 5), 10).getValues();
+  Logger.log('[FACTS DIAG] probe formula length ' + f.length + ' chars. Result rows: ' + probe.getLastRow() + '. First rows: ' + JSON.stringify(out));
+  Logger.log('[FACTS DIAG] probe formula starts: ' + f.slice(0, 300));
+  ss.deleteSheet(probe);
+}
