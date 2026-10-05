@@ -658,8 +658,12 @@
   }, true);
   document.addEventListener('click', function (e) {
     if (!e.isTrusted || !e.target || !e.target.closest) return;
-    var b = e.target.closest('.nav-btn-row button');
-    if (b) startTimer(labelFor(b));
+    /* report buttons, and every filter pill (Stream / Section / Class / Exam / Subject in the header, and the pill rows inside a report) */
+    var b = e.target.closest('.nav-btn-row button, .pill-row .subject-pill, .pill-row button');
+    if (!b) return;
+    var row = b.closest('.pill-row');
+    var rowName = row && row.id ? row.id.replace(/^header|ToggleRow$/g, '') + ': ' : '';
+    startTimer(rowName + labelFor(b));
   }, true);
 })();
 </script>
