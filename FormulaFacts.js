@@ -121,7 +121,7 @@ function readFactsResultForClass_(ss, classNum, schoolCodes) {
     const data = sh.getRange(3, first + 1, lastRow - 2, last - first).getValues();
     blocks.forEach(function (b) {
       const off = b.h0 - first;
-      for (let r = 0; r < data.length; r++) {
+      for (let r = 1; r < data.length; r++) { // row 0 is the QUERY label row (count / sum / sum), not data
         const row = data[r];
         const school = String(row[off] === null ? '' : row[off]);
         if (school === '') break; // end of this block's spill
