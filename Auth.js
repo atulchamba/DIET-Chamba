@@ -2035,10 +2035,21 @@ function showTestLoginDialog_() {
  */
 function getDesignationRoleOptionsForDialog() {
   requireEditorContext_();
+  // 2026-10-05: roles that belong to no School (so the per-school lists never contain them) but must be testable here - the real responder-facing selectors are NOT changed.
+  const extraRoles = testLoginExtraRoles_();
+  const roles = getAllSchoolRoleOptions_(); // RegisterCode.gs
+  extraRoles.forEach(r => { if (roles.indexOf(r) === -1) roles.push(r); });
+  roles.sort((a, b) => a.localeCompare(b));
   return {
     designations: getAllSchoolDesignationOptions_(), // RegisterCode.gs
-    roles: getAllSchoolRoleOptions_() // RegisterCode.gs
+    roles: roles,
+    extraRoles: extraRoles // TestLogin.html keeps these in the Role list after a School narrows it
   };
+}
+
+/** Roles the Log In As dialog offers on top of the school-derived ones (District Administrator has no school row to derive it from). A function, not a constant, so it does not depend on file load order (MARKS_CONFIG is in Markscode.js). */
+function testLoginExtraRoles_() {
+  return [MARKS_CONFIG.ROLES.DISTRICT_ADMIN]; // Markscode.js - 'District Administrator'
 }
 
 /** PUBLIC (google.script.run) - feeds TestLogin.html's cascading Block/Cluster/School dropdowns, same tree the real Location picker uses. */

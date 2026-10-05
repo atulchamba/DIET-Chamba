@@ -99,8 +99,10 @@
       return Array.from(document.querySelectorAll('#classesGroup input:checked')).map(cb => cb.value);
     }
 
+    let EXTRA_ROLES_ = []; // roles that belong to no School (e.g. District Administrator) - kept in the Role list when a School narrows it
     google.script.run
       .withSuccessHandler(opts => {
+        EXTRA_ROLES_ = opts.extraRoles || [];
         populateSelect_(document.getElementById('designation'), opts.designations || [], '-- None --');
         populateSelect_(document.getElementById('role'), opts.roles || [], '-- None --');
       })
@@ -197,7 +199,7 @@
       google.script.run
         .withSuccessHandler(res => {
           if (seq !== SCHOOL_SEQ_ || !res.roles || !res.roles.length) return;
-          narrowDropdown_(roleEl, res.roles);
+          narrowDropdown_(roleEl, res.roles.concat(EXTRA_ROLES_.filter(r => res.roles.indexOf(r) === -1)));
         })
         .withFailureHandler(() => {}) // non-fatal - leaves the unfiltered Role list as-is
         .getSelectorRoleOptionsForSchool(schoolCode); // RegisterCode.gs - includes Cluster Head/BPO when this school has those flags
