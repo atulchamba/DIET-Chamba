@@ -598,7 +598,11 @@
     if (!T.running) return;
     var now = performance.now();
     valEl.textContent = fmt(now - T.start);
-    if (T.pending <= 0 && now - T.last >= QUIET_MS) finish(T.last - T.start, 'done', 'Finished');
+    if (T.pending <= 0 && now - T.last >= QUIET_MS) {
+      var st = document.getElementById('reportStatus'); // a failed server call leaves its error here - then this is not a valid load time
+      var failed = !!(st && /(^|s)err(s|$)/.test(st.className) && st.textContent.trim());
+      finish(T.last - T.start, failed ? 'timeout' : 'done', failed ? 'Stopped with an ERROR (not a valid load time)' : 'Finished');
+    }
     else if (now - T.start > TIMEOUT_MS) finish(now - T.start, 'timeout', 'Gave up waiting');
   }
   function startTimer(label) {
