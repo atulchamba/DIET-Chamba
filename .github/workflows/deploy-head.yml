@@ -1,0 +1,55 @@
+# Pushes the code on `main` to Apps Script, which updates the @HEAD (test)
+# deployment. It never touches the live deployment: releasing to schools is
+# still done by hand with `clasp create-version` + `clasp update-deployment`
+# (see "Deploying" in CLAUDE.md).
+#
+# Needs one repository secret, CLASPRC_JSON: the full contents of
+# ~/.clasprc.json from a PC where `clasp login` was run.
+name: Push to Apps Script (@HEAD)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One push at a time; a newer run waits instead of racing an older one.
+concurrency:
+  group: clasp-push
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  clasp-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install clasp
+        run: npm install -g @google/clasp@3
+
+      - name: Write clasp credentials
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::error::Repository secret CLASPRC_JSON is not set (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+
+      # --force: the appsscript.json in git is the source of truth, and there is
+      # no one in CI to answer clasp's "manifest changed, overwrite?" prompt.
+      - name: clasp push
+        run: clasp push --force
+
+      - name: Remove credentials
+        if: always()
+        run: rm -f "$HOME/.clasprc.json"
