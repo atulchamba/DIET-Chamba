@@ -205,20 +205,31 @@ from what's actually in the sheet; corrected in place._
   is visible to anyone since eligibility is determined dynamically at runtime.
 
 ## Deploying
-Worked on from two computers, synced through GitHub (`atulchamba/AllPurposeForm`,
-private). `creds.json` is git-ignored and never leaves the machine.
+Worked on from two computers, synced through GitHub (`atulchamba/DIET-Chamba`,
+private; the older `atulchamba/AllPurposeForm` repo is retired — don't push to it).
+`creds.json` is git-ignored and never leaves the machine.
 - **Live web app deployment ID:**
   `AKfycbwxrR99x9VdefgExBQ46M2QDOUu3sg1sqtgiR8n7Wft4Msytxd1EF2IFdcOKnYQIxHS5w`
   (same as `PRODUCTION_WEBAPP_URL_`, Auth.js). The other deployment, `@HEAD`, is the
   test one and always runs the latest pushed code.
+- **GitHub is the source of truth.** Every push to `main` runs
+  `.github/workflows/deploy-head.yml`, which does `clasp push --force` — so `@HEAD`
+  updates within a minute or two. It never touches the live deployment. Because it
+  overwrites whatever is in Apps Script, **don't edit code in the online Apps Script
+  editor** — those edits are lost on the next push. The workflow needs the
+  `CLASPRC_JSON` repository secret (full contents of `~/.clasprc.json`).
 - **Order:**
-  1. `git pull` — never `clasp push` from a copy that isn't up to date; it would
-     overwrite newer code in Apps Script.
-  2. `clasp push` (`--force` only when `appsscript.json` changed on purpose; without
-     it clasp prints "Skipping push." and uploads nothing).
+  1. `git pull`.
+  2. Commit and `git push` to `main`. Wait for the "Push to Apps Script (@HEAD)" run
+     on the repo's Actions tab to go green, then test on `@HEAD`.
   3. `clasp create-version "<what changed>"` — note the version number it prints.
+     (This snapshots the code now in Apps Script, i.e. what the workflow pushed.)
   4. `clasp update-deployment <live ID above> -V <that number> -d "<what changed>"`.
-  5. `clasp list-deployments` to confirm, then commit and `git push`.
+  5. `clasp list-deployments` to confirm.
+- A manual `clasp push` still works (`--force` only when `appsscript.json` changed on
+  purpose; without it clasp prints "Skipping push." and uploads nothing), but only
+  from a copy that is up to date with `main` — otherwise it overwrites newer code,
+  and the next workflow run overwrites it back.
 - Always write a real description for steps 3–4, never a placeholder. Apps Script
   can't rename a version afterwards.
 - Never `clasp create-deployment` for a release — it makes a second web app with a
