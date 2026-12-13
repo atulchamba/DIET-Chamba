@@ -37,7 +37,7 @@ const SMS_LOGIN_ = {
   COL_CODE: 'National_Code',
   COL_MOBILE: 'Mobile_No',   // must hold the FULL 10-digit number; masked ("85XXXXXX93") rows can't use SMS login
   COL_EMAIL: 'emailid',
-  RECEIVER_NUMBER: '',       // the spare Android phone's SIM number, 10 digits - SMS login stays off while blank
+  RECEIVER_NUMBER: '7876248058', // the spare Android phone's SIM number, 10 digits - SMS login is off while blank
   KEYWORD: 'DIET',
   CODE_TTL_SECONDS: 300,
   LOOKUP_CACHE_SECONDS: 600 // a TeacherLookup edit reaches logins within 10 minutes
