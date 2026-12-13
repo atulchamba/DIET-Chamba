@@ -105,6 +105,21 @@ blocks. Digitizes data collection, survey management, and marks entry for the di
    - Utility scripts for onboarding/importing per-Block data. (Not yet documented in
      detail — confirm exact purpose/usage next session.)
 
+6. **Teacher Code + SMS login (pilot, 2026-12-13)** — `SmsLogin.js` + the SMS pane in
+   `PasswordLogin.html`
+   - MSG91 is no longer paid for, so the WhatsApp keyword flow is dead; email + password
+     (`PasswordAuth.js`) and this are the ways in.
+   - Teacher enters Teacher Code (`National_Code`) → page shows "send `DIET <6 digits>` to
+     `SMS_LOGIN_.RECEIVER_NUMBER`". A spare Android phone with that SIM runs the open-source
+     "Incoming SMS to URL forwarder" app, POSTing `{from, text}` to the live `/exec` URL with
+     `?channel=sms&secret=<SMS_WEBHOOK_SECRET>` (`doPost` hands it to `handleSmsWebhook_`).
+   - Accepted only if the sender is exactly the full `Mobile_No` in `TeacherLookup` ("Teachers
+     Data" spreadsheet `15Ab4JRKoNTYKzc-UesvHkvGMqIpvxwXpicdQS7lbfes`). That sheet's numbers
+     came masked (`85XXXXXX93`) from UDISE+; masked rows can't use SMS login.
+   - Identity is still the email: the row's `emailid` must be on `Responders` with a role.
+     Session tokens come from `mintPasswordSession_`, so no app's access checks changed.
+   - Setup/diagnostics: run `showSmsLoginSetup()` from the editor (webhook URL, last SMS seen).
+
 ## File Structure
 - Note: filenames use inconsistent casing (`Markscode.js`, `Buildercode.js` vs
   `SurveysCode.js`, `VerifyCode.js`) — this is the real casing in the project,
