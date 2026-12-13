@@ -1792,6 +1792,31 @@ function isWebhookSecretValid_(e) {
   return !!expected && provided === expected;
 }
 
+/**
+ * Editor-only helper (select it in the function dropdown, click Run): prints
+ * the exact Inbound webhook URL to paste into MSG91, secret included. If
+ * WEBHOOK_SHARED_SECRET doesn't exist yet it creates one first. Needed
+ * because this project has 50+ Script Properties, so Project Settings only
+ * shows a read-only first 50 and the secret may not be visible there.
+ * Points at the LIVE deployment (PRODUCTION_WEBAPP_URL_), never @HEAD, so the
+ * webhook keeps working whatever is pushed for testing.
+ */
+function showWebhookUrl() {
+  requireEditorContext_();
+  const props = PropertiesService.getScriptProperties();
+  let secret = props.getProperty('WEBHOOK_SHARED_SECRET');
+  const created = !secret;
+  if (created) {
+    secret = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+    props.setProperty('WEBHOOK_SHARED_SECRET', secret);
+  }
+  Logger.log((created
+    ? 'WEBHOOK_SHARED_SECRET did not exist - created a new one.'
+    : 'WEBHOOK_SHARED_SECRET already exists - unchanged.'));
+  Logger.log('Paste this into MSG91 > WhatsApp > Inbound webhook URL:');
+  Logger.log(PRODUCTION_WEBAPP_URL_ + '?secret=' + secret);
+}
+
 function doPost(e) {
   try {
     if (!isWebhookSecretValid_(e)) {
