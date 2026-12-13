@@ -1819,6 +1819,11 @@ function showWebhookUrl() {
 
 function doPost(e) {
   try {
+    // Incoming SMS from the Android forwarder phone (Teacher Code + SMS login,
+    // SmsLogin.js) - its own secret, checked there, so it never reaches the
+    // WhatsApp handling below.
+    if (e && e.parameter && e.parameter.channel === 'sms') return handleSmsWebhook_(e);
+
     if (!isWebhookSecretValid_(e)) {
       Logger.log('doPost rejected: missing/incorrect webhook secret.');
       return jsonOut_({ ok: false, error: 'unauthorized' });
